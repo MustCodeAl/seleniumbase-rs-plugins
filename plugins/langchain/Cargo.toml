@@ -12,14 +12,13 @@ keywords = ["seleniumbase-rs", "plugin", "langchain", "llm", "ai"]
 seleniumbase-rs = { workspace = true }
 seleniumbase-rs-plugin-extractor = { path = "../extractor" }
 seleniumbase-rs-plugin = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [features]
 default = ["plugin"]
-plugin = ["dep:seleniumbase-rs-plugin", "dep:async-trait"]
+plugin = ["dep:seleniumbase-rs-plugin"]
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
