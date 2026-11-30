@@ -22,8 +22,10 @@
 
 mod config;
 mod job;
+pub mod pace;
 mod resume;
 mod run;
+mod schedule;
 
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, Metadata, PathScope, Plugin, Requirements, Result, Task,
@@ -33,8 +35,9 @@ use serde_json::Value;
 
 pub use config::{
     BatcherConfig, MAX_BACKOFF_MS, MAX_CHUNK_SIZE, MAX_CONCURRENCY, MAX_JOB_TIMEOUT_SECS,
-    MAX_JOBS_LIMIT, MAX_RETRIES,
+    MAX_JOBS_LIMIT, MAX_RATE_LIMIT_PER_SEC, MAX_RETRIES,
 };
+pub use pace::{HostQueue, MAX_PACED_HOSTS, parse_retry_after};
 
 /// The name the plugin is enabled by.
 pub(crate) const NAME: &str = "batcher";
@@ -114,9 +117,11 @@ impl Configurable for Batcher {
             .summary("Runs another plugin's jobs over a list of inputs with bounded concurrency, retries and a resume file")
             .capabilities([
                 Capability::Task,
+                Capability::JobRunner,
                 Capability::Contexts,
                 Capability::PageNavigate,
                 Capability::PageEvaluate,
+                Capability::Clock,
             ])
     }
 

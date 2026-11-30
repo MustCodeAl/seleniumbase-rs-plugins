@@ -96,6 +96,7 @@
 
 mod config;
 mod crawl;
+pub mod graph;
 mod report;
 mod robots;
 mod scope;
@@ -121,6 +122,10 @@ pub use config::{
     MAX_PAGES_LIMIT, Scope,
 };
 pub use crawl::{MAX_EDGES, MAX_QUEUE};
+pub use graph::{
+    LinkGraphDiff, LinkGraphStore, LinkPageRecord, LinkStatusChange, MAX_GRAPH_BYTES,
+    PageRankMetric,
+};
 pub use report::{Broken, JsError, MAX_JS_ERRORS, Report};
 pub use sitemap::parse_sitemap_urls;
 pub use warc::{WarcRecordType, WarcWriter};

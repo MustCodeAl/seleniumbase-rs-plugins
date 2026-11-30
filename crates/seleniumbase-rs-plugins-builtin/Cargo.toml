@@ -19,6 +19,9 @@ extractor = ["dep:seleniumbase-rs-plugin-extractor"]
 batcher = ["dep:seleniumbase-rs-plugin-batcher"]
 crawler = ["dep:seleniumbase-rs-plugin-crawler"]
 browser = ["dep:seleniumbase-rs-plugin-browser"]
+json-capture = ["dep:seleniumbase-rs-plugin-json-capture"]
+proxy-health = ["dep:seleniumbase-rs-plugin-proxy-health"]
+response-cache = ["dep:seleniumbase-rs-plugin-response-cache"]
 
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
@@ -29,6 +32,9 @@ seleniumbase-rs-plugin-extractor = { workspace = true, optional = true }
 seleniumbase-rs-plugin-batcher = { workspace = true, optional = true }
 seleniumbase-rs-plugin-crawler = { workspace = true, optional = true }
 seleniumbase-rs-plugin-browser = { workspace = true, optional = true }
+seleniumbase-rs-plugin-json-capture = { workspace = true, optional = true }
+seleniumbase-rs-plugin-proxy-health = { workspace = true, optional = true }
+seleniumbase-rs-plugin-response-cache = { workspace = true, optional = true }
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true

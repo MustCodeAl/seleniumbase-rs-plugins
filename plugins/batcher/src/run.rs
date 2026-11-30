@@ -2,6 +2,8 @@
 //! time, and every job ends as one line for the sink.
 
 use std::pin::Pin;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, Stream, StreamExt};
 use seleniumbase_rs_plugin::{
@@ -13,7 +15,9 @@ use serde_json::{Value, json};
 use crate::NAME;
 use crate::config::BatcherConfig;
 use crate::job::{self, Failure, Finished, Next};
+use crate::pace::{HostQueue, extract_host, parse_retry_after};
 use crate::resume::ResumeLog;
+use crate::schedule::{MonotonicScheduleAnchor, RunAt};
 
 /// Who does the work of a job.
 enum Runner<'a> {
@@ -42,6 +46,8 @@ struct Tally {
     skipped: u64,
     retried: u64,
     chunks: u64,
+    jobs: Vec<Value>,
+    chunk_metrics: Vec<Value>,
 }
 
 /// Runs the task `cx` describes with the options `config`.
@@ -70,16 +76,36 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
     let mut tally = Tally::default();
     let mut pending = Vec::with_capacity(jobs.len());
     for (index, job) in jobs.iter().enumerate() {
+        // Validate any `run_at` schedule upfront before launching browser contexts.
+        let _ = RunAt::from_job(job)?;
         let key = job::job_key(&config.runner, job);
         if resume.as_ref().is_some_and(|log| log.is_done(&key)) {
             tally.skipped += 1;
             cx.sink.record(&job::skipped_line(index, job))?;
+            tally.jobs.push(json!({
+                "chunk": Value::Null,
+                "index": index,
+                "status": "skipped",
+                "attempts": 0,
+                "duration_ms": 0,
+            }));
         } else {
             pending.push(Pending { index, job, key });
         }
     }
 
-    let run = Run { config, cx, runner };
+    let anchor = MonotonicScheduleAnchor::now();
+    let host_queue = config
+        .qps_per_host
+        .map(|qps| HostQueue::new(qps as usize, Duration::from_secs(1)));
+    let run = Run {
+        config,
+        cx,
+        runner,
+        anchor,
+        next_rate_slot: Mutex::new(None),
+        host_queue,
+    };
     let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
     for (number, chunk) in pending.chunks(config.chunk_size).enumerate() {
         let context = browser.new_context(ContextSettings::new()).await?;
@@ -98,6 +124,8 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
         "skipped": tally.skipped,
         "retried": tally.retried,
         "chunks": tally.chunks,
+        "jobs": tally.jobs,
+        "chunk_metrics": tally.chunk_metrics,
     }))
 }
 
@@ -106,9 +134,36 @@ struct Run<'a, 'cx> {
     config: &'a BatcherConfig,
     cx: &'a TaskContext<'cx>,
     runner: Runner<'a>,
+    anchor: MonotonicScheduleAnchor,
+    next_rate_slot: Mutex<Option<Instant>>,
+    host_queue: Option<HostQueue>,
 }
 
 impl Run<'_, '_> {
+    /// Enforce `rate_limit_per_sec` if configured, pacing attempts without holding a lock across `.await`.
+    async fn pace_rate_limit(&self) {
+        let Some(rps) = self.config.rate_limit_per_sec else {
+            return;
+        };
+        let interval = Duration::from_secs_f64(1.0 / f64::from(rps));
+        let wait = {
+            let mut slot = self
+                .next_rate_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = Instant::now();
+            let target = match *slot {
+                Some(next) if next > now => next,
+                _ => now,
+            };
+            *slot = Some(target + interval);
+            target.saturating_duration_since(now)
+        };
+        if !wait.is_zero() {
+            self.cx.clock.sleep(wait).await;
+        }
+    }
+
     /// Runs the jobs of one chunk in `context`, at most `concurrency` at a
     /// time, and writes their lines as they finish (or, with `ordered`, in the
     /// order of the input).
@@ -124,6 +179,10 @@ impl Run<'_, '_> {
         resume: &mut Option<ResumeLog>,
         tally: &mut Tally,
     ) -> Result<()> {
+        let chunk_started = Instant::now();
+        let mut chunk_ok = 0_u64;
+        let mut chunk_failed = 0_u64;
+        let mut chunk_retried = 0_u64;
         let jobs = stream::iter(chunk).map(|pending| self.job(context, number, pending));
         let width = self.config.concurrency;
         let mut finished: Pin<Box<dyn Stream<Item = Result<Finished>> + Send + '_>> =
@@ -135,12 +194,28 @@ impl Run<'_, '_> {
         while let Some(done) = finished.next().await {
             let done = done?;
             self.cx.sink.record(&done.line())?;
-            tally.retried += done.retries();
-            if !done.is_ok() {
+            let retries = done.retries();
+            tally.retried += retries;
+            chunk_retried += retries;
+            let status = if done.is_ok() {
+                tally.ok += 1;
+                chunk_ok += 1;
+                "ok"
+            } else {
                 tally.failed += 1;
+                chunk_failed += 1;
+                "failed"
+            };
+            tally.jobs.push(json!({
+                "chunk": done.chunk,
+                "index": done.index,
+                "status": status,
+                "attempts": done.attempts,
+                "duration_ms": done.duration_ms,
+            }));
+            if !done.is_ok() {
                 continue;
             }
-            tally.ok += 1;
             // After the line: a crash in between runs the job again.
             if let (Some(log), Ok(at)) = (
                 resume.as_mut(),
@@ -149,28 +224,62 @@ impl Run<'_, '_> {
                 log.mark(&chunk[at].key, done.index)?;
             }
         }
+        tally.chunk_metrics.push(json!({
+            "chunk": number,
+            "total": chunk.len(),
+            "ok": chunk_ok,
+            "failed": chunk_failed,
+            "retried": chunk_retried,
+            "duration_ms": u64::try_from(chunk_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }));
         Ok(())
     }
 
-    /// Runs one job, trying again after a pause when a try fails in a way
-    /// another try may mend.
+    /// Runs one job, honoring any `run_at` schedule and retrying after jittered backoff.
     async fn job(
         &self,
         context: &dyn ContextHandle,
         number: usize,
         pending: &Pending<'_>,
     ) -> Result<Finished> {
+        if let Some(run_at) = RunAt::from_job(pending.job)? {
+            self.anchor.wait_for(self.cx.clock, &run_at).await;
+        }
+        let host = pending
+            .job
+            .get("url")
+            .and_then(Value::as_str)
+            .map(extract_host);
+        let job_started = Instant::now();
         let mut attempts = 0_u32;
         let answer = loop {
             attempts += 1;
+            self.pace_rate_limit().await;
+            if let (Some(queue), Some(host)) = (&self.host_queue, host.as_deref()) {
+                queue.acquire(host, self.cx.clock.clone()).await;
+            }
             let error = match self.attempt(context, pending.job).await {
-                Ok(result) => break Ok(result),
+                Ok(result) => {
+                    if let (Some(queue), Some(host)) = (&self.host_queue, host.as_deref())
+                        && result.get("status").and_then(Value::as_u64) == Some(429)
+                        && attempts <= u32::from(self.config.retries)
+                    {
+                        let retry_after = retry_after_from_value(&result);
+                        queue.record_rate_limit(host, self.cx.clock.now_ms(), retry_after);
+                        continue;
+                    }
+                    break Ok(result);
+                }
                 Err(error) => error,
             };
             match job::next_step(&error) {
                 Next::Abort => return Err(error),
                 Next::Retry if attempts <= u32::from(self.config.retries) => {
-                    self.cx.clock.sleep(self.config.backoff(attempts)).await;
+                    let entropy = (pending.index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    self.cx
+                        .clock
+                        .sleep(self.config.backoff_with_jitter(attempts, entropy))
+                        .await;
                 }
                 _ => {
                     break Err(Failure {
@@ -185,6 +294,7 @@ impl Run<'_, '_> {
             index: pending.index,
             job: pending.job.clone(),
             attempts,
+            duration_ms: u64::try_from(job_started.elapsed().as_millis()).unwrap_or(u64::MAX),
             answer,
         })
     }
@@ -216,4 +326,16 @@ impl Run<'_, '_> {
             }
         }
     }
+}
+
+fn retry_after_from_value(value: &Value) -> Option<Duration> {
+    if let Some(secs) = value.get("retry_after_secs").and_then(Value::as_u64) {
+        return Some(Duration::from_secs(secs));
+    }
+    let headers = value.get("headers").and_then(Value::as_object)?;
+    let pairs: Vec<(String, String)> = headers
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+        .collect();
+    parse_retry_after(&pairs)
 }

@@ -9,6 +9,7 @@ repository.workspace = true
 keywords = ["seleniumbase-rs", "plugin", "browser", "sessions", "containers"]
 
 [dependencies]
+ring.workspace = true
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true

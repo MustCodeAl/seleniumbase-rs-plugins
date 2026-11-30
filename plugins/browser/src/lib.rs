@@ -25,6 +25,7 @@ mod config;
 mod flow;
 pub mod geo;
 mod interactive;
+pub mod profile_set;
 mod session;
 
 use std::collections::BTreeMap;
@@ -34,13 +35,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin::{
     BrowserHandle, Capability, Category, Configurable, ContextSettings, Engine, HostScope,
-    LaunchSettings, Metadata, NavOutcome, PageHandle, PathScope, Plugin, PluginError, Requirements,
-    Result, Task, TaskContext, async_trait,
+    LaunchSettings, Metadata, NavOutcome, NetRule, NetworkInterest, PageHandle, PathScope, Plugin,
+    PluginError, RequestFilter, Requirements, Result, Task, TaskContext, async_trait,
 };
 use serde_json::{Value, json};
 
-pub use config::{RotationMode, SessionConfig, SessionConfigBuilder};
+pub use config::{ProfileReferrerRule, RotationMode, SessionConfig, SessionConfigBuilder};
 pub use geo::GeoProfile;
+pub use profile_set::{BucketSignature, ProfileEntry, ProfileSet};
 pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
 
 const NAME: &str = "browser";
@@ -114,11 +116,20 @@ impl BrowserSession {
         store: Option<session::Store>,
         proxy_cursor: Arc<AtomicUsize>,
     ) -> Self {
+        let loaded_identity = store
+            .as_ref()
+            .and_then(|s| s.load(config.ttl_secs).ok().flatten())
+            .map(|snap| snap.identity);
+        let identity = Self::merge_identity(&config, loaded_identity.as_ref());
+        let live = LiveState {
+            identity,
+            ..LiveState::default()
+        };
         Self {
             config,
             store,
             proxy_cursor,
-            live: Mutex::new(LiveState::default()),
+            live: Mutex::new(live),
         }
     }
 
@@ -128,32 +139,155 @@ impl BrowserSession {
         &self.config
     }
 
+    /// Attach or replace the 256-bit AES-GCM key used to encrypt saved profiles.
+    #[must_use]
+    pub fn with_encryption_key(mut self, key: [u8; 32]) -> Self {
+        self.config.encryption_key = Some(key);
+        self.store = self.store.take().map(|s| s.with_encryption_key(key));
+        self
+    }
+
+    /// Capture cookies, Web Storage, open tabs, fingerprint, `user_data_dir`,
+    /// and referrer policy into this profile's persistent store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if no `session` is configured or persistence fails.
+    pub async fn save_profile(&self, browser: &dyn BrowserHandle) -> Result<SaveSummary> {
+        self.save_container(browser).await
+    }
+
+    /// Restore a saved profile's cookies, storage init script, and identity into
+    /// `browser`. Returns `false` if no saved profile exists or its TTL expired.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if no `session` is configured or loading/restoring fails.
+    pub async fn load_profile(&self, browser: &dyn BrowserHandle) -> Result<bool> {
+        let Some(ref store) = self.store else {
+            return Err(PluginError::Config(
+                "browser: `load_profile` requires a configured `session` name".into(),
+            ));
+        };
+        let Some(snapshot) = store.load(self.config.ttl_secs)? else {
+            return Ok(false);
+        };
+        let _ = session::restore_cookies(browser, &snapshot.cookies).await?;
+        let mut live = self.live();
+        live.storage_init_script = snapshot.storage_init_script();
+        live.storage = snapshot.storage;
+        live.tabs = snapshot.tabs;
+        live.identity = self.build_identity(Some(&snapshot.identity));
+        Ok(true)
+    }
+
+    /// Delete the saved container profile on disk for this plugin's configured session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Config`] if no session is configured, or [`PluginError`] on I/O failure.
+    pub fn delete_profile(&self) -> Result<bool> {
+        let Some(store) = &self.store else {
+            return Err(PluginError::Config(
+                "browser: `delete_profile` requires a configured `session` name".into(),
+            ));
+        };
+        store.delete()
+    }
+
+    /// List saved profile names inside `dir` (or the default `saved_sessions` directory).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if the directory cannot be read.
+    pub fn list_profiles(dir: Option<&std::path::Path>) -> Result<Vec<String>> {
+        let fallback = std::path::PathBuf::from(config::DEFAULT_SESSION_DIR);
+        let root = dir.unwrap_or(&fallback);
+        session::Store::list_in(root)
+    }
+
     fn live(&self) -> MutexGuard<'_, LiveState> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn build_identity(&self, loaded: Option<&ContainerIdentity>) -> ContainerIdentity {
+        Self::merge_identity(&self.config, loaded)
+    }
+
+    fn merge_identity(
+        config: &SessionConfig,
+        loaded: Option<&ContainerIdentity>,
+    ) -> ContainerIdentity {
         let base = loaded.cloned().unwrap_or_default();
+        let fingerprint = config.fingerprint.clone().or(base.fingerprint);
+        let fp_str = |key: &str| {
+            fingerprint
+                .as_ref()
+                .and_then(|v| v.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let fp_geo = fingerprint
+            .as_ref()
+            .and_then(|v| v.get("geolocation"))
+            .and_then(|g| Some([g.get("latitude")?.as_f64()?, g.get("longitude")?.as_f64()?]));
         ContainerIdentity {
-            country: self.config.country.clone().or(base.country),
-            locale: self
-                .config
+            country: config.country.clone().or(base.country),
+            locale: config
                 .effective_locale()
                 .map(str::to_owned)
-                .or(base.locale),
-            timezone: self
-                .config
+                .or(base.locale)
+                .or_else(|| fp_str("locale")),
+            timezone: config
                 .effective_timezone()
                 .map(str::to_owned)
-                .or(base.timezone),
-            geolocation: self
-                .config
+                .or(base.timezone)
+                .or_else(|| fp_str("timezone")),
+            geolocation: config
                 .effective_geolocation()
                 .map(|(lat, lon)| [lat, lon])
-                .or(base.geolocation),
-            user_agent: self.config.user_agent.clone().or(base.user_agent),
+                .or(base.geolocation)
+                .or(fp_geo),
+            user_agent: config
+                .user_agent
+                .clone()
+                .or(base.user_agent)
+                .or_else(|| fp_str("user_agent")),
             proxy_index: base.proxy_index,
+            fingerprint,
+            user_data_dir: config.user_data_dir.clone().or(base.user_data_dir),
+            referrer_policy: config.referrer_policy.clone().or(base.referrer_policy),
+            referrer_rules: if config.referrer_rules.is_empty() {
+                base.referrer_rules
+            } else {
+                config.referrer_rules.clone()
+            },
         }
+    }
+
+    fn effective_referrer_interest(&self) -> NetworkInterest {
+        let mut interest = NetworkInterest::none();
+        let live_id = self.live().identity.clone();
+        let policy = self
+            .config
+            .referrer_policy
+            .as_deref()
+            .or(live_id.referrer_policy.as_deref());
+        if let Some(policy) = policy {
+            interest = interest.rule(NetRule::set_headers(
+                RequestFilter::any(),
+                [("Referrer-Policy", policy)],
+            ));
+        }
+        let rules = if self.config.referrer_rules.is_empty() {
+            &live_id.referrer_rules
+        } else {
+            &self.config.referrer_rules
+        };
+        for rule in rules {
+            interest = interest.rule(rule.to_net_rule());
+        }
+        interest
     }
 
     fn next_proxy(&self, for_context: bool) -> Option<(usize, String)> {
@@ -255,6 +389,7 @@ fn declared() -> Metadata {
         .optional(Capability::Cdp("Emulation".into()))
         .optional(Capability::Cdp("Network".into()))
         .optional(Capability::Clock)
+        .optional(Capability::NetIntercept)
         .optional(Capability::Task)
 }
 
@@ -370,6 +505,9 @@ impl Plugin for BrowserSession {
         if self.config.user_agent.is_some() {
             meta = meta.capability(Capability::Cdp("Network".into()));
         }
+        if !self.effective_referrer_interest().is_empty() {
+            meta = meta.capability(Capability::NetIntercept);
+        }
         if !self.config.proxies.is_empty() {
             meta = meta
                 .capability(Capability::LaunchProxy)
@@ -394,6 +532,10 @@ impl Plugin for BrowserSession {
 
     fn task(&self) -> Option<&dyn Task> {
         Some(self as &dyn Task)
+    }
+
+    fn network(&self) -> NetworkInterest {
+        self.effective_referrer_interest()
     }
 
     fn per_launch(&self) -> Option<Arc<dyn Plugin>> {
@@ -504,6 +646,32 @@ impl Plugin for BrowserSession {
             if let Some(ref ua) = identity.user_agent {
                 let _ = page
                     .send("Network.setUserAgentOverride", json!({ "userAgent": ua }))
+                    .await;
+            }
+            if let Some(screen) = identity
+                .fingerprint
+                .as_ref()
+                .and_then(|fp| fp.get("screen"))
+                && let (Some(width), Some(height)) = (
+                    screen.get("width").and_then(Value::as_u64),
+                    screen.get("height").and_then(Value::as_u64),
+                )
+            {
+                let dpr = screen
+                    .get("pixel_ratio")
+                    .or_else(|| screen.get("deviceScaleFactor"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0);
+                let _ = page
+                    .send(
+                        "Emulation.setDeviceMetricsOverride",
+                        json!({
+                            "width": width,
+                            "height": height,
+                            "deviceScaleFactor": dpr,
+                            "mobile": false,
+                        }),
+                    )
                     .await;
             }
         }

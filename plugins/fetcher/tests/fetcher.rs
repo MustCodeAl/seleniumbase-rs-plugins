@@ -693,3 +693,52 @@ fn job_runner_fetches_with_navigate_mode_and_renders_dom() {
             .contains(&Call::Navigate("https://a.test/shop".into()))
     );
 }
+
+#[test]
+fn referrer_policy_and_rule_set_compile_to_network_rules() {
+    use seleniumbase_rs_plugin_fetcher::{ReferrerPolicy, ReferrerRule, ReferrerRuleSet};
+
+    let policy: ReferrerPolicy = "strict-origin-when-cross-origin".parse().unwrap();
+    assert_eq!(policy.to_string(), "strict-origin-when-cross-origin");
+
+    let rules = ReferrerRuleSet::from_pairs(
+        "checkout-flow",
+        [
+            ("https://shop.example/*", Some("https://shop.example/")),
+            ("https://analytics.example/*", None),
+        ],
+    )
+    .with_rule(
+        ReferrerRule::new("https://partner.example/*", None)
+            .with_policy(ReferrerPolicy::SameOrigin),
+    );
+    let round_tripped: ReferrerRuleSet =
+        serde_json::from_value(serde_json::to_value(&rules).unwrap()).unwrap();
+    assert_eq!(round_tripped, rules);
+
+    let plugin = Fetcher::new(FetcherConfig {
+        referrer_policy: Some(ReferrerPolicy::NoReferrer),
+        referrer_rules: Some(round_tripped),
+        ..FetcherConfig::default()
+    })
+    .unwrap();
+    let set = set_with(plugin);
+    let net = set.interest();
+    assert_eq!(net.rules.len(), 4);
+
+    let req_shop = RequestView::new("https://shop.example/item", "GET", ResourceKind::Document);
+    assert_eq!(
+        set.extra_headers(&req_shop)
+            .get("Referer")
+            .map(String::as_str),
+        Some("https://shop.example/")
+    );
+    let req_analytics =
+        RequestView::new("https://analytics.example/hit", "POST", ResourceKind::Fetch);
+    assert_eq!(
+        set.extra_headers(&req_analytics)
+            .get("Referrer-Policy")
+            .map(String::as_str),
+        Some("no-referrer")
+    );
+}

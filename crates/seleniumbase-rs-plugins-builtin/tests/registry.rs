@@ -10,7 +10,10 @@ use seleniumbase_rs_plugins_builtin::registry;
     feature = "extractor",
     feature = "batcher",
     feature = "crawler",
-    feature = "browser"
+    feature = "browser",
+    feature = "json-capture",
+    feature = "proxy-health",
+    feature = "response-cache"
 )))]
 #[test]
 fn with_no_feature_the_registry_is_empty() {

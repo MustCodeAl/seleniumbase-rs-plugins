@@ -285,3 +285,189 @@ fn checks_cleanly_against_cdp_host_info() {
     let set = PluginSet::strict().with_shared(plugin).unwrap();
     set.check_with(&cdp_ctx(), &HostInfo::cdp()).unwrap();
 }
+
+#[test]
+fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_trips() {
+    use seleniumbase_rs_plugin::{RequestView, ResourceKind};
+    use seleniumbase_rs_plugin_browser::ProfileReferrerRule;
+
+    let dir = tempfile::tempdir().unwrap();
+    let user_data = dir.path().join("chrome-profile");
+    let key = [0x42_u8; 32];
+    let fingerprint = json!({
+        "seed": 77,
+        "user_agent": "Mozilla/5.0 (Macintosh) Chrome/135.0.0.0",
+        "locale": "fr-FR",
+        "timezone": "Europe/Paris",
+        "screen": { "width": 1440, "height": 900, "pixel_ratio": 2.0 }
+    });
+    let cfg = SessionConfig::builder()
+        .session("enc-acct")
+        .session_dir(dir.path())
+        .user_data_dir(&user_data)
+        .fingerprint(fingerprint.clone())
+        .encryption_key(key)
+        .referrer_policy("strict-origin-when-cross-origin")
+        .referrer_rule(ProfileReferrerRule::new(
+            "https://shop.example/*",
+            Some("https://shop.example/".to_owned()),
+        ))
+        .save_on_close(true)
+        .build()
+        .unwrap();
+
+    // Ensure Debug output never reveals the raw key.
+    assert!(!format!("{cfg:?}").contains("66, 66"));
+
+    let plugin = BrowserSession::new(cfg).unwrap();
+    let set = PluginSet::strict().with(plugin).unwrap();
+    let req = RequestView::new("https://shop.example/pay", "GET", ResourceKind::Document);
+    let headers = set.extra_headers(&req);
+    assert_eq!(
+        headers.get("Referer").map(String::as_str),
+        Some("https://shop.example/")
+    );
+    assert_eq!(
+        headers.get("Referrer-Policy").map(String::as_str),
+        Some("strict-origin-when-cross-origin")
+    );
+
+    let browser = RecordingBrowser::new().replying(
+        "Storage.getCookies",
+        json!({
+            "cookies": [{
+                "name": "auth",
+                "value": "secret-session",
+                "domain": "shop.example",
+                "path": "/",
+                "httpOnly": true,
+                "secure": true
+            }]
+        }),
+    );
+    let saver = BrowserSession::new(
+        SessionConfig::builder()
+            .session("enc-acct")
+            .session_dir(dir.path())
+            .user_data_dir(&user_data)
+            .fingerprint(fingerprint.clone())
+            .encryption_key(key)
+            .referrer_policy("strict-origin-when-cross-origin")
+            .referrer_rule(ProfileReferrerRule::new(
+                "https://shop.example/*",
+                Some("https://shop.example/".to_owned()),
+            ))
+            .save_on_close(true)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let summary = block_on(saver.save_profile(&browser)).unwrap();
+    assert_eq!(summary.cookies, 1);
+
+    let disk = std::fs::read(dir.path().join("enc-acct.json")).unwrap();
+    assert!(disk.starts_with(b"SBRSBRW1"));
+    assert!(!disk.windows(14).any(|w| w == b"secret-session"));
+
+    // Wrong or missing encryption key fails closed.
+    let no_key = BrowserSession::new(
+        SessionConfig::builder()
+            .session("enc-acct")
+            .session_dir(dir.path())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(block_on(no_key.load_profile(&RecordingBrowser::new())).is_err());
+
+    // Restoring with right key restores cookies, fingerprint, and saved referrer policy.
+    let loader = BrowserSession::new(
+        SessionConfig::builder()
+            .session("enc-acct")
+            .session_dir(dir.path())
+            .encryption_key(key)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let loader_set = PluginSet::strict().with(loader).unwrap();
+    assert_eq!(
+        loader_set
+            .extra_headers(&req)
+            .get("Referer")
+            .map(String::as_str),
+        Some("https://shop.example/")
+    );
+
+    let page = RecordingPage::new();
+    let restored = BrowserSession::new(
+        SessionConfig::builder()
+            .session("enc-acct")
+            .session_dir(dir.path())
+            .encryption_key(key)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let restore_browser = RecordingBrowser::new();
+    assert!(block_on(restored.load_profile(&restore_browser)).unwrap());
+    block_on(restored.on_page_created(&page)).unwrap();
+    assert!(page.calls().iter().any(|c| matches!(
+        c,
+        Call::Send(m, v) if m == "Emulation.setDeviceMetricsOverride" && v["width"] == 1440
+    )));
+    assert!(
+        BrowserSession::list_profiles(Some(dir.path()))
+            .unwrap()
+            .contains(&"enc-acct".to_owned())
+    );
+    assert!(restored.delete_profile().unwrap());
+    assert!(
+        !BrowserSession::list_profiles(Some(dir.path()))
+            .unwrap()
+            .contains(&"enc-acct".to_owned())
+    );
+}
+
+#[test]
+fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
+    use seleniumbase_rs_plugin_browser::ProfileSet;
+    use std::collections::BTreeSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let set = ProfileSet::provision("drop", 8, 9001)
+        .unwrap()
+        .with_proxies([
+            "http://u1:pass1@p1.example:8080",
+            "http://u2:pass2@p2.example:8080",
+        ])
+        .unwrap()
+        .with_user_data_dirs(dir.path())
+        .unwrap()
+        .with_session_dir(dir.path())
+        .unwrap()
+        .with_encryption_key([0x55_u8; 32]);
+
+    assert_eq!(set.entries().len(), 8);
+    let mut seen_buckets = BTreeSet::new();
+    for entry in set.entries() {
+        assert!(
+            seen_buckets.insert(entry.buckets.clone()),
+            "collision in bucket signature: {:?}",
+            entry.buckets
+        );
+        assert!(entry.config.user_data_dir.is_some());
+    }
+    assert_eq!(
+        set.entries()[0].config.proxies,
+        vec!["http://u1:pass1@p1.example:8080"]
+    );
+    assert_eq!(
+        set.entries()[1].config.proxies,
+        vec!["http://u2:pass2@p2.example:8080"]
+    );
+    let saved_paths = set.save_all().unwrap();
+    assert_eq!(saved_paths.len(), 8);
+    let plugins = set.into_plugins().unwrap();
+    assert_eq!(plugins.len(), 8);
+}

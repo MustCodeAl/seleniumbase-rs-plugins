@@ -322,6 +322,12 @@ pub fn lookup(country: &str) -> Option<GeoProfile> {
     PROFILES.iter().copied().find(|p| p.country == upper)
 }
 
+/// Built-in catalog of supported regional profiles.
+#[must_use]
+pub fn catalog() -> &'static [GeoProfile] {
+    PROFILES
+}
+
 /// Validates a proxy specification (`http://`, `https://`, `socks5://`, `socks5h://`)
 /// without ever echoing embedded credentials in error messages.
 ///

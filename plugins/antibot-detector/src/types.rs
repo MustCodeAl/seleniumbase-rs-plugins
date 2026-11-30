@@ -322,7 +322,7 @@ impl Page {
         self
     }
 
-    /// Extracts page data from a live `seleniumbase-rs-plugin` [`PageHandle`].
+    /// Extracts page data from a live `seleniumbase-rs-plugin` `PageHandle`.
     ///
     /// # Errors
     ///

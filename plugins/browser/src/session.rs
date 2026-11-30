@@ -14,16 +14,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
 use seleniumbase_rs_plugin::{BrowserHandle, PluginError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::config::{DEFAULT_SESSION_DIR, SessionConfig};
+use crate::config::{DEFAULT_SESSION_DIR, ProfileReferrerRule, SessionConfig};
 
 /// Legacy v1 format (cookies only); still read seamlessly for upgrades.
 const LEGACY_FORMAT_VERSION: u64 = 1;
 /// Container v2 format: cookies + storage + open tabs + identity + TTL.
 const FORMAT_VERSION: u64 = 2;
+/// Binary header identifying AES-256-GCM encrypted container snapshot files.
+const ENCRYPTED_MAGIC: &[u8; 8] = b"SBRSBRW1";
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_COOKIES: usize = 5_000;
@@ -75,6 +79,14 @@ pub struct ContainerIdentity {
     pub user_agent: Option<String>,
     /// Index of the sticky proxy last bound to this container.
     pub proxy_index: Option<usize>,
+    /// Serialized browser `Fingerprint` JSON bound to this container profile.
+    pub fingerprint: Option<Value>,
+    /// Persistent Chrome `user-data-dir` path associated with this profile.
+    pub user_data_dir: Option<PathBuf>,
+    /// Default `Referrer-Policy` header associated with this profile.
+    pub referrer_policy: Option<String>,
+    /// Per-URL referrer override rules associated with this profile.
+    pub referrer_rules: Vec<ProfileReferrerRule>,
 }
 
 /// Persisted Web Storage entries for a single origin (`https://example.com`).
@@ -500,11 +512,23 @@ fn write_private_file(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Persistent container store rooted at `<session_dir>/<name>.json`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Store {
     name: String,
     dir: PathBuf,
     file: PathBuf,
+    key: Option<[u8; 32]>,
+}
+
+impl fmt::Debug for Store {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Store")
+            .field("name", &self.name)
+            .field("dir", &self.dir)
+            .field("file", &self.file)
+            .field("encrypted", &self.key.is_some())
+            .finish()
+    }
 }
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -514,10 +538,21 @@ impl Store {
         let Some(ref name) = config.session else {
             return Ok(None);
         };
-        let raw_dir = config
-            .session_dir
-            .clone()
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_SESSION_DIR));
+        Ok(Some(Self::from_parts(
+            name.clone(),
+            config.session_dir.clone(),
+            config.encryption_key,
+        )?))
+    }
+
+    pub(crate) fn from_parts(
+        name: impl Into<String>,
+        session_dir: Option<PathBuf>,
+        key: Option<[u8; 32]>,
+    ) -> Result<Self> {
+        let name = name.into();
+        check_name(&name).map_err(|msg| PluginError::Config(format!("browser: {msg}")))?;
+        let raw_dir = session_dir.unwrap_or_else(|| PathBuf::from(DEFAULT_SESSION_DIR));
         let dir = if raw_dir.is_absolute() {
             raw_dir
         } else {
@@ -526,11 +561,17 @@ impl Store {
                 .join(raw_dir)
         };
         let file = dir.join(format!("{name}.json"));
-        Ok(Some(Self {
-            name: name.clone(),
+        Ok(Self {
+            name,
             dir,
             file,
-        }))
+            key,
+        })
+    }
+
+    pub(crate) fn with_encryption_key(mut self, key: [u8; 32]) -> Self {
+        self.key = Some(key);
+        self
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -543,6 +584,38 @@ impl Store {
 
     pub(crate) fn file(&self) -> &Path {
         &self.file
+    }
+
+    pub(crate) fn delete(&self) -> Result<bool> {
+        match fs::remove_file(&self.file) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(PluginError::other(format!(
+                "browser: failed to delete profile `{}`: {e}",
+                self.name
+            ))),
+        }
+    }
+
+    pub(crate) fn list_in(dir: &Path) -> Result<Vec<String>> {
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(dir)
+            .map_err(|e| PluginError::other(format!("browser: cannot list profiles: {e}")))?
+        {
+            let entry = entry
+                .map_err(|e| PluginError::other(format!("browser: directory entry error: {e}")))?;
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            {
+                names.push(stem.to_owned());
+            }
+        }
+        names.sort();
+        Ok(names)
     }
 
     pub(crate) fn check_writable(&self) -> Result<()> {
@@ -584,7 +657,23 @@ impl Store {
                 self.file.display()
             )));
         }
-        let snapshot = parse_file(&bytes).map_err(|why| {
+        let plain = if bytes.starts_with(ENCRYPTED_MAGIC) {
+            let key = self.key.as_ref().ok_or_else(|| {
+                PluginError::other(format!(
+                    "browser: container `{}` is encrypted; set an encryption key",
+                    self.file.display()
+                ))
+            })?;
+            decrypt_bytes(key, &bytes).map_err(|()| {
+                PluginError::other(format!(
+                    "browser: container `{}` failed decryption",
+                    self.file.display()
+                ))
+            })?
+        } else {
+            bytes
+        };
+        let snapshot = parse_file(&plain).map_err(|why| {
             PluginError::other(format!(
                 "browser: container `{}` {why}",
                 self.file.display()
@@ -598,8 +687,20 @@ impl Store {
 
     pub(crate) fn write(&self, snapshot: &ContainerSnapshot) -> Result<()> {
         self.check_writable()?;
-        let bytes =
+        let plain =
             file_bytes(snapshot).map_err(|why| PluginError::other(format!("browser: {why}")))?;
+        let bytes = if let Some(ref key) = self.key {
+            let sealed = encrypt_bytes(key, &plain)
+                .map_err(|()| PluginError::other("browser: container encryption failed"))?;
+            if u64::try_from(sealed.len()).is_ok_and(|size| size > MAX_FILE_BYTES) {
+                return Err(PluginError::other(
+                    "browser: encrypted container file would exceed 8 MiB; nothing was saved",
+                ));
+            }
+            sealed
+        } else {
+            plain
+        };
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let temp = self
             .dir
@@ -620,6 +721,40 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn encrypt_bytes(key_bytes: &[u8; 32], plain: &[u8]) -> std::result::Result<Vec<u8>, ()> {
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes).map_err(|_| ())?;
+    let key = LessSafeKey::new(unbound);
+    let rng = SystemRandom::new();
+    let mut nonce_bytes = [0_u8; 12];
+    rng.fill(&mut nonce_bytes).map_err(|_| ())?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut in_out = plain.to_vec();
+    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut in_out)
+        .map_err(|_| ())?;
+    let mut out = Vec::with_capacity(ENCRYPTED_MAGIC.len() + nonce_bytes.len() + in_out.len());
+    out.extend_from_slice(ENCRYPTED_MAGIC);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&in_out);
+    Ok(out)
+}
+
+fn decrypt_bytes(key_bytes: &[u8; 32], raw: &[u8]) -> std::result::Result<Vec<u8>, ()> {
+    let min_len = ENCRYPTED_MAGIC.len() + 12;
+    if raw.len() < min_len || !raw.starts_with(ENCRYPTED_MAGIC) {
+        return Err(());
+    }
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes).map_err(|_| ())?;
+    let key = LessSafeKey::new(unbound);
+    let mut nonce_bytes = [0_u8; 12];
+    nonce_bytes.copy_from_slice(&raw[ENCRYPTED_MAGIC.len()..min_len]);
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut in_out = raw[min_len..].to_vec();
+    let plain = key
+        .open_in_place(nonce, Aad::empty(), &mut in_out)
+        .map_err(|_| ())?;
+    Ok(plain.to_vec())
 }
 
 /// Restores non-expired cookies into the browser via `Storage.setCookies`.
