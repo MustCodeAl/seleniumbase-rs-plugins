@@ -1,0 +1,18 @@
+[package]
+name = "seleniumbase-rs-plugin-proxy-health"
+description = "A seleniumbase-rs plugin that tracks proxy health, degrades or bans failing proxies with backoff, and swaps proxies per saved profile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["seleniumbase-rs", "plugin", "proxy", "health", "rotation"]
+
+[dependencies]
+seleniumbase-rs-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seleniumbase-rs-plugin-testing.workspace = true

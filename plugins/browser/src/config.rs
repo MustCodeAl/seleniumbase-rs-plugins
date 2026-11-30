@@ -1,9 +1,10 @@
 //! Configuration for the containerized persistent `browser` plugin.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 
-use seleniumbase_rs_plugin::{PluginError, Result};
+use seleniumbase_rs_plugin::{NetRule, PluginError, RequestFilter, Result};
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,111 @@ const MAX_PAUSE_MESSAGE_CHARS: usize = 500;
 
 /// Maximum `ttl_secs` allowed (30 days).
 pub(crate) const MAX_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Canonical `Referrer-Policy` header directives supported on persistent profiles.
+const VALID_REFERRER_POLICIES: [&str; 8] = [
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "origin",
+    "origin-when-cross-origin",
+    "same-origin",
+    "strict-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url",
+];
+
+/// Serializable `{ url_match, replace_with, policy }` referrer mapping saved
+/// with a persistent browser profile.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ProfileReferrerRule {
+    /// URL glob pattern matched against outgoing requests.
+    pub url_match: String,
+    /// Optional replacement `Referer` header value; `None` applies `no-referrer`.
+    pub replace_with: Option<String>,
+    /// Optional `Referrer-Policy` directive for matching requests.
+    pub policy: Option<String>,
+}
+
+impl ProfileReferrerRule {
+    /// Create a profile referrer mapping for `url_match`.
+    #[must_use]
+    pub fn new(url_match: impl Into<String>, replace_with: Option<String>) -> Self {
+        Self {
+            url_match: url_match.into(),
+            replace_with,
+            policy: None,
+        }
+    }
+
+    /// Attach a `Referrer-Policy` directive to this rule.
+    #[must_use]
+    pub fn with_policy(mut self, policy: impl Into<String>) -> Self {
+        self.policy = Some(policy.into());
+        self
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.url_match.is_empty()
+            || self
+                .url_match
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(bad(format!(
+                "`referrer_rules.url_match` is invalid: `{}`",
+                self.url_match
+            )));
+        }
+        if let Some(ref val) = self.replace_with
+            && (val.len() > 8192 || val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0))
+        {
+            return Err(bad(
+                "`referrer_rules.replace_with` contains control characters or exceeds 8 KiB",
+            ));
+        }
+        if let Some(ref policy) = self.policy {
+            check_referrer_policy(policy)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn to_net_rule(&self) -> NetRule {
+        let mut headers = BTreeMap::new();
+        match (&self.replace_with, &self.policy) {
+            (Some(val), Some(policy)) => {
+                headers.insert("Referer".to_owned(), val.clone());
+                headers.insert(
+                    "Referrer-Policy".to_owned(),
+                    policy.trim().to_ascii_lowercase(),
+                );
+            }
+            (Some(val), None) => {
+                headers.insert("Referer".to_owned(), val.clone());
+            }
+            (None, Some(policy)) => {
+                headers.insert(
+                    "Referrer-Policy".to_owned(),
+                    policy.trim().to_ascii_lowercase(),
+                );
+            }
+            (None, None) => {
+                headers.insert("Referrer-Policy".to_owned(), "no-referrer".to_owned());
+            }
+        }
+        NetRule::set_headers(RequestFilter::any().url(self.url_match.as_str()), headers)
+    }
+}
+
+pub(crate) fn check_referrer_policy(policy: &str) -> Result<String> {
+    let lower = policy.trim().to_ascii_lowercase();
+    if VALID_REFERRER_POLICIES.contains(&lower.as_str()) {
+        Ok(lower)
+    } else {
+        Err(bad(format!("unknown `referrer_policy` `{policy}`")))
+    }
+}
 
 /// How exit proxies rotate across browser launches and isolated contexts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +174,17 @@ pub struct SessionConfig {
     pub geolocation: Option<[f64; 2]>,
     /// Explicit `User-Agent` override kept with the container identity.
     pub user_agent: Option<String>,
+    /// Optional serialized `Fingerprint` JSON bound to this browser profile.
+    pub fingerprint: Option<serde_json::Value>,
+    /// Optional persistent Chrome `user-data-dir` path bound to this profile.
+    pub user_data_dir: Option<PathBuf>,
+    /// Optional default `Referrer-Policy` saved with this profile and applied via `NetworkInterest`.
+    pub referrer_policy: Option<String>,
+    /// Optional reusable `{ url_match, replace_with }` rules saved with this profile.
+    pub referrer_rules: Vec<ProfileReferrerRule>,
+    /// Optional 256-bit AES-GCM encryption key for atomic profile persistence (never serialized or logged).
+    #[serde(skip)]
+    pub encryption_key: Option<[u8; 32]>,
     /// Proxy URLs (`http://`, `https://`, `socks5://`, `socks5h://`) for IP auto-rotation.
     /// Accepts a list or a comma-separated string. Credentials are never printed in `Debug`.
     #[serde(deserialize_with = "string_list")]
@@ -102,6 +219,11 @@ impl fmt::Debug for SessionConfig {
             .field("timezone", &self.timezone)
             .field("geolocation", &self.geolocation)
             .field("user_agent", &self.user_agent)
+            .field("fingerprint", &self.fingerprint.is_some())
+            .field("user_data_dir", &self.user_data_dir)
+            .field("referrer_policy", &self.referrer_policy)
+            .field("referrer_rules", &self.referrer_rules.len())
+            .field("encrypted", &self.encryption_key.is_some())
             .field("proxies", &redacted_proxies)
             .field("rotation", &self.rotation)
             .field("interactive", &self.interactive)
@@ -238,6 +360,51 @@ impl SessionConfigBuilder {
     #[must_use = "a builder does nothing until `build` is called"]
     pub fn user_agent(mut self, ua: impl Into<String>) -> Self {
         self.config.user_agent = Some(ua.into());
+        self
+    }
+
+    /// Binds a serialized `Fingerprint` JSON payload to this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn fingerprint(mut self, fp: serde_json::Value) -> Self {
+        self.config.fingerprint = Some(fp);
+        self
+    }
+
+    /// Associates a persistent Chrome `user-data-dir` path with this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn user_data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config.user_data_dir = Some(dir.into());
+        self
+    }
+
+    /// Enables AES-256-GCM at-rest encryption for saved profile state.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn encryption_key(mut self, key: [u8; 32]) -> Self {
+        self.config.encryption_key = Some(key);
+        self
+    }
+
+    /// Sets the profile's default `Referrer-Policy` header.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_policy(mut self, policy: impl Into<String>) -> Self {
+        self.config.referrer_policy = Some(policy.into());
+        self
+    }
+
+    /// Appends a per-URL referrer rule saved with this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_rule(mut self, rule: ProfileReferrerRule) -> Self {
+        self.config.referrer_rules.push(rule);
+        self
+    }
+
+    /// Replaces the profile's URL referrer rules.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_rules<I>(mut self, rules: I) -> Self
+    where
+        I: IntoIterator<Item = ProfileReferrerRule>,
+    {
+        self.config.referrer_rules = rules.into_iter().collect();
         self
     }
 
@@ -383,6 +550,23 @@ impl SessionConfig {
             if text.trim().is_empty() || text.contains('\0') {
                 return Err(bad("`session_dir` must be a non-empty path without NUL"));
             }
+        }
+        if let Some(ref dir) = self.user_data_dir {
+            let text = dir.to_string_lossy();
+            if text.trim().is_empty()
+                || text.contains('\0')
+                || dir.components().any(|c| matches!(c, Component::ParentDir))
+            {
+                return Err(bad(
+                    "`user_data_dir` must be a non-empty path without NUL or `..` segments",
+                ));
+            }
+        }
+        if let Some(ref policy) = self.referrer_policy {
+            self.referrer_policy = Some(check_referrer_policy(policy)?);
+        }
+        for rule in &self.referrer_rules {
+            rule.check()?;
         }
         if let Some(ttl) = self.ttl_secs {
             if self.session.is_none() {

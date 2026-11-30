@@ -59,6 +59,7 @@
 mod capture;
 mod config;
 mod job;
+pub mod referrer;
 
 use std::sync::Arc;
 
@@ -72,6 +73,7 @@ use serde_json::{Value, json};
 pub use capture::Captured;
 pub use config::{FetcherConfig, MAX_BODY_LIMIT, MAX_CAPTURES_LIMIT, MAX_HEADERS};
 pub use job::{Job, MAX_DELAY_MS, MAX_URLS};
+pub use referrer::{ReferrerPolicy, ReferrerRule, ReferrerRuleSet};
 
 use capture::{CaptureLog, now_ms};
 use job::{TaskInput, check_url, origin, read_reply};
@@ -115,6 +117,14 @@ impl Fetcher {
                     RequestFilter::any().url(glob.as_str()),
                     config.headers.clone(),
                 ));
+            }
+        }
+        if let Some(policy) = config.referrer_policy {
+            interest = interest.rule(policy.into_net_rule());
+        }
+        if let Some(ref rule_set) = config.referrer_rules {
+            for rule in rule_set.to_net_rules()? {
+                interest = interest.rule(rule);
             }
         }
         for glob in &config.capture {

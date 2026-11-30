@@ -16,6 +16,78 @@ Live-site human user journey explorer, synthetic web behavior generator, kinemat
 - **Exporters (`ExportFormat`)**: Pretty JSON (`Json`), sample-level JSONL (`JsonlSamples`), flattened streaming event JSONL (`JsonlEvents`), flat 20-column event CSV (`CsvEvents`), and 33-column feature matrix CSV (`CsvFeatures`).
 - **Plugin & Task (`BehaviorDatasetPlugin`)**: Implements `Plugin` (`name = "behavior-dataset"`, `Category::Core`, capabilities `task`, `page.evaluate`, `page.navigate`, `cdp:Input`), `Configurable`, and `Task`.
 
+## Testing Live Sites in Code
+
+### Direct `SiteExplorer` on a `PageHandle`
+
+```rust
+use seleniumbase_rs_plugin::PageHandle;
+use seleniumbase_rs_plugin_behavior_dataset::{
+    DatasetConfig, ExportFormat, PersonaKind, SiteExplorer,
+};
+
+async fn explore_live_site(page: &dyn PageHandle) -> Result<(), Box<dyn std::error::Error>> {
+    page.navigate("https://example.com").await?;
+
+    let config = DatasetConfig {
+        url: Some("https://example.com".to_owned()),
+        personas: vec![PersonaKind::CarefulReader],
+        max_pages: 2,
+        max_steps: 12,
+        same_origin_only: true,
+        dispatch_live_inputs: true,
+        include_baseline_negatives: true,
+        export_format: ExportFormat::JsonlSamples,
+        ..DatasetConfig::default()
+    };
+
+    let explorer = SiteExplorer::new(config.clone())?;
+    let report = explorer.explore_page(page).await?;
+    println!(
+        "visited={} steps={} sample_events={}",
+        report.visits.len(),
+        report.steps.len(),
+        report.sample.events.len()
+    );
+    Ok(())
+}
+```
+
+### Via `BehaviorDatasetPlugin::explore_page` or `Task::run`
+
+```rust
+use seleniumbase_rs_plugin::{PageHandle, PluginSet, Registry, Descriptor, TaskContext};
+use seleniumbase_rs_plugin_behavior_dataset::{BehaviorDatasetPlugin, DatasetConfig};
+use serde_json::json;
+
+async fn run_live_plugin(page: &dyn PageHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let config = DatasetConfig {
+        url: Some("https://example.com".to_owned()),
+        max_pages: 1,
+        max_steps: 8,
+        same_origin_only: true,
+        dispatch_live_inputs: true,
+        ..DatasetConfig::default()
+    };
+    let plugin = BehaviorDatasetPlugin::new(config.clone())?;
+    let report = plugin.explore_page(page, &config).await?;
+    assert!(!report.steps.is_empty());
+
+    // Or invoke as a task with JSON input overrides:
+    let _task_input = json!({
+        "url": "https://example.com",
+        "max_pages": 2,
+        "max_steps": 10,
+        "same_origin_only": true,
+        "dispatch_live_inputs": true,
+        "include_export": true
+    });
+    Ok(())
+}
+```
+
+> **Safety notes**: `DISCOVER_SITE_ELEMENTS_JS` automatically filters out `type="password"`, `type="file"`, payment/card fields, and destructive actions (`delete`, `logout`, `checkout`, `purchase`). Keep `same_origin_only: true` when testing staging or production sites you own.
+
 ## Verification
 
 ```bash

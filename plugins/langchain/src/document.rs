@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 /// A LangChain-compatible document representing extracted web content.
 ///
-/// Follows the LangChain schema with [`page_content`] holding the extracted
-/// LLM-ready markdown, and [`metadata`] containing page metadata such as URL,
+/// Follows the LangChain schema with [`Document::page_content`] holding the extracted
+/// LLM-ready markdown, and [`Document::metadata`] containing page metadata such as URL,
 /// title, and description.
 ///
 /// # Examples

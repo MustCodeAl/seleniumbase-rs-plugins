@@ -131,6 +131,7 @@ pub(crate) struct Finished {
     pub(crate) index: usize,
     pub(crate) job: Value,
     pub(crate) attempts: u32,
+    pub(crate) duration_ms: u64,
     pub(crate) answer: std::result::Result<Value, Failure>,
 }
 
@@ -170,6 +171,7 @@ impl Finished {
             "chunk": self.chunk,
             "index": self.index,
             "job": self.job,
+            "duration_ms": self.duration_ms,
             "outcome": outcome,
         })
     }
@@ -190,6 +192,9 @@ pub(crate) fn skipped_line(index: usize, job: &Value) -> Value {
 #[serde(deny_unknown_fields)]
 struct OpenJob {
     url: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    run_at: Option<Value>,
 }
 
 /// The built-in runner: opens `{"url": "https://..."}` in `page` and answers
@@ -396,11 +401,12 @@ mod tests {
             index: 4,
             job: job.clone(),
             attempts: 2,
+            duration_ms: 12,
             answer: Ok(json!({ "title": "t" })),
         };
         assert_eq!(
             ok.line(),
-            json!({ "chunk": 1, "index": 4, "job": job, "outcome":
+            json!({ "chunk": 1, "index": 4, "job": job, "duration_ms": 12, "outcome":
                 { "status": "ok", "attempts": 2, "result": { "title": "t" } } })
         );
         assert_eq!(ok.retries(), 1);
@@ -409,6 +415,7 @@ mod tests {
             index: 0,
             job: job.clone(),
             attempts: 1,
+            duration_ms: 5,
             answer: Err(Failure {
                 message: "no".into(),
                 denied: true,

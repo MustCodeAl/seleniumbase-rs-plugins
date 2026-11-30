@@ -25,6 +25,9 @@ pub const MAX_JOB_TIMEOUT_SECS: u64 = 3600;
 /// The longest pause before a retry, in milliseconds.
 pub const MAX_BACKOFF_MS: u64 = 60_000;
 
+/// The fastest rate limit allowed, in jobs per second.
+pub const MAX_RATE_LIMIT_PER_SEC: u32 = 1000;
+
 /// The runner that opens a URL and records its title.
 pub(crate) const OPEN_RUNNER: &str = "open";
 
@@ -57,6 +60,12 @@ pub struct BatcherConfig {
     /// The pause before the first retry, in milliseconds; each later retry
     /// waits twice as long, up to one minute.
     pub backoff_ms: u64,
+    /// Random/deterministic jitter added to retry backoff, in milliseconds (0 to 60,000).
+    pub jitter_ms: u64,
+    /// Optional global rate limit across concurrent workers, in job starts per second (1 to 1,000).
+    pub rate_limit_per_sec: Option<u32>,
+    /// Optional per-host QPS limit (1 to 1,000), distinct from global concurrency and proxy rotation.
+    pub qps_per_host: Option<u32>,
     /// `open`, or the name of the plugin whose job runner does the work,
     /// such as `fetcher` or `extractor`.
     pub runner: String,
@@ -82,6 +91,9 @@ impl Default for BatcherConfig {
             job_timeout_secs: 60,
             retries: 1,
             backoff_ms: 500,
+            jitter_ms: 0,
+            rate_limit_per_sec: None,
+            qps_per_host: None,
             runner: OPEN_RUNNER.to_owned(),
             max_jobs: 10_000,
             ordered: false,
@@ -111,6 +123,23 @@ impl BatcherConfig {
         }
         if self.backoff_ms > MAX_BACKOFF_MS {
             return bad(format!("`backoff_ms` is at most {MAX_BACKOFF_MS}"));
+        }
+        if self.jitter_ms > MAX_BACKOFF_MS {
+            return bad(format!("`jitter_ms` is at most {MAX_BACKOFF_MS}"));
+        }
+        if let Some(rps) = self.rate_limit_per_sec
+            && !(1..=MAX_RATE_LIMIT_PER_SEC).contains(&rps)
+        {
+            return bad(format!(
+                "`rate_limit_per_sec` is from 1 to {MAX_RATE_LIMIT_PER_SEC}"
+            ));
+        }
+        if let Some(qps) = self.qps_per_host
+            && !(1..=MAX_RATE_LIMIT_PER_SEC).contains(&qps)
+        {
+            return bad(format!(
+                "`qps_per_host` is from 1 to {MAX_RATE_LIMIT_PER_SEC}"
+            ));
         }
         if !(1..=MAX_JOBS_LIMIT).contains(&self.max_jobs) {
             return bad(format!("`max_jobs` is from 1 to {MAX_JOBS_LIMIT}"));
@@ -156,5 +185,21 @@ impl BatcherConfig {
             .checked_shl(attempt.saturating_sub(1))
             .unwrap_or(u64::MAX);
         Duration::from_millis(self.backoff_ms.saturating_mul(factor).min(MAX_BACKOFF_MS))
+    }
+
+    /// Retry backoff with bounded deterministic/PRNG jitter (`0..=self.jitter_ms`).
+    #[must_use]
+    pub fn backoff_with_jitter(&self, attempt: u32, entropy: u64) -> Duration {
+        let base_ms = u64::try_from(self.backoff(attempt).as_millis()).unwrap_or(MAX_BACKOFF_MS);
+        let jitter = if self.jitter_ms == 0 {
+            0
+        } else {
+            // SplitMix64 mixing so sequential jobs get well-spread jitter.
+            let mut z = entropy.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (z ^ (z >> 31)) % (self.jitter_ms + 1)
+        };
+        Duration::from_millis(base_ms.saturating_add(jitter).min(MAX_BACKOFF_MS))
     }
 }

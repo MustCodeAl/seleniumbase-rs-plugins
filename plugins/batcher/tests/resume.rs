@@ -57,8 +57,15 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
         .run(&set_with(options(&path, "worker"), &[&worker]), &input)
         .unwrap();
     assert_eq!(
-        second,
-        json!({ "total": 6, "ok": 0, "failed": 3, "skipped": 3, "retried": 0, "chunks": 1 })
+        (
+            second["total"].as_u64(),
+            second["ok"].as_u64(),
+            second["failed"].as_u64(),
+            second["skipped"].as_u64(),
+            second["retried"].as_u64(),
+            second["chunks"].as_u64(),
+        ),
+        (Some(6), Some(0), Some(3), Some(3), Some(0), Some(1))
     );
     assert_eq!(worker.total(), 3);
     let lines = rig.sink.lines();
@@ -94,8 +101,15 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
         .run(&set_with(options(&path, "worker"), &[&worker]), &input)
         .unwrap();
     assert_eq!(
-        fourth,
-        json!({ "total": 6, "ok": 0, "failed": 0, "skipped": 6, "retried": 0, "chunks": 0 })
+        (
+            fourth["total"].as_u64(),
+            fourth["ok"].as_u64(),
+            fourth["failed"].as_u64(),
+            fourth["skipped"].as_u64(),
+            fourth["retried"].as_u64(),
+            fourth["chunks"].as_u64(),
+        ),
+        (Some(6), Some(0), Some(0), Some(6), Some(0), Some(0))
     );
     assert_eq!(worker.total(), 0);
     assert_eq!(rig.browser.contexts_made(), 0);

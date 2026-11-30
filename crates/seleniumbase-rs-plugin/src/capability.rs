@@ -114,6 +114,8 @@ pub enum Capability {
     TestHooks,
     /// Run as a task.
     Task,
+    /// Run scheduled or batched jobs.
+    JobRunner,
     /// Write files to the run's output.
     ArtifactsWrite,
     /// Host network access.
@@ -245,6 +247,7 @@ impl fmt::Display for Capability {
             C::Contexts => f.write_str("contexts"),
             C::TestHooks => f.write_str("test.hooks"),
             C::Task => f.write_str("task"),
+            C::JobRunner => f.write_str("job.runner"),
             C::ArtifactsWrite => f.write_str("artifacts.write"),
             C::HostNet(NetScope::Loopback) => f.write_str("host.net:loopback"),
             C::HostNet(NetScope::Any) => f.write_str("host.net:any"),
@@ -324,6 +327,7 @@ impl FromStr for Capability {
             ("contexts", None) => C::Contexts,
             ("test.hooks", None) => C::TestHooks,
             ("task", None) => C::Task,
+            ("job.runner", None) => C::JobRunner,
             ("artifacts.write", None) => C::ArtifactsWrite,
             ("host.net", Some("loopback")) => C::HostNet(NetScope::Loopback),
             ("host.net", Some("any")) => C::HostNet(NetScope::Any),

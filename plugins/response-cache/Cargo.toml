@@ -1,0 +1,19 @@
+[package]
+name = "seleniumbase-rs-plugin-response-cache"
+description = "Persistent disk-backed response cache and URL deduplication plugin keyed by normalized URL, fingerprint bucket, and proxy bucket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["seleniumbase-rs", "plugin", "cache", "dedup", "network"]
+
+[dependencies]
+seleniumbase-rs-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[dev-dependencies]
+seleniumbase-rs-plugin-testing.workspace = true

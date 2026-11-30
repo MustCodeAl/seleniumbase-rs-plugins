@@ -727,6 +727,87 @@ pub trait PageHandle: Send + Sync {
     }
 }
 
+/// Parameters passed to [`Plugin::before_human_input`] before typing or clicking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HumanInputRequest {
+    /// Target page identifier.
+    pub page: PageId,
+    /// CSS or semantic selector targeted by the action.
+    pub selector: String,
+    /// Kind of input action (`"click"`, `"type"`, `"move"`, `"scroll"`, etc.).
+    pub kind: String,
+    /// Character count when typing, if applicable.
+    pub text_len: Option<usize>,
+}
+
+impl HumanInputRequest {
+    /// Build a new human-input request descriptor.
+    #[must_use]
+    pub fn new(page: PageId, selector: impl Into<String>, kind: impl Into<String>) -> Self {
+        Self {
+            page,
+            selector: selector.into(),
+            kind: kind.into(),
+            text_len: None,
+        }
+    }
+
+    /// Attach the length of text being typed.
+    #[must_use]
+    pub fn with_text_len(mut self, len: usize) -> Self {
+        self.text_len = Some(len);
+        self
+    }
+}
+
+/// Signal emitted to [`Plugin::on_captcha_detected`] when a challenge is observed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CaptchaSignal {
+    /// Page where the challenge was observed.
+    pub page: PageId,
+    /// Page URL when detected.
+    pub url: String,
+    /// Challenge provider or detector label (for example `"turnstile"`, `"recaptcha"`).
+    pub kind: String,
+    /// HTTP status code if known.
+    pub status: Option<u16>,
+}
+
+impl CaptchaSignal {
+    /// Build a new CAPTCHA detection signal.
+    #[must_use]
+    pub fn new(page: PageId, url: impl Into<String>, kind: impl Into<String>) -> Self {
+        Self {
+            page,
+            url: url.into(),
+            kind: kind.into(),
+            status: None,
+        }
+    }
+
+    /// Attach the HTTP status code observed alongside the challenge.
+    #[must_use]
+    pub fn with_status(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
+    }
+}
+
+/// Decision returned by [`Plugin::on_captcha_detected`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum CaptchaOutcome {
+    /// Plugin did not handle the challenge; continue checking remaining plugins.
+    #[default]
+    Skipped,
+    /// Plugin solved or cleared the challenge; stop dispatching further handlers.
+    Solved,
+    /// Plugin requests aborting/failing the current navigation due to the challenge.
+    Abort,
+}
+
 /// A plugin. Every hook is optional and does nothing by default.
 #[async_trait]
 pub trait Plugin: Send + Sync + 'static {
@@ -887,6 +968,24 @@ pub trait Plugin: Send + Sync + 'static {
     /// The browser is about to close.
     async fn on_close(&self) -> Result<()> {
         Ok(())
+    }
+
+    /// Runs before a humanized input action (click, type, scroll, move) on `page`.
+    async fn before_human_input(
+        &self,
+        _page: &dyn PageHandle,
+        _input: &HumanInputRequest,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Runs when a CAPTCHA or challenge is detected on `page`.
+    async fn on_captcha_detected(
+        &self,
+        _page: &dyn PageHandle,
+        _signal: &CaptchaSignal,
+    ) -> Result<CaptchaOutcome> {
+        Ok(CaptchaOutcome::Skipped)
     }
 }
 
@@ -1321,6 +1420,58 @@ impl PluginSet {
             }
         }
         failures
+    }
+
+    /// Runs [`Plugin::before_human_input`] on every plugin in order.
+    ///
+    /// # Errors
+    ///
+    /// The first hook error, as [`PluginError::Hook`].
+    pub async fn before_human_input(
+        &self,
+        page: &dyn PageHandle,
+        input: &HumanInputRequest,
+    ) -> Result<()> {
+        for entry in self.ordered() {
+            self.run_hook(
+                entry,
+                "before_human_input",
+                entry.plugin.before_human_input(
+                    &self.guard_page(entry, Scope::Hook("before_human_input"), page),
+                    input,
+                ),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Runs [`Plugin::on_captcha_detected`] on each plugin until one solves or fails the challenge.
+    ///
+    /// # Errors
+    ///
+    /// The first hook error, as [`PluginError::Hook`].
+    pub async fn on_captcha_detected(
+        &self,
+        page: &dyn PageHandle,
+        signal: &CaptchaSignal,
+    ) -> Result<CaptchaOutcome> {
+        for entry in self.ordered() {
+            let outcome = self
+                .run_hook(
+                    entry,
+                    "on_captcha_detected",
+                    entry.plugin.on_captcha_detected(
+                        &self.guard_page(entry, Scope::Hook("on_captcha_detected"), page),
+                        signal,
+                    ),
+                )
+                .await?;
+            if !matches!(outcome, CaptchaOutcome::Skipped) {
+                return Ok(outcome);
+            }
+        }
+        Ok(CaptchaOutcome::Skipped)
     }
 }
 

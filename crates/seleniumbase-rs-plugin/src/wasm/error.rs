@@ -107,7 +107,7 @@ pub enum WasmError {
         /// The memory's size in bytes.
         memory: usize,
     },
-    /// A function returned more bytes than [`Limits::max_value_bytes`](crate::Limits::max_value_bytes).
+    /// A function returned more bytes than [`Limits::max_value_bytes`](crate::wasm::Limits::max_value_bytes).
     #[error("`{export}` returned {length} bytes, more than the limit of {limit}")]
     TooLong {
         /// The function.

@@ -5,6 +5,17 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-29
+
+### Added
+
+- **`seleniumbase-rs-plugin-fetcher`**: Added `ReferrerPolicy`, `ReferrerRule`, `ReferrerRuleSet`, and `referrer_policy` / `referrer_rules` options (moved from `seleniumbase-rs` core).
+- **`seleniumbase-rs-plugin-browser`**: Added `ProfileSet` with `(user_agent, canvas, webgl, timezone, screen)` `BucketSignature` anti-collision provisioning, AES-256-GCM at-rest encryption (`SBRSBRW1`), `with_encryption_key`, `save_profile`, `load_profile`, `user_data_dir`, `ProfileReferrerRule` (`referrer_policy` / `referrer_rules`), and `geo::catalog()`.
+- **`seleniumbase-rs-plugin-batcher`**: Added `HostQueue`, `qps_per_host` per-host rate limiting, and `429 Retry-After` cooldown retries (`parse_retry_after`).
+- **`seleniumbase-rs-plugin-crawler`**: Added `crawler::graph` (`LinkGraphStore`, `LinkGraphDiff`, `PageRankMetric`).
+- **`seleniumbase-rs-plugin-checkout`**: Added `CheckoutFlow::{swap_proxy, run_stage, run_stage_with_proxy_retry, run_flow_with_proxy_retry}`.
+- **`seleniumbase-rs-plugin-proxy-health`, `json-capture`, `response-cache`**: Added bounded credential-redacted `EgressLedgerEntry` ledger (`ledger()`, `drain_ledger()`) to `proxy-health`, JSON capture & replay stubs in `json-capture`, and disk-backed normalized/bucketed response caching in `response-cache`.
+
 ### Changed
 
 - **`seleniumbase-rs-plugin` (`wasm` feature)**: moved the sandboxed `wasmi` WebAssembly plugin host out of `plugins/wasm` into an opt-in feature (`features = ["wasm"]`, `seleniumbase_rs_plugin::wasm`) of the plugin framework crate itself.

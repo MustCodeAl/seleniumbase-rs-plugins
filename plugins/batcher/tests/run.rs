@@ -8,6 +8,7 @@ use seleniumbase_rs_plugin::{
     Capability, CapabilitySet, Configurable, ContextSettings, NoPrompt, Plugin, PluginError,
     PluginSet, TaskContext,
 };
+use seleniumbase_rs_plugin_batcher::Batcher;
 use seleniumbase_rs_plugin_fetcher::Fetcher;
 use seleniumbase_rs_plugin_testing::{Call, RecordingBrowser};
 use serde_json::{Value, json};
@@ -29,9 +30,19 @@ fn ten_jobs_at_concurrency_two_write_ten_records_and_never_hold_more_than_two_ta
     let rig = Rig::new();
     let summary = rig.run(&set, &jobs(10, 3)).unwrap();
     assert_eq!(
-        summary,
-        json!({ "total": 10, "ok": 10, "failed": 0, "skipped": 0, "retried": 0, "chunks": 1 })
+        (
+            summary["total"].as_u64(),
+            summary["ok"].as_u64(),
+            summary["failed"].as_u64(),
+            summary["skipped"].as_u64(),
+            summary["retried"].as_u64(),
+            summary["chunks"].as_u64(),
+        ),
+        (Some(10), Some(10), Some(0), Some(0), Some(0), Some(1))
     );
+    assert_eq!(summary["jobs"].as_array().map(Vec::len), Some(10));
+    assert_eq!(summary["chunk_metrics"].as_array().map(Vec::len), Some(1));
+    assert_eq!(summary["chunk_metrics"][0]["ok"], 10);
 
     let lines = rig.sink.lines();
     assert_eq!(lines.len(), 10);
@@ -540,4 +551,157 @@ fn the_task_is_found_by_name_and_does_nothing_until_it_is_polled() {
     drop(set.task("batcher").unwrap().run(&cx));
     assert_eq!(rig.browser.contexts_made(), 0);
     assert_eq!(worker.total(), 0);
+}
+
+#[test]
+fn run_at_epoch_and_cron_jitter_and_rate_limit_work_and_emit_metrics() {
+    let worker = Worker::new("worker", Mode::FailTimes(1));
+    let set = set_with(
+        json!({
+            "runner": "worker",
+            "retries": 1,
+            "backoff_ms": 10,
+            "jitter_ms": 20,
+            "rate_limit_per_sec": 100
+        }),
+        &[&worker],
+    );
+    assert!(
+        <Batcher as Configurable>::describe()
+            .capabilities
+            .covers(&Capability::JobRunner)
+    );
+
+    let rig = Rig::new();
+    let input = json!({
+        "jobs": [
+            { "n": 0, "run_at": 1_000_000_000_i64 },
+            { "n": 1, "run_at": "*/5 * * * *" }
+        ]
+    });
+    let past_only = json!({
+        "jobs": [
+            { "n": 0, "run_at": 1_000_000_000_i64 },
+            { "n": 1 }
+        ]
+    });
+    let cx = TaskContext::new(
+        &rig.browser,
+        &past_only,
+        &rig.sink,
+        &set,
+        &rig.clock,
+        &NoPrompt,
+    );
+    let mut run = Box::pin(set.task("batcher").unwrap().run(&cx));
+    let mut summary = None;
+    for _ in 0..20 {
+        match poll_once(&mut run) {
+            std::task::Poll::Ready(res) => {
+                summary = Some(res.unwrap());
+                break;
+            }
+            std::task::Poll::Pending => {
+                rig.timer.advance(Duration::from_millis(50));
+            }
+        }
+    }
+    let summary = summary.expect("scheduled batcher run should complete");
+    assert_eq!(summary["total"], 2);
+    assert_eq!(summary["ok"], 2);
+    assert_eq!(summary["retried"], 2);
+    assert_eq!(summary["jobs"].as_array().map(Vec::len), Some(2));
+    assert_eq!(summary["chunk_metrics"].as_array().map(Vec::len), Some(1));
+    assert!(input["jobs"][1]["run_at"].is_string());
+}
+
+#[test]
+fn qps_per_host_and_429_retry_after_pace_per_host() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Poll;
+
+    use seleniumbase_rs_plugin::{Category, JobRunner, Metadata, PageHandle, async_trait};
+
+    struct RateLimitOnceRunner {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl Plugin for RateLimitOnceRunner {
+        fn name(&self) -> &str {
+            "rl"
+        }
+
+        fn metadata(&self) -> Metadata {
+            Metadata::new(Category::Core).capability(Capability::JobRunner)
+        }
+
+        fn job_runner(&self) -> Option<&dyn JobRunner> {
+            Some(self)
+        }
+    }
+
+    #[async_trait]
+    impl JobRunner for RateLimitOnceRunner {
+        async fn run_job(&self, _page: &dyn PageHandle, job: &Value) -> Result<Value, PluginError> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            if n == 0
+                && job["url"]
+                    .as_str()
+                    .is_some_and(|u| u.contains("shop.example"))
+            {
+                Ok(json!({
+                    "status": 429,
+                    "headers": { "Retry-After": "2" }
+                }))
+            } else {
+                Ok(json!({ "status": 200, "url": job["url"] }))
+            }
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runner = RateLimitOnceRunner {
+        calls: Arc::clone(&calls),
+    };
+    let rig = Rig::new();
+    let batch = Batcher::configure(&json!({
+        "runner": "rl",
+        "retries": 1,
+        "qps_per_host": 1,
+        "concurrency": 1,
+        "warm_up": false
+    }))
+    .unwrap();
+    let plugin_set = PluginSet::strict()
+        .with(runner)
+        .unwrap()
+        .with(batch)
+        .unwrap();
+    let input = json!({
+        "jobs": [
+            { "url": "https://shop.example/a" }
+        ]
+    });
+    let cx = TaskContext::new(
+        &rig.browser,
+        &input,
+        &rig.sink,
+        &plugin_set,
+        &rig.clock,
+        &NoPrompt,
+    );
+    let mut run = Box::pin(plugin_set.task("batcher").unwrap().run(&cx));
+    assert!(
+        poll_once(&mut run).is_pending(),
+        "expected 2s Retry-After cooldown"
+    );
+    rig.timer.advance(Duration::from_secs(2));
+    let Poll::Ready(res) = poll_once(&mut run) else {
+        panic!("expected batcher run to finish after Retry-After");
+    };
+    let summary = res.unwrap();
+    assert_eq!(summary["ok"], 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

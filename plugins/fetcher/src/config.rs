@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use seleniumbase_rs_plugin::{PluginError, ResourceKind, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::referrer::{ReferrerPolicy, ReferrerRuleSet};
+
 /// The largest `max_body_bytes` accepted: a captured body lives in memory.
 pub const MAX_BODY_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -58,6 +60,10 @@ pub struct FetcherConfig {
     /// URL patterns the `headers` go to. Empty means every request, including
     /// those to third parties: give patterns when a header carries a secret.
     pub header_urls: Vec<String>,
+    /// Optional default `Referrer-Policy` header applied to every request.
+    pub referrer_policy: Option<ReferrerPolicy>,
+    /// Optional named reusable set of per-URL `{ url_match, replace_with }` referrer rules.
+    pub referrer_rules: Option<ReferrerRuleSet>,
     /// The most bytes kept of one captured body and of one fetched body.
     pub max_body_bytes: usize,
     /// The most captured responses kept; the oldest go first.
@@ -72,6 +78,8 @@ impl Default for FetcherConfig {
             capture: Vec::new(),
             headers: BTreeMap::new(),
             header_urls: Vec::new(),
+            referrer_policy: None,
+            referrer_rules: None,
             max_body_bytes: 2 * 1024 * 1024,
             max_captures: 500,
         }
@@ -102,6 +110,9 @@ impl FetcherConfig {
             }
         }
         check_headers(&self.headers)?;
+        if let Some(ref rules) = self.referrer_rules {
+            rules.check()?;
+        }
         if self.max_body_bytes > MAX_BODY_LIMIT {
             return Err(PluginError::Config(format!(
                 "fetcher: `max_body_bytes` is at most {MAX_BODY_LIMIT}"
@@ -145,10 +156,20 @@ fn kind(name: &str) -> Result<ResourceKind> {
 
 /// A glob is bad when it is empty or holds whitespace or a control character:
 /// no URL does, so it could never match.
-fn check_glob(option: &str, glob: &str) -> Result<()> {
+pub(crate) fn check_glob(option: &str, glob: &str) -> Result<()> {
     if glob.is_empty() || glob.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(PluginError::Config(format!(
             "fetcher: bad glob `{glob}` in `{option}`"
+        )));
+    }
+    Ok(())
+}
+
+/// Validates a header value for line breaks, NUL bytes, and excessive length.
+pub(crate) fn check_header_value(name: &str, value: &str) -> Result<()> {
+    if value.len() > 8192 || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        return Err(PluginError::Config(format!(
+            "fetcher: the value of header `{name}` has a line break or is too long"
         )));
     }
     Ok(())
@@ -178,11 +199,7 @@ fn check_headers(headers: &BTreeMap<String, String>) -> Result<()> {
                 "fetcher: the header `{name}` cannot be set"
             )));
         }
-        if value.len() > 8192 || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
-            return Err(PluginError::Config(format!(
-                "fetcher: the value of header `{name}` has a line break or is too long"
-            )));
-        }
+        check_header_value(name, value)?;
     }
     Ok(())
 }

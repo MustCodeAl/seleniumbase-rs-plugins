@@ -1,0 +1,18 @@
+[package]
+name = "seleniumbase-rs-plugin-json-capture"
+description = "A seleniumbase-rs plugin that captures matching JSON API responses, streams them to a sink, and supports replay stubbing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["seleniumbase-rs", "plugin", "network", "json", "capture"]
+
+[dependencies]
+seleniumbase-rs-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+seleniumbase-rs-plugin-testing.workspace = true

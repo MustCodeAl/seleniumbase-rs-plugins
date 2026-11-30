@@ -37,6 +37,12 @@ pub use seleniumbase_rs_plugin_crx as crx;
 pub use seleniumbase_rs_plugin_extractor as extractor;
 #[cfg(feature = "fetcher")]
 pub use seleniumbase_rs_plugin_fetcher as fetcher;
+#[cfg(feature = "json-capture")]
+pub use seleniumbase_rs_plugin_json_capture as json_capture;
+#[cfg(feature = "proxy-health")]
+pub use seleniumbase_rs_plugin_proxy_health as proxy_health;
+#[cfg(feature = "response-cache")]
+pub use seleniumbase_rs_plugin_response_cache as response_cache;
 #[cfg(feature = "shield")]
 pub use seleniumbase_rs_plugin_shield as shield;
 
@@ -74,6 +80,18 @@ pub fn registry() -> Registry {
     #[cfg(feature = "browser")]
     {
         registry = registry.with(Descriptor::of::<browser::BrowserSession>());
+    }
+    #[cfg(feature = "json-capture")]
+    {
+        registry = registry.with(Descriptor::of::<json_capture::JsonCapture>());
+    }
+    #[cfg(feature = "proxy-health")]
+    {
+        registry = registry.with(Descriptor::of::<proxy_health::ProxyHealth>());
+    }
+    #[cfg(feature = "response-cache")]
+    {
+        registry = registry.with(Descriptor::of::<response_cache::ResponseCache>());
     }
     registry
 }
