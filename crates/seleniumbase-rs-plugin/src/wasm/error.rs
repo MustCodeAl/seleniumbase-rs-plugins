@@ -2,16 +2,41 @@
 
 use std::path::PathBuf;
 
-use crate::PluginError;
+use thiserror::Error;
 
-use super::ABI_VERSION;
+use super::constants::ABI_VERSION;
+use crate::error::PluginError;
+
+/// Underlying detail explaining why a WebAssembly export failed ABI typing.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum ExportTypeError {
+    /// The export exists, but is a global, table, or memory rather than a function.
+    #[error("it is not a function")]
+    NotAFunction,
+    /// The exported function's signature does not match the ABI specification.
+    #[error("{0}")]
+    Signature(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Underlying UTF-8 or JSON decode failure for an ABI return payload.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum JsonDecodeError {
+    /// The module returned raw memory bytes that are not valid UTF-8.
+    #[error("not valid UTF-8: {0}")]
+    Utf8(#[from] std::str::Utf8Error),
+    /// The UTF-8 payload could not be deserialized as the expected JSON shape.
+    #[error(transparent)]
+    Parse(#[from] serde_json::Error),
+}
 
 /// Why the host refused a WebAssembly plugin module.
 ///
 /// Every variant describes the module or the file, never the host: loading a
 /// module returns one of these instead of panicking or hanging. A `WasmError`
 /// converts into a [`PluginError`] with the same message.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum WasmError {
     /// The module's file could not be read.
@@ -33,7 +58,7 @@ pub enum WasmError {
     /// The bytes are not a valid WebAssembly binary module, or use something the
     /// host does not allow (a second memory, a 64-bit memory).
     #[error("not a valid WebAssembly module: {0}")]
-    InvalidModule(String),
+    InvalidModule(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// The module imports something. An ABI 1 module has no imports.
     #[error(
         "the module imports `{module}`::`{name}`; an ABI {ABI_VERSION} plugin has no imports (no files, network or clock)"
@@ -54,17 +79,18 @@ pub enum WasmError {
     },
     /// The module could not be instantiated.
     #[error("the module could not be started: {0}")]
-    Instantiate(String),
+    Instantiate(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// A required export is missing, or is not a function (a memory for `memory`).
     #[error("the module does not export `{0}`")]
     MissingExport(&'static str),
     /// An export exists but is not what the ABI wants.
-    #[error("the export `{export}` is not what ABI {ABI_VERSION} wants: {reason}")]
+    #[error("the export `{export}` is not what ABI {ABI_VERSION} wants: {source}")]
     BadExport {
-        /// The export's name.
+        /// Exported ABI symbol name whose type or kind failed validation.
         export: &'static str,
-        /// What is wrong with it.
-        reason: String,
+        /// Underlying type mismatch or non-function export error.
+        #[source]
+        source: ExportTypeError,
     },
     /// An export starts with the reserved prefix `sbrs_` but the ABI has no such function.
     #[error(
@@ -98,7 +124,7 @@ pub enum WasmError {
         "`{export}` returned a range outside the module's memory (pointer {pointer}, length {length}, memory {memory} bytes)"
     )]
     OutOfBounds {
-        /// The function.
+        /// Exported ABI function name that produced the out-of-bounds range.
         export: &'static str,
         /// The pointer half of the packed value.
         pointer: u32,
@@ -110,7 +136,7 @@ pub enum WasmError {
     /// A function returned more bytes than [`Limits::max_value_bytes`](crate::wasm::Limits::max_value_bytes).
     #[error("`{export}` returned {length} bytes, more than the limit of {limit}")]
     TooLong {
-        /// The function.
+        /// Exported ABI function name whose payload exceeded the byte limit.
         export: &'static str,
         /// The length half of the packed value.
         length: u32,
@@ -118,17 +144,18 @@ pub enum WasmError {
         limit: usize,
     },
     /// A function returned text that is not valid UTF-8 or not the JSON the ABI wants.
-    #[error("`{export}` returned invalid JSON: {message}")]
+    #[error("`{export}` returned invalid JSON: {source}")]
     Json {
-        /// The function.
+        /// Exported ABI function name whose returned bytes failed UTF-8 or JSON decoding.
         export: &'static str,
-        /// What the parser said.
-        message: String,
+        /// Underlying UTF-8 or JSON parser failure.
+        #[source]
+        source: JsonDecodeError,
     },
     /// A function returned well-formed JSON with a value the host refuses.
     #[error("`{export}` returned a value the host refuses: {reason}")]
     Value {
-        /// The function.
+        /// Exported ABI function name whose decoded value violated ABI bounds.
         export: &'static str,
         /// Why.
         reason: String,
@@ -137,6 +164,6 @@ pub enum WasmError {
 
 impl From<WasmError> for PluginError {
     fn from(error: WasmError) -> Self {
-        PluginError::other(error.to_string())
+        PluginError::from_source(error)
     }
 }

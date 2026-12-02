@@ -69,7 +69,7 @@ fn options_are_read_with_kebab_case_names() {
 #[test]
 fn an_unknown_option_is_refused() {
     let error = Shield::configure(&json!({ "levle": "strict" })).unwrap_err();
-    assert!(matches!(error, PluginError::Config(_)), "{error:?}");
+    assert!(error.is_config(), "{error:?}");
     assert!(error.to_string().contains("levle"), "{error}");
 }
 
@@ -82,10 +82,7 @@ fn a_wrong_value_is_refused() {
         json!("strict"),
     ] {
         let error = Shield::configure(&options).unwrap_err();
-        assert!(
-            matches!(error, PluginError::Config(_)),
-            "{options}: {error:?}"
-        );
+        assert!(error.is_config(), "{options}: {error:?}");
     }
 }
 
@@ -93,10 +90,7 @@ fn a_wrong_value_is_refused() {
 fn the_options_that_do_nothing_yet_are_refused_when_turned_on() {
     for option in ["sweep_stale_profiles", "clear_between_tests"] {
         let error = Shield::configure(&json!({ option: true })).unwrap_err();
-        assert!(
-            matches!(error, PluginError::Config(_)),
-            "{option}: {error:?}"
-        );
+        assert!(error.is_config(), "{option}: {error:?}");
         assert!(error.to_string().contains(option), "{error}");
         // Off is the same as not saying it.
         assert_eq!(
@@ -122,10 +116,7 @@ fn bad_block_hosts_are_refused() {
         "bücher.example",
     ] {
         let error = Shield::configure(&json!({ "extra_block_hosts": [host] })).unwrap_err();
-        assert!(
-            matches!(error, PluginError::Config(_)),
-            "{host:?}: {error:?}"
-        );
+        assert!(error.is_config(), "{host:?}: {error:?}");
     }
 }
 
@@ -200,7 +191,7 @@ fn the_registry_builds_it_by_name() {
     else {
         panic!("an unknown option must fail");
     };
-    assert!(matches!(error, PluginError::Config(_)));
+    assert!(error.is_config());
 }
 
 #[test]

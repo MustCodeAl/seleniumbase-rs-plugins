@@ -8,7 +8,37 @@ use seleniumbase_rs_plugin::{NetRule, PluginError, RequestFilter, Result};
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-use crate::{geo, session};
+use crate::geo;
+
+/// Validation failure for a persistent container/session name.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct NameError(String);
+
+/// Validates a container/session name (`1..=64` ASCII alnum/`.`/`_`/`-`, starting with alnum).
+pub(crate) fn check_name(name: &str) -> std::result::Result<(), NameError> {
+    if name.is_empty() || name.len() > 64 {
+        return Err(NameError("`session` must be 1 to 64 characters".to_owned()));
+    }
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(NameError("`session` is empty".to_owned()));
+    };
+    if !first.is_ascii_alphanumeric() {
+        return Err(NameError(
+            "`session` must start with an ASCII letter or digit".to_owned(),
+        ));
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(NameError(
+            "`session` may only contain ASCII letters, digits, `.`, `_`, or `-`".to_owned(),
+        ));
+    }
+    Ok(())
+}
 
 /// Default folder storing containerized session bundles.
 pub(crate) const DEFAULT_SESSION_DIR: &str = "saved_sessions";
@@ -534,7 +564,7 @@ impl SessionConfig {
     /// [`PluginError::Config`] naming the invalid option.
     pub(crate) fn normalize_and_check(&mut self) -> Result<()> {
         if let Some(ref name) = self.session {
-            session::check_name(name).map_err(bad)?;
+            check_name(name).map_err(bad)?;
         }
         if self.save_on_close && self.session.is_none() {
             return Err(bad("`save_on_close` requires `session` (or `container`)"));

@@ -88,13 +88,13 @@ pub struct PageMetadata {
     pub og_type: Option<String>,
     /// OpenGraph site name (`og:site_name`).
     pub og_site_name: Option<String>,
-    /// Twitter card type (`twitter:card`).
+    /// Card layout variant from `<meta name="twitter:card">` (e.g. `"summary"`).
     pub twitter_card: Option<String>,
-    /// Twitter title (`twitter:title`).
+    /// Headline supplied by `<meta name="twitter:title">`.
     pub twitter_title: Option<String>,
-    /// Twitter description (`twitter:description`).
+    /// Summary blurb supplied by `<meta name="twitter:description">`.
     pub twitter_description: Option<String>,
-    /// Twitter image (`twitter:image`).
+    /// Preview graphic URL supplied by `<meta name="twitter:image">`.
     pub twitter_image: Option<String>,
     /// All additional raw `<meta>` properties and names.
     pub custom: BTreeMap<String, String>,
@@ -107,7 +107,6 @@ impl PageMetadata {
         let document = Html::parse_document(html_text);
         let mut meta = Self::default();
 
-        // Title
         if let Some(title_elem) = document.select(&TITLE_SEL).next() {
             let text = element_text(&title_elem);
             if !text.is_empty() {

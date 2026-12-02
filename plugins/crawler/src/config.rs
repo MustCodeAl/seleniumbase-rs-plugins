@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::url::WebUrl;
 
+/// The name the plugin is enabled by.
+pub(crate) const NAME: &str = "crawler";
+
+/// A configuration or input error of the crawler.
+pub(crate) fn bad(why: impl std::fmt::Display) -> PluginError {
+    PluginError::Config(format!("crawler: {why}"))
+}
+
 /// The largest `max_pages` accepted.
 pub const MAX_PAGES_LIMIT: usize = 50_000;
 
@@ -162,10 +170,6 @@ impl Default for CrawlerConfig {
             markdown: false,
         }
     }
-}
-
-fn bad(why: impl std::fmt::Display) -> PluginError {
-    PluginError::Config(format!("crawler: {why}"))
 }
 
 impl CrawlerConfig {

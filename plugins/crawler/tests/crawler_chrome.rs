@@ -22,7 +22,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -33,8 +32,6 @@ use seleniumbase_rs_plugin::{
 use seleniumbase_rs_plugin_crawler::Crawler;
 use seleniumbase_rs_plugin_testing::{ManualTimer, VecSink, block_on};
 use serde_json::{Value, json};
-
-static RUNS: AtomicUsize = AtomicUsize::new(0);
 
 fn chrome() -> PathBuf {
     if let Some(path) = std::env::var_os("SB_TEST_CHROME") {
@@ -179,18 +176,35 @@ fn inject(expression: &str) -> String {
 
 // ---- the tab ---------------------------------------------------------------------
 
+#[derive(Debug, thiserror::Error)]
+enum ChromeError {
+    #[error("temp profile dir: {0}")]
+    TempDir(#[source] std::io::Error),
+    #[error("could not start Chrome: {0}")]
+    StartChrome(#[source] std::io::Error),
+    #[error("no answer in the dumped page of {url}: {snippet}")]
+    NoAnswer { url: String, snippet: String },
+    #[error("unterminated answer")]
+    UnterminatedAnswer,
+    #[error("the page script gave no answer")]
+    EmptyAnswer,
+    #[error("invalid JSON `{snippet}`: {source}")]
+    Json {
+        snippet: String,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("{0}")]
+    PageScript(String),
+}
+
 /// Evaluates `expression` in the page at `url`, in headless Chrome.
 fn run_in_chrome(
     url: &str,
     expression: &Expression,
     script: &str,
-) -> std::result::Result<Value, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "sbrs-crawler-{}-{}",
-        std::process::id(),
-        RUNS.fetch_add(1, Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+) -> std::result::Result<Value, ChromeError> {
+    let dir = tempfile::tempdir().map_err(ChromeError::TempDir)?;
     *expression.lock().unwrap() = Some(script.to_owned());
     let output = Command::new(chrome())
         .args([
@@ -201,32 +215,37 @@ fn run_in_chrome(
             "--disable-extensions",
             "--disable-background-networking",
         ])
-        .arg(format!("--user-data-dir={}", dir.join("profile").display()))
+        .arg(format!(
+            "--user-data-dir={}",
+            dir.path().join("profile").display()
+        ))
         .arg("--dump-dom")
         .arg(url)
         .output();
     *expression.lock().unwrap() = None;
-    let output = output.map_err(|e| format!("could not start Chrome: {e}"))?;
+    let output = output.map_err(ChromeError::StartChrome)?;
     let dumped = String::from_utf8_lossy(&output.stdout).into_owned();
-    let _ = std::fs::remove_dir_all(&dir);
     let open = "<pre id=\"sbrs-out\">";
-    let start = dumped.find(open).ok_or_else(|| {
-        format!(
-            "no answer in the dumped page of {url}: {}",
-            &dumped[..dumped.len().min(300)]
-        )
+    let start = dumped.find(open).ok_or_else(|| ChromeError::NoAnswer {
+        url: url.to_owned(),
+        snippet: dumped[..dumped.len().min(300)].to_owned(),
     })? + open.len();
     let end = dumped[start..]
         .find("</pre>")
-        .ok_or("unterminated answer")?
+        .ok_or(ChromeError::UnterminatedAnswer)?
         + start;
     let text = unescape(&dumped[start..end]);
     if text.is_empty() {
-        return Err("the page script gave no answer".into());
+        return Err(ChromeError::EmptyAnswer);
     }
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{e}: {text}"))?;
+    let value: Value = serde_json::from_str(&text).map_err(|source| ChromeError::Json {
+        snippet: text.clone(),
+        source,
+    })?;
     match value.get("error") {
-        Some(error) if value.as_object().is_some_and(|o| o.len() == 1) => Err(error.to_string()),
+        Some(error) if value.as_object().is_some_and(|o| o.len() == 1) => {
+            Err(ChromeError::PageScript(error.to_string()))
+        }
         _ => Ok(value),
     }
 }
@@ -259,7 +278,7 @@ impl PageHandle for ChromeTab {
             .clone()
             .ok_or_else(|| PluginError::other("evaluate before navigate"))?;
         run_in_chrome(&url, &self.expression, expression)
-            .map_err(|why| PluginError::other(format!("chrome: {why}")))
+            .map_err(|why| PluginError::with_source("chrome", why))
     }
 
     async fn navigate(&self, url: &str) -> Result<()> {

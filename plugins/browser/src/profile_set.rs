@@ -10,8 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use seleniumbase_rs_plugin::{PluginError, Result};
 use serde_json::{Value, json};
 
-use crate::config::{ProfileReferrerRule, RotationMode, SessionConfig};
-use crate::{BrowserSession, ContainerIdentity, geo, session};
+use crate::config::{ProfileReferrerRule, RotationMode, SessionConfig, check_name};
+use crate::geo;
+use crate::session::{self, ContainerIdentity};
 
 const USER_AGENTS: [&str; 6] = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
@@ -92,7 +93,7 @@ pub struct BucketSignature {
 pub struct ProfileEntry {
     /// Profile/container session name (`"{prefix}-{idx}"`).
     pub name: String,
-    /// Validated plugin configuration for launching a [`BrowserSession`].
+    /// Validated plugin configuration for launching a [`BrowserSession`](crate::BrowserSession).
     pub config: SessionConfig,
     /// Serialized fingerprint identity metadata stored with the profile.
     pub fingerprint: Value,
@@ -143,8 +144,7 @@ impl ProfileSet {
     ///
     /// Returns [`PluginError::Config`] if `prefix` is invalid or collision-free provisioning fails.
     pub fn provision(prefix: &str, count: usize, base_seed: u64) -> Result<Self> {
-        session::check_name(prefix)
-            .map_err(|msg| PluginError::Config(format!("browser: {msg}")))?;
+        check_name(prefix).map_err(|msg| PluginError::config_source("browser", msg))?;
         let geos = geo::catalog();
         let mut entries = Vec::with_capacity(count);
         let mut seen_buckets = BTreeSet::new();
@@ -153,8 +153,7 @@ impl ProfileSet {
 
         for idx in 0..count {
             let name = format!("{prefix}-{idx}");
-            session::check_name(&name)
-                .map_err(|msg| PluginError::Config(format!("browser: {msg}")))?;
+            check_name(&name).map_err(|msg| PluginError::config_source("browser", msg))?;
 
             let mut chosen = None;
             for attempt in 0_u64..128 {
@@ -222,7 +221,7 @@ impl ProfileSet {
 
                     let config = SessionConfig::builder()
                         .session(&name)
-                        .save_on_close(true)
+                        .save_on_close(/* save = */ true)
                         .country(geo_prof.country)
                         .locale(geo_prof.locale)
                         .timezone(geo_prof.timezone)
@@ -459,18 +458,6 @@ impl ProfileSet {
             paths.push(store.file().to_path_buf());
         }
         Ok(paths)
-    }
-
-    /// Build a [`BrowserSession`] plugin instance for every provisioned profile.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PluginError`] if any profile configuration is invalid.
-    pub fn into_plugins(&self) -> Result<Vec<BrowserSession>> {
-        self.entries
-            .iter()
-            .map(|entry| BrowserSession::new(entry.config.clone()))
-            .collect()
     }
 }
 

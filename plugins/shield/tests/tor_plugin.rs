@@ -203,7 +203,7 @@ fn configure_reads_the_options_and_refuses_unknown_and_invalid_ones() {
     );
     assert!(matches!(
         Tor::configure(&json!({ "socks": "8.8.8.8:9050" })),
-        Err(PluginError::Config(_))
+        Err(ref error) if error.is_config()
     ));
     assert!(Tor::new(TorConfig::new().socks("0.0.0.0:9050".parse().unwrap())).is_err());
 }

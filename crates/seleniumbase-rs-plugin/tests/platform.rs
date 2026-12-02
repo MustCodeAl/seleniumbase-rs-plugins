@@ -368,12 +368,12 @@ fn the_registry_builds_strict_sets_from_specs() {
     assert_eq!(set.names(), ["hello"]);
     assert!(matches!(
         registry.plugin_set(&[PluginSpec::new("nope")]),
-        Err(PluginError::Config(_))
+        Err(ref err) if err.is_config()
     ));
     assert!(matches!(
         registry
             .plugin_set(&[PluginSpec::new("hello").options(serde_json::json!({"greeting": 1}))]),
-        Err(PluginError::Config(_))
+        Err(ref err) if err.is_config()
     ));
     assert_eq!(
         Hello::configure(&serde_json::Value::Null).unwrap().greeting,

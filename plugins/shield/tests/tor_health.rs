@@ -21,7 +21,7 @@ fn password_env(name: &str) -> Option<String> {
 /// The message of the error; the check always fails with a user message.
 fn message(outcome: Result<(), PluginError>) -> String {
     match outcome {
-        Err(PluginError::Other(message)) => message,
+        Err(ref error) if error.is_other() => error.other_message().unwrap_or_default().to_owned(),
         other => panic!("expected an error with a message, got {other:?}"),
     }
 }
@@ -273,9 +273,13 @@ fn something_that_is_not_a_socks_proxy_is_refused() {
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                let _ = stream
+                if stream
                     .write_all(b"HTTP/1.0 501 Tor is not an HTTP Proxy\r\n\r\n")
-                    .await;
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
             }
         });
         let text = message(check(&TorConfig::new().socks(address)).await);
@@ -316,8 +320,9 @@ fn a_control_port_that_sends_garbage_or_hangs_up_is_an_error_and_not_a_hang() {
             let address = listener.local_addr().unwrap();
             let sent = bytes.clone();
             let task = tokio::spawn(async move {
-                if let Ok((mut stream, _)) = listener.accept().await {
-                    let _ = stream.write_all(&sent).await;
+                if let Ok((mut stream, _)) = listener.accept().await
+                    && stream.write_all(&sent).await.is_ok()
+                {
                     let _ = stream.shutdown().await;
                 }
             });

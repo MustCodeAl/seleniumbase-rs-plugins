@@ -7,9 +7,25 @@
 //! after it; dates are ISO 8601 (`2025-03-09`, optionally with a time); URLs
 //! are `http` or `https` without spaces.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value, json};
 
-use crate::schema::FieldType;
+/// What a field holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldType {
+    /// Text, whitespace collapsed.
+    #[default]
+    Text,
+    /// A number: `1,234.56`, `1.234,56`, `12%`.
+    Number,
+    /// An amount with its currency: `{"amount": 19.99, "currency": "USD"}`.
+    Money,
+    /// An ISO 8601 date, with or without a time.
+    Date,
+    /// An `http` or `https` address.
+    Url,
+}
 
 const SYMBOLS: [(char, &str); 11] = [
     ('$', "USD"),
@@ -168,12 +184,17 @@ pub(crate) fn parse_url(text: &str) -> Option<String> {
 pub(crate) fn convert(kind: FieldType, text: &str) -> Result<Value, String> {
     match kind {
         FieldType::Text => Ok(Value::String(text.to_owned())),
-        FieldType::Number => parse_number(text)
-            .map(number)
-            .ok_or_else(|| format!("not a number: `{}`", shorten(text))),
-        FieldType::Money => parse_money(text)
-            .map(|(amount, currency)| json!({ "amount": number(amount), "currency": currency }))
-            .ok_or_else(|| format!("not an amount of money: `{}`", shorten(text))),
+        FieldType::Number => {
+            let value =
+                parse_number(text).ok_or_else(|| format!("not a number: `{}`", shorten(text)))?;
+            number(value)
+        }
+        FieldType::Money => {
+            let (amount, currency) = parse_money(text)
+                .ok_or_else(|| format!("not an amount of money: `{}`", shorten(text)))?;
+            let amount = number(amount)?;
+            Ok(json!({ "amount": amount, "currency": currency }))
+        }
         FieldType::Date => parse_date(text)
             .map(Value::String)
             .ok_or_else(|| format!("not an ISO 8601 date: `{}`", shorten(text))),
@@ -184,11 +205,13 @@ pub(crate) fn convert(kind: FieldType, text: &str) -> Result<Value, String> {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn number(value: f64) -> Value {
+fn number(value: f64) -> std::result::Result<Value, String> {
     if value.fract() == 0.0 && value.abs() < 1e15 {
-        return Value::Number(Number::from(value as i64));
+        return Ok(Value::Number(Number::from(value as i64)));
     }
-    Number::from_f64(value).map_or(Value::Null, Value::Number)
+    Number::from_f64(value)
+        .map(Value::Number)
+        .ok_or_else(|| format!("not a finite JSON number: {value}"))
 }
 
 fn shorten(text: &str) -> String {

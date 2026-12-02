@@ -13,10 +13,10 @@ struct Opts {
 }
 
 fn message(error: PluginError) -> String {
-    match error {
-        PluginError::Config(message) => message,
-        other => panic!("not a configuration error: {other:?}"),
-    }
+    error
+        .config_message()
+        .map(str::to_owned)
+        .unwrap_or_else(|| panic!("not a configuration error: {error:?}"))
 }
 
 #[test]

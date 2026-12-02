@@ -20,6 +20,21 @@ use tokio::net::TcpStream;
 
 use super::config::ControlAuth;
 
+/// Control-port query error preserving I/O sources without leaking cookie or password bytes.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ControlError {
+    #[error("{context}: {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("cookie reader task failed: {0}")]
+    TaskJoin(#[from] tokio::task::JoinError),
+    #[error("{0}")]
+    Message(String),
+}
+
 /// The longest line read from the control port.
 const MAX_LINE: u64 = 4096;
 /// The most lines in one reply.
@@ -64,8 +79,10 @@ pub(crate) struct Bootstrap {
 
 /// Reads one reply: lines `250-...` until a line `250 ...`, with data
 /// replies (`250+...` and lines up to a single `.`). Every read is bounded.
-pub(crate) async fn read_reply<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Reply, String> {
-    let too_long = || "a reply from the control port is too long".to_owned();
+pub(crate) async fn read_reply<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+) -> Result<Reply, ControlError> {
+    let too_long = || ControlError::Message("a reply from the control port is too long".to_owned());
     let mut lines: Vec<String> = Vec::new();
     let mut status: Option<u16> = None;
     let mut bytes = 0usize;
@@ -75,12 +92,13 @@ pub(crate) async fn read_reply<R: AsyncBufRead + Unpin>(reader: &mut R) -> Resul
         if lines.len() >= MAX_LINES || bytes > MAX_REPLY_BYTES {
             return Err(too_long());
         }
-        let (code, separator, text) = split_status(&line)
-            .ok_or_else(|| "the control port sent a malformed reply line".to_owned())?;
+        let (code, separator, text) = split_status(&line).ok_or_else(|| {
+            ControlError::Message("the control port sent a malformed reply line".to_owned())
+        })?;
         if *status.get_or_insert(code) != code {
-            return Err(
+            return Err(ControlError::Message(
                 "the status code changed in the middle of a reply from the control port".to_owned(),
-            );
+            ));
         }
         lines.push(text.to_owned());
         match separator {
@@ -107,29 +125,37 @@ pub(crate) async fn read_reply<R: AsyncBufRead + Unpin>(reader: &mut R) -> Resul
 }
 
 /// One line without its line end, at most [`MAX_LINE`] bytes long.
-async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<String, String> {
+async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<String, ControlError> {
     let mut bytes = Vec::new();
     let read = (&mut *reader)
         .take(MAX_LINE)
         .read_until(b'\n', &mut bytes)
         .await
-        .map_err(|error| format!("reading from the control port failed: {error}"))?;
+        .map_err(|source| ControlError::Io {
+            context: "reading from the control port failed".to_owned(),
+            source,
+        })?;
     if read == 0 {
-        return Err("the control port closed the connection".to_owned());
+        return Err(ControlError::Message(
+            "the control port closed the connection".to_owned(),
+        ));
     }
     if bytes.last() != Some(&b'\n') {
-        return Err(if u64::try_from(read).is_ok_and(|read| read >= MAX_LINE) {
-            "a line from the control port is too long".to_owned()
-        } else {
-            "the control port closed the connection in the middle of a line".to_owned()
-        });
+        return Err(ControlError::Message(
+            if u64::try_from(read).is_ok_and(|read| read >= MAX_LINE) {
+                "a line from the control port is too long".to_owned()
+            } else {
+                "the control port closed the connection in the middle of a line".to_owned()
+            },
+        ));
     }
     bytes.pop();
     if bytes.last() == Some(&b'\r') {
         bytes.pop();
     }
-    String::from_utf8(bytes)
-        .map_err(|_| "the control port sent a line that is not UTF-8".to_owned())
+    String::from_utf8(bytes).map_err(|_| {
+        ControlError::Message("the control port sent a line that is not UTF-8".to_owned())
+    })
 }
 
 /// Splits `250-text` into the code, the separator (`-`, `+` or a space) and the text.
@@ -170,12 +196,12 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// `password` as a control-port QuotedString: in double quotes, with `\` and
 /// `"` escaped. A line break cannot be sent and is refused.
-pub(crate) fn quote(password: &str) -> Result<String, String> {
+pub(crate) fn quote(password: &str) -> Result<String, ControlError> {
     if password.contains(['\r', '\n']) {
-        return Err(
+        return Err(ControlError::Message(
             "the control password contains a line break, which the control port cannot take"
                 .to_owned(),
-        );
+        ));
     }
     let mut quoted = String::with_capacity(password.len() + 2);
     quoted.push('"');
@@ -281,17 +307,17 @@ pub(crate) async fn bootstrap_status(
     control: SocketAddr,
     auth: &ControlAuth,
     env: Env<'_>,
-) -> Result<Bootstrap, String> {
+) -> Result<Bootstrap, ControlError> {
     // The secret is read first: a missing file or variable is reported
     // without touching the port.
-    let secret = Secret::load(auth, env)?;
+    let secret = Secret::load(auth, env).await?;
     tokio::time::timeout(CONVERSATION_TIMEOUT, converse(control, &secret))
         .await
         .map_err(|_| {
-            format!(
+            ControlError::Message(format!(
                 "the control port at {control} did not answer within {} seconds",
                 CONVERSATION_TIMEOUT.as_secs()
-            )
+            ))
         })?
 }
 
@@ -304,50 +330,63 @@ enum Secret {
 }
 
 impl Secret {
-    fn load(auth: &ControlAuth, env: Env<'_>) -> Result<Self, String> {
+    async fn load(auth: &ControlAuth, env: Env<'_>) -> Result<Self, ControlError> {
         match (&auth.cookie_path, &auth.password_env) {
-            (Some(path), None) => Ok(Self::Cookie(read_cookie(path)?, path.display().to_string())),
+            (Some(path), None) => {
+                let owned_path = path.clone();
+                let cookie =
+                    tokio::task::spawn_blocking(move || read_cookie(&owned_path)).await??;
+                Ok(Self::Cookie(cookie, path.display().to_string()))
+            }
             (None, Some(name)) => env(name)
                 .filter(|password| !password.is_empty())
                 .map(Self::Password)
                 .ok_or_else(|| {
-                    format!(
+                    ControlError::Message(format!(
                         "`control_auth.password_env` names the environment variable {name}, \
                          which is not set or is empty"
-                    )
+                    ))
                 }),
-            _ => Err(
+            _ => Err(ControlError::Message(
                 "`control_auth` must name exactly one of `cookie_path` and `password_env`"
                     .to_owned(),
-            ),
+            )),
         }
     }
 }
 
 /// The cookie file's contents: exactly 32 bytes, read without trusting its size.
-fn read_cookie(path: &Path) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("cannot read the cookie file {}: {error}", path.display()))?;
+fn read_cookie(path: &Path) -> Result<Vec<u8>, ControlError> {
+    let file = std::fs::File::open(path).map_err(|source| ControlError::Io {
+        context: format!("cannot read the cookie file {}", path.display()),
+        source,
+    })?;
     let mut bytes = Vec::new();
     file.take(COOKIE_LENGTH as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("cannot read the cookie file {}: {error}", path.display()))?;
+        .map_err(|source| ControlError::Io {
+            context: format!("cannot read the cookie file {}", path.display()),
+            source,
+        })?;
     if bytes.len() != COOKIE_LENGTH {
-        return Err(format!(
+        return Err(ControlError::Message(format!(
             "the cookie file {} must hold exactly {COOKIE_LENGTH} bytes, as Tor's authentication \
              cookie does",
             path.display()
-        ));
+        )));
     }
     Ok(bytes)
 }
 
 type Connection = BufReader<TcpStream>;
 
-async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, String> {
+async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, ControlError> {
     let stream = TcpStream::connect(control)
         .await
-        .map_err(|error| format!("cannot reach the control port at {control}: {error}"))?;
+        .map_err(|source| ControlError::Io {
+            context: format!("cannot reach the control port at {control}"),
+            source,
+        })?;
     let mut connection = BufReader::new(stream);
     let info = command(&mut connection, "PROTOCOLINFO 1").await?;
     if info.status != 250 {
@@ -372,32 +411,36 @@ async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, Str
         .find_map(|line| line.strip_prefix("status/bootstrap-phase="))
         .and_then(parse_bootstrap)
         .ok_or_else(|| {
-            "the control port answered `GETINFO status/bootstrap-phase` with something that is \
-             not a bootstrap status"
-                .to_owned()
+            ControlError::Message("the control port answered `GETINFO status/bootstrap-phase` with something that is \
+             not a bootstrap status".to_owned())
         })?;
     // Say goodbye and wait for the answer, so that the port sees the end of the conversation.
-    let _ = command(&mut connection, "QUIT").await;
+    if command(&mut connection, "QUIT").await.is_err() {
+        // Best-effort teardown after bootstrap status was already read.
+    }
     Ok(bootstrap)
 }
 
 /// Sends one command line and reads its reply.
-async fn command(connection: &mut Connection, line: &str) -> Result<Reply, String> {
+async fn command(connection: &mut Connection, line: &str) -> Result<Reply, ControlError> {
     connection
         .get_mut()
         .write_all(format!("{line}\r\n").as_bytes())
         .await
-        .map_err(|error| format!("writing to the control port failed: {error}"))?;
+        .map_err(|source| ControlError::Io {
+            context: "writing to the control port failed".to_owned(),
+            source,
+        })?;
     read_reply(connection).await
 }
 
 /// The error for a command that did not get `250`.
-fn refused(what: &str, reply: &Reply) -> String {
-    format!(
+fn refused(what: &str, reply: &Reply) -> ControlError {
+    ControlError::Message(format!(
         "the control port refused {what}: {} {}",
         reply.status,
         reply.lines.first().map_or("", String::as_str)
-    )
+    ))
 }
 
 /// `SAFECOOKIE`: the control port proves that it knows the cookie before the
@@ -408,18 +451,18 @@ async fn safe_cookie(
     cookie: &[u8],
     path: &str,
     control: SocketAddr,
-) -> Result<(), String> {
+) -> Result<(), ControlError> {
     if !methods.iter().any(|method| method == "SAFECOOKIE") {
-        return Err(format!(
+        return Err(ControlError::Message(format!(
             "the control port at {control} does not offer SAFECOOKIE (it offers: {}); the \
              plugin never sends the raw cookie, because whatever listens on the port would keep it",
             methods.join(", ")
-        ));
+        )));
     }
     let mut client_nonce = [0u8; 32];
-    SystemRandom::new()
-        .fill(&mut client_nonce)
-        .map_err(|_| "the system random number generator failed".to_owned())?;
+    SystemRandom::new().fill(&mut client_nonce).map_err(|_| {
+        ControlError::Message("the system random number generator failed".to_owned())
+    })?;
     let challenge = command(
         connection,
         &format!("AUTHCHALLENGE SAFECOOKIE {}", hex(&client_nonce)),
@@ -428,7 +471,9 @@ async fn safe_cookie(
     if challenge.status != 250 {
         return Err(refused("AUTHCHALLENGE", &challenge));
     }
-    let malformed = || "the control port sent a malformed AUTHCHALLENGE reply".to_owned();
+    let malformed = || {
+        ControlError::Message("the control port sent a malformed AUTHCHALLENGE reply".to_owned())
+    };
     let fields = fields(
         challenge
             .lines
@@ -453,11 +498,11 @@ async fn safe_cookie(
         &server_hash,
     )
     .map_err(|_| {
-        format!(
+        ControlError::Message(format!(
             "the SERVERHASH of the control port at {control} does not match the cookie in {path}: \
              either that file is not the cookie Tor uses, or what answers on the port does not \
              know the cookie; not authenticating"
-        )
+        ))
     })?;
     let client_hash = hmac::sign(
         &hmac::Key::new(hmac::HMAC_SHA256, CLIENT_HASH_KEY),
@@ -482,12 +527,12 @@ async fn password_login(
     methods: &[String],
     password: &str,
     control: SocketAddr,
-) -> Result<(), String> {
+) -> Result<(), ControlError> {
     if !methods.iter().any(|method| method == "HASHEDPASSWORD") {
-        return Err(format!(
+        return Err(ControlError::Message(format!(
             "the control port at {control} does not offer HASHEDPASSWORD (it offers: {})",
             methods.join(", ")
-        ));
+        )));
     }
     let reply = command(connection, &format!("AUTHENTICATE {}", quote(password)?)).await?;
     if reply.status == 250 {
@@ -500,9 +545,9 @@ async fn password_login(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tor::run;
+    use crate::tor::socks::run;
 
-    async fn reply_of(text: &[u8]) -> Result<Reply, String> {
+    async fn reply_of(text: &[u8]) -> Result<Reply, ControlError> {
         let mut reader = text;
         read_reply(&mut reader).await
     }

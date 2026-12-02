@@ -16,15 +16,15 @@ members = [
     "plugins/response-cache",
     "plugins/shield",
     # Community plugins
-    "plugins/antibot-detector",
-    "plugins/behavior-dataset",
-    "plugins/block-resources",
-    "plugins/checkout",
-    "plugins/cloud-logging",
-    "plugins/imap",
-    "plugins/langchain",
-    "plugins/ocr",
-    "plugins/owasp",
+    "plugins/community/antibot-detector",
+    "plugins/community/behavior-dataset",
+    "plugins/community/block-resources",
+    "plugins/community/checkout",
+    "plugins/community/cloud-logging",
+    "plugins/community/imap",
+    "plugins/community/langchain",
+    "plugins/community/ocr",
+    "plugins/community/owasp",
 ]
 exclude = ["template"]
 

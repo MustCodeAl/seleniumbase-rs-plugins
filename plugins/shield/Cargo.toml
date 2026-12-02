@@ -16,6 +16,7 @@ tor = ["dep:ring", "dep:tokio"]
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 ring = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 

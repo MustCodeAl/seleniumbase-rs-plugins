@@ -26,7 +26,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 enum Mode {
     /// Returns at once.
     Quiet,
-    /// Panics.
+    /// Triggers a panic inside the hook to test panic isolation.
     Panic,
     /// Never finishes.
     Hang,

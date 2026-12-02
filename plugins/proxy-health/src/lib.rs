@@ -96,6 +96,7 @@ struct ProxyRecord {
     failures: u32,
     bans: u32,
     cooldown_until_epoch_ms: u64,
+    last_signal: Option<SignalKind>,
 }
 
 impl ProxyRecord {
@@ -168,9 +169,10 @@ impl ProxyHealth {
     }
 
     /// Record a negative signal for `proxy` at `now_ms`, updating its backoff/ban state.
-    pub fn record_signal_at(&self, proxy: &str, _signal: SignalKind, now_ms: u64) {
+    pub fn record_signal_at(&self, proxy: &str, signal: SignalKind, now_ms: u64) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let rec = state.records.entry(proxy.to_owned()).or_default();
+        rec.last_signal = Some(signal);
         rec.failures = rec.failures.saturating_add(1);
         let shift = rec.failures.saturating_sub(1).min(16);
         let backoff = self
@@ -191,6 +193,13 @@ impl ProxyHealth {
             rec.failures = 0;
             rec.cooldown_until_epoch_ms = 0;
         }
+    }
+
+    /// Returns the most recent negative [`SignalKind`] observed for `proxy`, if any.
+    #[must_use]
+    pub fn last_signal(&self, proxy: &str) -> Option<SignalKind> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.records.get(proxy).and_then(|rec| rec.last_signal)
     }
 
     /// Inspect the current health status of `proxy` at `now_ms`.
@@ -377,7 +386,7 @@ impl Configurable for ProxyHealth {
             ProxyHealthConfig::default()
         } else {
             serde_json::from_value(config.clone())
-                .map_err(|e| PluginError::Config(format!("proxy-health: invalid config: {e}")))?
+                .map_err(|e| PluginError::config_source("proxy-health: invalid config", e))?
         };
         if cfg.degrade_threshold == 0 || cfg.ban_threshold < cfg.degrade_threshold {
             return Err(PluginError::Config(

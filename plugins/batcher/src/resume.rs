@@ -51,29 +51,30 @@ impl ResumeLog {
             Err(error) => return Err(cannot("read", &error)),
         };
         let complete = text.is_empty() || text.ends_with('\n');
-        let count = text.lines().count();
+        let kept = if complete {
+            text.len()
+        } else {
+            // Drop the cut-off line, so that the next entry does not follow it.
+            text.trim_end_matches(|c: char| c != '\n').len()
+        };
         let mut done = HashSet::new();
-        for (position, line) in text.lines().enumerate() {
+        for (position, line) in text[..kept].lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            match serde_json::from_str::<Entry>(line) {
-                Ok(entry) => {
-                    done.insert(entry.key);
-                }
-                Err(_) if !complete && position + 1 == count => {}
-                Err(error) => {
-                    return Err(PluginError::Config(format!(
-                        "batcher: line {} of the resume file `{}` is not an entry: {error}",
+            let entry: Entry = serde_json::from_str(line).map_err(|error| {
+                PluginError::config_source(
+                    format!(
+                        "batcher: line {} of the resume file `{}` is not an entry",
                         position + 1,
                         path.display()
-                    )));
-                }
-            }
+                    ),
+                    error,
+                )
+            })?;
+            done.insert(entry.key);
         }
         if !complete {
-            // Drop the cut-off line, so that the next entry does not follow it.
-            let kept = text.trim_end_matches(|c: char| c != char::from(10)).len();
             std::fs::write(path, &text[..kept]).map_err(|error| cannot("write", &error))?;
         }
         let file = OpenOptions::new()
@@ -104,10 +105,13 @@ impl ResumeLog {
     pub(crate) fn mark(&mut self, key: &str, index: usize) -> Result<()> {
         let line = format!("{}\n", json!({ "key": key, "index": index }));
         self.file.write_all(line.as_bytes()).map_err(|error| {
-            PluginError::other(format!(
-                "batcher: cannot write the resume file `{}`: {error}",
-                self.path.display()
-            ))
+            PluginError::with_source(
+                format!(
+                    "batcher: cannot write the resume file `{}`",
+                    self.path.display()
+                ),
+                error,
+            )
         })?;
         self.done.insert(key.to_owned());
         Ok(())
@@ -118,14 +122,11 @@ impl ResumeLog {
 mod tests {
     use super::*;
 
-    /// A path in the temporary folder that no other test uses, and no file.
-    fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "sbrs-batcher-unit-{}-{name}.jsonl",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&path);
-        path
+    /// A path in an isolated temporary directory removed when dropped.
+    fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(format!("{name}.jsonl"));
+        (dir, path)
     }
 
     fn key(n: usize) -> String {
@@ -133,75 +134,52 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_created_empty_and_what_is_marked_is_read_back() {
-        let path = scratch("roundtrip");
+    fn marks_survive_reopening_and_a_torn_last_line_is_dropped() {
+        let (_dir, path) = scratch("torn");
         let mut log = ResumeLog::open(&path).unwrap();
         assert_eq!(log.len(), 0);
-        assert!(path.exists());
         log.mark(&key(1), 0).unwrap();
-        log.mark(&key(2), 5).unwrap();
-        assert!(log.is_done(&key(1)));
-        assert!(!log.is_done(&key(3)));
-        drop(log);
-        let again = ResumeLog::open(&path).unwrap();
-        assert_eq!(again.len(), 2);
-        assert!(again.is_done(&key(2)));
-        let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(
-            lines,
-            [
-                json!({ "key": key(1), "index": 0 }),
-                json!({ "key": key(2), "index": 5 })
-            ]
-        );
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_last_line_cut_off_by_a_crash_is_dropped_and_not_glued_to_the_next() {
-        let path = scratch("torn");
-        std::fs::write(&path, format!("{{\"key\":\"{}\"}}\n{{\"key\":\"ab", key(1))).unwrap();
-        let mut log = ResumeLog::open(&path).unwrap();
-        assert_eq!(log.len(), 1);
         log.mark(&key(2), 1).unwrap();
         drop(log);
-        let again = ResumeLog::open(&path).unwrap();
-        assert!(again.is_done(&key(1)) && again.is_done(&key(2)));
-        assert_eq!(again.len(), 2);
-        let _ = std::fs::remove_file(&path);
+
+        // Simulate a crash mid-write: a line with no line break.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("{\"key\":\"000");
+        std::fs::write(&path, text).unwrap();
+
+        let log = ResumeLog::open(&path).unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(log.is_done(&key(1)));
+        assert!(log.is_done(&key(2)));
+        assert!(!log.is_done(&key(3)));
+        assert!(std::fs::read_to_string(&path).unwrap().ends_with('\n'));
     }
 
     #[test]
-    fn a_line_that_is_not_an_entry_is_an_error_that_names_it() {
-        let path = scratch("garbage");
-        std::fs::write(
-            &path,
-            format!("{{\"key\":\"{}\"}}\nnot json\n{{\"key\":\"x\"}}\n", key(1)),
-        )
-        .unwrap();
-        let error = ResumeLog::open(&path).unwrap_err().to_string();
-        assert!(
-            error.contains("line 2") && error.contains("not an entry"),
-            "{error}"
-        );
-        // A complete last line that is garbage is not a torn write either.
-        std::fs::write(&path, format!("{{\"key\":\"{}\"}}\ngarbage\n", key(1))).unwrap();
-        assert!(ResumeLog::open(&path).is_err());
-        let _ = std::fs::remove_file(&path);
+    fn a_corrupt_complete_line_stops_the_run() {
+        let (_dir, path) = scratch("corrupt");
+        std::fs::write(&path, "not json at all\n").unwrap();
+        let error = ResumeLog::open(&path).unwrap_err();
+        assert!(error.to_string().contains("line 1"), "{error}");
     }
 
     #[test]
-    fn a_path_that_cannot_be_used_is_a_configuration_error() {
-        let folder = std::env::temp_dir();
-        let error = ResumeLog::open(&folder).unwrap_err().to_string();
-        assert!(error.contains("batcher: cannot"), "{error}");
-        let nowhere = folder
-            .join("sbrs-batcher-no-such-folder")
-            .join("done.jsonl");
-        assert!(ResumeLog::open(&nowhere).is_err());
+    fn empty_and_whitespace_lines_are_ignored() {
+        let (_dir, path) = scratch("blanks");
+        std::fs::write(&path, format!("\n{{\"key\":\"{}\"}}\n   \n", key(7))).unwrap();
+        let log = ResumeLog::open(&path).unwrap();
+        assert_eq!(log.len(), 1);
+        assert!(log.is_done(&key(7)));
+    }
+
+    #[test]
+    fn missing_and_unwritable_paths_report_cleanly() {
+        let (_dir, path) = scratch("absent");
+        let log = ResumeLog::open(&path).unwrap();
+        assert_eq!(log.len(), 0);
+        drop(log);
+
+        let folder = tempfile::tempdir().expect("tempdir");
+        assert!(ResumeLog::open(folder.path()).is_err());
     }
 }

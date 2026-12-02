@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write as _;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -213,7 +213,11 @@ impl ResponseCacheStore {
         }
         let entry: CachedResponse = serde_json::from_slice(&bytes)?;
         if now_s.saturating_sub(entry.stored_at_epoch_s) > self.ttl.as_secs() {
-            let _ = fs::remove_file(&path);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
             return Ok(None);
         }
         Ok(Some(entry))
@@ -345,7 +349,7 @@ impl Configurable for ResponseCache {
             ResponseCacheConfig::default()
         } else {
             serde_json::from_value(config.clone())
-                .map_err(|e| PluginError::Config(format!("response-cache: invalid config: {e}")))?
+                .map_err(|e| PluginError::config_source("response-cache: invalid config", e))?
         };
         if cfg.max_body_bytes == 0 || cfg.max_body_bytes > MAX_CACHE_ENTRY_BYTES {
             return Err(PluginError::Config(format!(
@@ -384,9 +388,12 @@ impl Plugin for ResponseCache {
         let key = self.cache_key(&response.request.url);
         let body = String::from_utf8_lossy(bytes).into_owned();
         let headers = vec![("content-type".to_owned(), response.mime.to_owned())];
-        self.store
-            .put(&key, response.status, headers, body)
-            .map_err(|e| PluginError::other(e.to_string()))?;
+        let store = self.store.clone();
+        let status = response.status;
+        tokio::task::spawn_blocking(move || store.put(&key, status, headers, body))
+            .await
+            .map_err(|e| PluginError::with_source("response-cache: cache worker failed", e))?
+            .map_err(PluginError::from_source)?;
         Ok(())
     }
 }

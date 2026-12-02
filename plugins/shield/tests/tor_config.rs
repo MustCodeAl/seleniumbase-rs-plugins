@@ -18,7 +18,9 @@ fn addr(text: &str) -> SocketAddr {
 
 fn refusal(config: &TorConfig) -> String {
     match config.validate() {
-        Err(PluginError::Config(message)) => message,
+        Err(ref error) if error.is_config() => {
+            error.config_message().unwrap_or_default().to_owned()
+        }
         other => panic!("expected a configuration error, got {other:?}"),
     }
 }

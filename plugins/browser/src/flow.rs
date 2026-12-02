@@ -151,11 +151,17 @@ async fn wait_for_selector(
     )))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtractMode {
+    Text,
+    Html,
+}
+
 async fn extract_one(
     page: &dyn PageHandle,
     selector: &str,
     attr: Option<&str>,
-    html: bool,
+    mode: ExtractMode,
 ) -> Result<Value> {
     let sel = serde_json::to_string(selector)
         .map_err(|_| PluginError::other("browser: invalid selector"))?;
@@ -165,7 +171,7 @@ async fn extract_one(
         format!(
             "(() => {{ const el = document.querySelector({sel}); return el ? el.getAttribute({attr_lit}) : null; }})()"
         )
-    } else if html {
+    } else if mode == ExtractMode::Html {
         format!(
             "(() => {{ const el = document.querySelector({sel}); return el ? el.innerHTML : null; }})()"
         )
@@ -191,7 +197,7 @@ pub(crate) async fn execute(
         FlowInput::default()
     } else {
         serde_json::from_value(input.clone())
-            .map_err(|e| PluginError::Config(format!("browser: invalid flow input: {e}")))?
+            .map_err(|e| PluginError::config_source("browser: invalid flow input", e))?
     };
     if flow.steps.len() > MAX_STEPS {
         return Err(PluginError::Config(format!(
@@ -282,14 +288,19 @@ pub(crate) async fn execute(
                 attr,
                 html,
             } => {
-                let val = extract_one(&*page, selector, attr.as_deref(), *html).await?;
+                let mode = if *html {
+                    ExtractMode::Html
+                } else {
+                    ExtractMode::Text
+                };
+                let val = extract_one(&*page, selector, attr.as_deref(), mode).await?;
                 extracted.insert(name.clone(), val);
             }
         }
     }
 
     for (name, selector) in &flow.extract {
-        let val = extract_one(&*page, selector, None, false).await?;
+        let val = extract_one(&*page, selector, None, ExtractMode::Text).await?;
         extracted.insert(name.clone(), val);
     }
 

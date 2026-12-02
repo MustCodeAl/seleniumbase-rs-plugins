@@ -7,6 +7,9 @@ use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::Deserialize;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 
+/// Plugin name in [`PluginSet`](seleniumbase_rs_plugin::PluginSet) and CLI flags.
+pub(crate) const NAME: &str = "crx";
+
 /// How long `wait_for_workers` waits when `worker_timeout_secs` is unset.
 pub(crate) const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 10;
 

@@ -59,11 +59,19 @@ pub(crate) enum Loaded {
     Resume(StateFile),
 }
 
-fn failure(path: &Path, what: &str, error: impl std::fmt::Display) -> PluginError {
-    PluginError::other(format!(
-        "crawler: cannot {what} the state file `{}`: {error}",
-        path.display()
-    ))
+#[derive(Debug, thiserror::Error)]
+#[error("{}", .0)]
+struct StateError(String);
+
+fn failure(
+    path: &Path,
+    what: &str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> PluginError {
+    PluginError::with_source(
+        format!("crawler: cannot {what} the state file `{}`", path.display()),
+        error,
+    )
 }
 
 /// Reads the file at `path` for a crawl whose options hash to `hash`.
@@ -74,7 +82,11 @@ pub(crate) fn load(path: &Path, hash: &str) -> Result<Loaded> {
         Err(error) => return Err(failure(path, "read", error)),
     };
     if metadata.len() > MAX_STATE_BYTES {
-        return Err(failure(path, "read", "it is larger than 256 MiB"));
+        return Err(failure(
+            path,
+            "read",
+            StateError("it is larger than 256 MiB".to_owned()),
+        ));
     }
     let text = std::fs::read_to_string(path).map_err(|error| failure(path, "read", error))?;
     let state: StateFile = match serde_json::from_str(&text) {
@@ -102,10 +114,21 @@ pub(crate) fn save(path: &Path, state: &StateFile) -> Result<()> {
     let bytes = serde_json::to_vec(state).map_err(|error| failure(path, "write", error))?;
     let temp = temp_path(path);
     std::fs::write(&temp, bytes).map_err(|error| failure(path, "write", error))?;
-    std::fs::rename(&temp, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temp);
-        failure(path, "write", error)
-    })
+    if let Err(error) = std::fs::rename(&temp, path) {
+        if let Err(cleanup) = std::fs::remove_file(&temp)
+            && cleanup.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(PluginError::with_source(
+                format!(
+                    "crawler: cannot write the state file `{}` (cleanup failed: {cleanup})",
+                    path.display()
+                ),
+                error,
+            ));
+        }
+        return Err(failure(path, "write", error));
+    }
+    Ok(())
 }
 
 /// A stable hash of `value`, as 16 hex digits (FNV-1a, 64 bits). It tells two
@@ -124,26 +147,20 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A folder under the system temporary folder, removed when dropped.
-    struct Scratch(PathBuf);
+    /// An isolated temporary directory, removed when dropped.
+    struct Scratch(tempfile::TempDir);
 
     impl Scratch {
         fn new(label: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("sbrs-crawler-state-{label}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = tempfile::Builder::new()
+                .prefix(&format!("sbrs-crawler-state-{label}-"))
+                .tempdir()
+                .expect("tempdir");
             Self(dir)
         }
 
         fn file(&self, name: &str) -> PathBuf {
-            self.0.join(name)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            self.0.path().join(name)
         }
     }
 

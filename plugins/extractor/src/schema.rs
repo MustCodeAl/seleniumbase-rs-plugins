@@ -7,6 +7,7 @@ use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use crate::values::FieldType;
 use crate::values::{convert, infer_type};
 
 /// The longest field name.
@@ -17,23 +18,6 @@ pub const MAX_SELECTOR_LEN: usize = 500;
 
 /// The most problems an [`Extraction`] lists; the rest are counted.
 pub const MAX_PROBLEMS: usize = 200;
-
-/// What a field holds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FieldType {
-    /// Text, whitespace collapsed.
-    #[default]
-    Text,
-    /// A number: `1,234.56`, `1.234,56`, `12%`.
-    Number,
-    /// An amount with its currency: `{"amount": 19.99, "currency": "USD"}`.
-    Money,
-    /// An ISO 8601 date, with or without a time.
-    Date,
-    /// An `http` or `https` address.
-    Url,
-}
 
 /// Where a schema was found, which says how its fields are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,23 +182,34 @@ impl Schema {
     ///
     /// [`PluginError::Config`] naming the first thing wrong.
     pub fn validate(&self, max_fields: usize) -> Result<()> {
+        match self.first_problem(max_fields) {
+            Some(why) => Err(bad(why)),
+            None => Ok(()),
+        }
+    }
+
+    fn first_problem(&self, max_fields: usize) -> Option<String> {
         if self.fields.is_empty() {
-            return Err(bad("a schema needs at least one field"));
+            return Some("a schema needs at least one field".to_owned());
         }
         if self.fields.len() > max_fields {
-            return Err(bad(format!("a schema has at most {max_fields} fields")));
+            return Some(format!("a schema has at most {max_fields} fields"));
         }
         if matches!(self.source, Source::Table | Source::Repeat) && self.item.is_none() {
-            return Err(bad("a table or repeat schema needs an `item` selector"));
+            return Some("a table or repeat schema needs an `item` selector".to_owned());
         }
-        if let Some(item) = &self.item {
-            check_text("item", item, MAX_SELECTOR_LEN)?;
+        if let Some(item) = &self.item
+            && let Some(why) = text_problem("item", item, MAX_SELECTOR_LEN)
+        {
+            return Some(why);
         }
         let mut names = BTreeSet::new();
         for field in &self.fields {
-            check_text("field name", &field.name, MAX_NAME_LEN)?;
+            if let Some(why) = text_problem("field name", &field.name, MAX_NAME_LEN) {
+                return Some(why);
+            }
             if !names.insert(field.name.as_str()) {
-                return Err(bad(format!("field `{}` appears twice", field.name)));
+                return Some(format!("field `{}` appears twice", field.name));
             }
             let place = if self.source == Source::JsonLd {
                 field.path.as_deref()
@@ -226,8 +221,12 @@ impl Schema {
             } else {
                 "a `selector`"
             };
-            let place = place.ok_or_else(|| bad(format!("field `{}` needs {what}", field.name)))?;
-            check_text("selector or path", place, MAX_SELECTOR_LEN)?;
+            let Some(place) = place else {
+                return Some(format!("field `{}` needs {what}", field.name));
+            };
+            if let Some(why) = text_problem("selector or path", place, MAX_SELECTOR_LEN) {
+                return Some(why);
+            }
             if let Some(attr) = &field.attr {
                 let plain = !attr.is_empty()
                     && attr.len() <= 64
@@ -235,11 +234,11 @@ impl Schema {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':');
                 if !plain {
-                    return Err(bad(format!("`{attr}` is not an attribute name")));
+                    return Some(format!("`{attr}` is not an attribute name"));
                 }
             }
         }
-        Ok(())
+        None
     }
 
     /// Builds a schema from a candidate the page script found, typing each
@@ -290,7 +289,9 @@ impl Schema {
                 .ok()?,
             fields,
         };
-        schema.validate(max_fields).ok()?;
+        if schema.first_problem(max_fields).is_some() {
+            return None;
+        }
         Some(schema)
     }
 
@@ -337,13 +338,14 @@ impl Schema {
     }
 }
 
-fn check_text(what: &str, text: &str, longest: usize) -> Result<()> {
+fn text_problem(what: &str, text: &str, longest: usize) -> Option<String> {
     if text.is_empty() || text.len() > longest || text.chars().any(char::is_control) {
-        return Err(bad(format!(
+        Some(format!(
             "{what} must be 1 to {longest} characters without control characters"
-        )));
+        ))
+    } else {
+        None
     }
-    Ok(())
 }
 
 /// Something wrong with one value, or with the extraction as a whole.

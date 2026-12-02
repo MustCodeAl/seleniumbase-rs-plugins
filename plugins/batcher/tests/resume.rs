@@ -8,14 +8,11 @@ use seleniumbase_rs_plugin::{PluginError, Result, Sink};
 use serde_json::{Value, json};
 use support::{Mode, Rig, Worker, indexes, jobs, set_with};
 
-/// A path in the temporary folder that no other test uses, and no file.
-fn scratch(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "sbrs-batcher-it-{}-{name}.jsonl",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&path);
-    path
+/// A path in an isolated temporary directory removed when dropped.
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(format!("{name}.jsonl"));
+    (dir, path)
 }
 
 fn options(path: &Path, runner: &str) -> Value {
@@ -34,7 +31,7 @@ fn entries(path: &Path) -> usize {
 
 #[test]
 fn a_second_run_skips_the_jobs_the_first_one_finished() {
-    let path = scratch("second");
+    let (_dir, path) = scratch("second");
     let input = jobs(6, 0);
 
     // First run: the odd jobs fail, the even ones are written down.
@@ -114,12 +111,11 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     assert_eq!(worker.total(), 0);
     assert_eq!(rig.browser.contexts_made(), 0);
     assert_eq!(rig.sink.lines().len(), 6);
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn another_runner_starts_over_because_the_name_of_a_job_includes_its_runner() {
-    let path = scratch("runner");
+    let (_dir, path) = scratch("runner");
     let input = jobs(4, 0);
     let alpha = Worker::new("alpha", Mode::Echo);
     let first = Rig::new()
@@ -136,12 +132,11 @@ fn another_runner_starts_over_because_the_name_of_a_job_includes_its_runner() {
     );
     assert_eq!(beta.total(), 4);
     assert_eq!(entries(&path), 8);
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn the_file_holds_hashes_and_places_but_no_text_of_a_job() {
-    let path = scratch("secret");
+    let (_dir, path) = scratch("secret");
     let worker = Worker::new("worker", Mode::Echo);
     let input = json!({ "jobs": [{ "n": 0, "url": "https://a.test/?token=secret-token-123" }] });
     Rig::new()
@@ -159,12 +154,11 @@ fn the_file_holds_hashes_and_places_but_no_text_of_a_job() {
         key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()),
         "{key}"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn a_last_line_cut_off_by_a_crash_does_not_stop_the_next_run() {
-    let path = scratch("torn");
+    let (_dir, path) = scratch("torn");
     let input = jobs(3, 0);
     let worker = Worker::new("worker", Mode::Echo);
     Rig::new()
@@ -179,12 +173,11 @@ fn a_last_line_cut_off_by_a_crash_does_not_stop_the_next_run() {
         .unwrap();
     assert_eq!(summary["skipped"], 3);
     assert_eq!(worker.total(), 0);
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
-    let path = scratch("foreign");
+    let (_dir, path) = scratch("foreign");
     std::fs::write(&path, "this is not a resume file\nnor is this\n").unwrap();
     let worker = Worker::new("worker", Mode::Echo);
     let rig = Rig::new();
@@ -192,7 +185,10 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
         .run(&set_with(options(&path, "worker"), &[&worker]), &jobs(2, 0))
         .unwrap_err();
     assert!(
-        matches!(&error, PluginError::Config(m) if m.contains("line 1") && m.contains("resume file")),
+        error.is_config()
+            && error
+                .config_message()
+                .is_some_and(|m| m.contains("line 1") && m.contains("resume file")),
         "{error:?}"
     );
     assert_eq!(rig.browser.contexts_made(), 0);
@@ -201,15 +197,14 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
 
     // A folder is no file either.
     let rig = Rig::new();
-    let folder = std::env::temp_dir();
+    let folder = tempfile::tempdir().expect("tempdir");
     let error = rig
         .run(
-            &set_with(options(&folder, "worker"), &[&worker]),
+            &set_with(options(folder.path(), "worker"), &[&worker]),
             &jobs(2, 0),
         )
         .unwrap_err();
-    assert!(matches!(error, PluginError::Config(_)), "{error:?}");
-    let _ = std::fs::remove_file(&path);
+    assert!(error.is_config(), "{error:?}");
 }
 
 struct FullDisk;
@@ -222,7 +217,7 @@ impl Sink for FullDisk {
 
 #[test]
 fn a_job_is_written_down_only_after_its_record_was_written() {
-    let path = scratch("order");
+    let (_dir, path) = scratch("order");
     let input = jobs(3, 0);
     let worker = Worker::new("worker", Mode::Echo);
     let rig = Rig::new();
@@ -247,12 +242,11 @@ fn a_job_is_written_down_only_after_its_record_was_written() {
         (summary["ok"].as_u64(), summary["skipped"].as_u64()),
         (Some(3), Some(0))
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn chunks_are_counted_over_the_jobs_that_run_not_the_jobs_skipped() {
-    let path = scratch("chunks");
+    let (_dir, path) = scratch("chunks");
     let mut config = options(&path, "worker");
     config["chunk_size"] = json!(2);
     let input = jobs(6, 0);
@@ -267,5 +261,4 @@ fn chunks_are_counted_over_the_jobs_that_run_not_the_jobs_skipped() {
     let second = rig.run(&set_with(config, &[&worker]), &input).unwrap();
     assert_eq!(second["chunks"], 2);
     assert_eq!(rig.browser.contexts_made(), 2);
-    let _ = std::fs::remove_file(&path);
 }

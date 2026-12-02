@@ -290,7 +290,17 @@ fn garbage_and_truncated_handshakes_never_stop_the_forwarder_or_leak_connections
         let forwarder = forwarder(upstream.addr()).await;
         for bytes in bad_handshakes() {
             let mut client = TcpStream::connect(forwarder.local_addr()).await.unwrap();
-            let _ = client.write_all(&bytes).await;
+            if let Err(err) = client.write_all(&bytes).await {
+                assert!(
+                    matches!(
+                        err.kind(),
+                        std::io::ErrorKind::BrokenPipe
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                    ),
+                    "unexpected write failure on closed tunnel: {err}"
+                );
+            }
             let _ = client.shutdown().await;
             expect_closed(&mut client).await;
         }

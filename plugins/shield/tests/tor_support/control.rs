@@ -3,6 +3,7 @@
 //! writes down every command it receives.
 #![allow(dead_code)]
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -18,7 +19,7 @@ const CLIENT_KEY: &[u8] = b"Tor safe cookie authentication controller-to-server 
 pub const DONE: &str = "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"";
 
 /// How the fake control port behaves.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Script {
     /// The `METHODS=` list of the PROTOCOLINFO reply.
     pub methods: String,
@@ -30,6 +31,18 @@ pub struct Script {
     pub bootstrap: String,
     /// Send a SERVERHASH that is wrong.
     pub bad_server_hash: bool,
+}
+
+impl fmt::Debug for Script {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Script")
+            .field("methods", &self.methods)
+            .field("cookie", &"<redacted>")
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("bootstrap", &self.bootstrap)
+            .field("bad_server_hash", &self.bad_server_hash)
+            .finish()
+    }
 }
 
 impl Script {

@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 fn config_error(config: Value) -> String {
     match Batcher::configure(&config) {
-        Err(PluginError::Config(message)) => message,
+        Err(ref error) if error.is_config() => {
+            error.config_message().unwrap_or_default().to_owned()
+        }
         other => panic!("expected a configuration error, got {other:?}"),
     }
 }

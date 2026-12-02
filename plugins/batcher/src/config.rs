@@ -7,6 +7,9 @@ use std::time::Duration;
 use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::{Deserialize, Serialize};
 
+/// The name the plugin is enabled by.
+pub(crate) const NAME: &str = "batcher";
+
 /// The most jobs that may run at once.
 pub const MAX_CONCURRENCY: usize = 32;
 

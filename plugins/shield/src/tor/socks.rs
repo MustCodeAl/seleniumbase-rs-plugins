@@ -21,13 +21,13 @@ pub(crate) const CMD_CONNECT: u8 = 0x01;
 
 /// Reply codes of RFC 1928, section 6.
 pub(crate) mod rep {
-    /// Succeeded.
+    /// Tunnel connected cleanly to the requested destination (`0x00`).
     pub(crate) const SUCCEEDED: u8 = 0x00;
     /// General SOCKS server failure.
     pub(crate) const GENERAL_FAILURE: u8 = 0x01;
     /// Command not supported (BIND, UDP ASSOCIATE).
     pub(crate) const COMMAND_NOT_SUPPORTED: u8 = 0x07;
-    /// Address type not supported.
+    /// Target address type is outside IPv4, IPv6, and domain name (`0x08`).
     pub(crate) const ADDRESS_TYPE_NOT_SUPPORTED: u8 = 0x08;
 }
 
@@ -47,7 +47,7 @@ pub(crate) enum Host {
 pub(crate) struct Target {
     /// The address.
     pub(crate) host: Host,
-    /// The port.
+    /// Destination TCP port in host byte order.
     pub(crate) port: u16,
 }
 
@@ -80,12 +80,21 @@ impl From<io::Error> for Error {
 }
 
 /// The user name and password sent to the upstream proxy (RFC 1929).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Credentials {
     /// The user name, at most 255 bytes.
     pub(crate) username: Vec<u8>,
     /// The password, at most 255 bytes.
     pub(crate) password: Vec<u8>,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Reads the client's greeting and returns the methods it offers.
@@ -265,10 +274,20 @@ pub(crate) async fn probe<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> 
     }
 }
 
+/// Runs a future to completion on a small runtime, for the unit tests.
+#[cfg(test)]
+pub(crate) fn run<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(future)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::run;
     use super::*;
-    use crate::tor::run;
 
     fn name(text: &str, port: u16) -> Target {
         Target {
@@ -443,7 +462,9 @@ mod tests {
                 {
                     assert!((1..=255).contains(&name.len()));
                 }
-                let _ = read_greeting(&mut &bytes[..]).await;
+                if let Ok(methods) = read_greeting(&mut &bytes[..]).await {
+                    assert!(methods.len() <= 255);
+                }
             }
         });
     }

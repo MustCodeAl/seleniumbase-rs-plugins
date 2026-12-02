@@ -25,7 +25,7 @@ pub(crate) fn parse_jobs(input: &Value, max_jobs: usize) -> Result<Vec<Value>> {
         return Err(missing());
     }
     let parsed: TaskInput = serde_json::from_value(input.clone())
-        .map_err(|error| PluginError::Config(format!("batcher: bad task input: {error}")))?;
+        .map_err(|error| PluginError::config_source("batcher: bad task input", error))?;
     let jobs = parsed.jobs.ok_or_else(missing)?;
     if jobs.is_empty() {
         return Err(PluginError::Config("batcher: `jobs` is empty".into()));
@@ -102,7 +102,7 @@ pub(crate) fn next_step(error: &PluginError) -> Next {
     match error {
         PluginError::Capability { .. } | PluginError::Unsupported { .. } => Next::Abort,
         PluginError::Timeout(_) | PluginError::Hook { .. } => Next::Retry,
-        PluginError::Other(_) if !is_denial(error) => Next::Retry,
+        error if error.is_other() && !is_denial(error) => Next::Retry,
         _ => Next::Stop,
     }
 }
@@ -112,7 +112,9 @@ pub(crate) fn next_step(error: &PluginError) -> Next {
 pub(crate) fn is_denial(error: &PluginError) -> bool {
     match error {
         PluginError::NavigationCancelled { .. } | PluginError::Sealed { .. } => true,
-        PluginError::Other(message) => message.contains("ERR_BLOCKED_BY_CLIENT"),
+        error if error.is_other() => error
+            .other_message()
+            .is_some_and(|message| message.contains("ERR_BLOCKED_BY_CLIENT")),
         _ => false,
     }
 }
@@ -201,7 +203,7 @@ struct OpenJob {
 /// `{"title", "url"}`, the title and the address the tab ended on.
 pub(crate) async fn open(page: &dyn PageHandle, job: &Value) -> Result<Value> {
     let job: OpenJob = serde_json::from_value(job.clone())
-        .map_err(|error| PluginError::Config(format!("batcher: bad job: {error}")))?;
+        .map_err(|error| PluginError::config_source("batcher: bad job", error))?;
     origin(&job.url)?;
     page.navigate(&job.url).await?;
     let title = match page.evaluate("document.title").await? {
@@ -264,7 +266,9 @@ mod tests {
     #[test]
     fn the_task_input_needs_a_list_of_jobs() {
         let message = |input: Value| match parse_jobs(&input, 3) {
-            Err(PluginError::Config(message)) => message,
+            Err(ref error) if error.is_config() => {
+                error.config_message().unwrap_or_default().to_owned()
+            }
             other => panic!("{input}: {other:?}"),
         };
         assert!(message(Value::Null).contains("needs `jobs`"));

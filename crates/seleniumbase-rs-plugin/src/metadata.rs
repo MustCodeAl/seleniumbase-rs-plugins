@@ -43,13 +43,13 @@ impl Category {
 pub enum Phase {
     /// First: set the environment up.
     Prepare,
-    /// The default.
+    /// Default execution phase when no stricter phase is declared.
     Normal,
     /// After the others, so a privacy plugin has the last word.
     Enforce,
     /// Only watches the result.
     Observe,
-    /// Last.
+    /// Final phase after observers, matching `Requirements::RUN_LAST`.
     Last,
 }
 
@@ -58,13 +58,13 @@ pub enum Phase {
 pub struct Seals(u8);
 
 impl Seals {
-    /// The proxy.
+    /// Locks `LaunchSettings::proxy` against later plugins.
     pub const PROXY: Self = Self(1);
-    /// The proxy of new contexts.
+    /// Locks `ContextSettings::proxy` on newly created browser contexts.
     pub const CONTEXT_PROXY: Self = Self(1 << 1);
     /// The WebRTC policy.
     pub const WEBRTC: Self = Self(1 << 2);
-    /// Headless mode.
+    /// Locks `LaunchSettings::headless` against later plugins.
     pub const HEADLESS: Self = Self(1 << 3);
     /// The one plugin that answers requests.
     pub const FULFILL: Self = Self(1 << 4);
@@ -95,19 +95,19 @@ impl std::ops::BitOr for Seals {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Budgets {
-    /// For `before_launch`.
+    /// Maximum wall time for the `before_launch` hook.
     pub before_launch: Option<Duration>,
-    /// For `on_page_created`.
+    /// Maximum wall time for the `on_page_created` hook.
     pub on_page_created: Option<Duration>,
-    /// For `before_navigate`.
+    /// Maximum wall time for the `before_navigate` hook.
     pub before_navigate: Option<Duration>,
-    /// For `on_request`.
+    /// Maximum wall time for the `on_request` hook.
     pub on_request: Option<Duration>,
-    /// For `on_test_end`.
+    /// Maximum wall time for the `on_test_end` hook.
     pub on_test_end: Option<Duration>,
-    /// For `before_close`.
+    /// Maximum wall time for the `before_close` hook.
     pub before_close: Option<Duration>,
-    /// For `on_close`.
+    /// Maximum wall time for the `on_close` hook.
     pub on_close: Option<Duration>,
     /// For every hook not named above.
     pub other: Option<Duration>,
@@ -218,14 +218,14 @@ impl Metadata {
         self.category.is_some()
     }
 
-    /// Sets the version.
+    /// Records the crate or plugin semantic version string.
     #[must_use]
     pub fn version(mut self, version: impl Into<Cow<'static, str>>) -> Self {
         self.version = version.into();
         self
     }
 
-    /// Sets the summary.
+    /// Records a one-line human-readable description for audits and UIs.
     #[must_use]
     pub fn summary(mut self, summary: impl Into<Cow<'static, str>>) -> Self {
         self.summary = summary.into();
@@ -283,7 +283,7 @@ impl Metadata {
         self
     }
 
-    /// Sets the phase.
+    /// Overrides the category's default lifecycle execution phase.
     #[must_use]
     pub fn phase(mut self, phase: Phase) -> Self {
         self.phase = Some(phase);

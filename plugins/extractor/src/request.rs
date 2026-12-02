@@ -165,7 +165,7 @@ pub(crate) struct TaskInput {
 impl TaskInput {
     pub(crate) fn parse(input: &Value) -> Result<Self> {
         let parsed: Self = serde_json::from_value(input.clone())
-            .map_err(|error| bad(format!("bad task input: {error}")))?;
+            .map_err(|error| PluginError::config_source("extractor: bad task input", error))?;
         let given = !parsed.urls.is_empty() || !parsed.jobs.is_empty();
         if !given {
             return Err(bad(

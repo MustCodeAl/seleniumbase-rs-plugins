@@ -8,7 +8,7 @@ use seleniumbase_rs_plugin::{
 };
 use serde_json::Value;
 
-use crate::block_on;
+use crate::runtime::block_on;
 
 /// Asks `set` what happens to `request`, as the host does for a request it
 /// paused: see [`PluginSet::on_request`].

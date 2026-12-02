@@ -13,6 +13,8 @@ seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3.27"
+thiserror.workspace = true
+tokio.workspace = true
 zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]

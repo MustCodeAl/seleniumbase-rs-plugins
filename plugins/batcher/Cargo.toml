@@ -17,3 +17,4 @@ serde_json.workspace = true
 [dev-dependencies]
 seleniumbase-rs-plugin-fetcher.workspace = true
 seleniumbase-rs-plugin-testing.workspace = true
+tempfile = "3.27"
