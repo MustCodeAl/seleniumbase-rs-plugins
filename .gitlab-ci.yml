@@ -45,6 +45,8 @@ variables:
   CARGO_TERM_COLOR: always
   # A GitLab cache can only hold paths inside the project folder, so cargo keeps its registry there.
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  MISE_VERSION: "v2026.12.0"
+  MISE_INSTALL_PATH: /usr/local/bin/mise
 
 .rules_automatic:
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -54,8 +56,19 @@ variables:
     when: manual
     allow_failure: true
 
+.mise_install:
+  - command -v mise >/dev/null || curl --proto '=https' --tlsv1.2 -fsSL https://mise.run | sh
+  - mise --version
+  - mise install
+
 .rust:
   image: rust:${RUST_VERSION}-bookworm
+  variables:
+    MISE_ENABLE_TOOLS: rust
+  before_script:
+    - !reference [.mise_install]
+    - mise exec -- rustup component add clippy rustfmt
+    - mise exec -- rustup show active-toolchain
 
 # The cargo registry and the build folder, keyed by Cargo.lock. Saved even when the job fails: a
 # failed test run still built every dependency. Test executables are linked again on the next run,
@@ -87,11 +100,9 @@ gate:
     - !reference [.rules_automatic]
   timeout: 1h
   script:
-    - rustc --version
-    - cargo --version
-    - rustup component add rustfmt clippy
-    - cargo fmt --all -- --check
-    - cargo clippy --workspace --all-targets -- -D warnings
+    - mise exec -- cargo --version
+    - mise run fmt
+    - mise run lint
 
 test:
   extends:
@@ -101,30 +112,40 @@ test:
     - !reference [.rules_automatic]
   timeout: 1h
   script:
-    - cargo test --workspace --no-fail-fast
+    - mise run test
+    - mise run doc
 
-# `cargo deny --workspace check` covers every crate (the plugin API, its test kit, the aggregator
-# and the plugins). The tools are built from source the first time and kept in the cache.
+# `cargo deny --all-features --workspace check` covers every crate (the plugin API, its test kit,
+# the aggregator and the plugins). cargo-deny comes from mise; cargo-audit is built once into .cargo-audit.
 supply-chain:
   extends: .rust
   rules:
     - !reference [.rules_automatic]
+  variables:
+    MISE_ENABLE_TOOLS: rust,cargo-deny
+    MISE_DATA_DIR: $CI_PROJECT_DIR/.mise
+    MISE_CACHE_DIR: $CI_PROJECT_DIR/.mise/cache
   cache:
-    key:
-      prefix: supply-chain
-      files:
-        - Cargo.lock
-    paths:
-      - .cargo/bin/
-      - .cargo/.crates.toml
-      - .cargo/.crates2.json
-      - .cargo/registry/index/
-      - .cargo/registry/cache/
-      - .cargo/git/db/
-    when: always
+    - key:
+        prefix: supply-chain
+        files:
+          - Cargo.lock
+      paths:
+        - .cargo-audit/
+        - .cargo/registry/index/
+        - .cargo/registry/cache/
+        - .cargo/git/db/
+      when: always
+    - key:
+        prefix: mise-supply-chain-amd64
+        files:
+          - mise.toml
+      paths:
+        - .mise/installs/
+        - .mise/cache/
+      when: always
   script:
-    - export PATH="$CARGO_HOME/bin:$PATH"
-    - cargo install --locked --version '^0.20' cargo-deny
-    - cargo install --locked cargo-audit
-    - cargo deny --all-features --workspace check
-    - cargo audit
+    - mise exec -- cargo install --locked --root .cargo-audit cargo-audit
+    - export PATH="$CI_PROJECT_DIR/.cargo-audit/bin:$PATH"
+    - mise run deny
+    - mise exec -- cargo audit
