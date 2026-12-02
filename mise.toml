@@ -1,0 +1,45 @@
+# Repeatable checks: `mise tasks ls`, then `mise run <task>`. `mise run gate` runs what CI checks
+# (.gitlab-ci.yml), one cargo command at a time (an 8 GB machine); run it on the exact commit of a
+# release branch before its pull request.
+
+[tools]
+# Plain tool versions (no `[env]`, no `components` table) so mise needs no trust prompt.
+rust = "1.100"
+cargo-deny = "0.20"
+
+[tasks.fmt]
+description = "Formatting check"
+run = "cargo fmt --all -- --check"
+
+[tasks.lint]
+description = "Clippy over the whole workspace (-D warnings)"
+env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.test]
+description = "Tests of every crate in the workspace"
+env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
+run = "cargo test --workspace --no-fail-fast"
+
+[tasks.doc]
+description = "Rustdoc with warnings as errors"
+env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0", RUSTDOCFLAGS = "-D warnings" }
+run = "cargo doc --workspace --no-deps"
+
+[tasks.deny]
+description = "Dependency policy for every crate (licenses, bans, advisories, sources)"
+run = "cargo deny --all-features --workspace check"
+
+[tasks.audit]
+description = "RustSec advisories"
+run = "cargo audit"
+
+[tasks.gate]
+description = "fmt, lint, test, doc and deny, one after the other"
+run = [
+  { task = "fmt" },
+  { task = "lint" },
+  { task = "test" },
+  { task = "doc" },
+  { task = "deny" },
+]

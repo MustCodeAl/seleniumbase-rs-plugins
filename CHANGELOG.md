@@ -5,6 +5,13 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
+### Changed
+
+- **`seleniumbase-rs-plugin-langchain`**: enabled `features = ["webdriver"]` on the workspace `seleniumbase-rs` dependency so `BaseCase` (`load_base_case`, `execute_base_case`) continues to build against `seleniumbase-rs` 0.15.0 (where `default = ["webdriver"]` must be opted into when `default-features = false`). `seleniumbase-rs-plugin-behavior-dataset` stays `default-features = false`.
+- **Workspace & CI**: aligned the workspace `seleniumbase-rs` requirement to `0.15.0`, bumped workspace crate versions to `0.12.0`, added `[tools]` to `mise.toml`, and switched `.gitlab-ci.yml` jobs to run through `mise`.
+
 ## [0.11.0] - 2026-11-29
 
 ### Added
