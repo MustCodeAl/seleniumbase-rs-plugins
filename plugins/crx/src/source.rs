@@ -3,16 +3,15 @@
 //! and every folder must hold a Manifest V3 `manifest.json`.
 
 use std::collections::HashSet;
-use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::unpack;
 use seleniumbase_rs_plugin::{PluginError, Result};
 use serde_json::Value;
 use tempfile::TempDir;
 
+use crate::archive::{CrxError, unpack};
 use crate::config::CrxConfig;
 
 /// Archives larger than this are refused before they are read. It is the limit
@@ -43,16 +42,54 @@ pub(crate) struct Prepared {
     pub(crate) workers: Vec<Worker>,
 }
 
-/// The error for the path `given` of the option `option`.
-fn problem(option: &str, given: &Path, what: impl Display) -> PluginError {
-    PluginError::other(format!("crx: {option} `{}`: {what}", given.display()))
+#[derive(Debug, thiserror::Error)]
+enum SourceError {
+    #[error("does not exist")]
+    NotFound,
+    #[error("cannot be read: {0}")]
+    Read(#[source] io::Error),
+    #[error("is a folder; use extension_dir for an unpacked extension")]
+    IsDirectory,
+    #[error("is not a regular file")]
+    NotRegularFile,
+    #[error("is larger than 512 MiB")]
+    ArchiveTooLarge,
+    #[error("cannot be unpacked: {0}")]
+    UnpackIo(#[source] io::Error),
+    #[error("is a file; use extension_zip for a .zip or .crx file")]
+    IsFile,
+    #[error("is neither a CRX nor a ZIP file")]
+    NotCrxOrZip,
+    #[error(transparent)]
+    Crx(#[from] CrxError),
+    #[error("manifest.json is missing")]
+    ManifestMissing,
+    #[error("manifest.json is larger than 1 MiB")]
+    ManifestTooLarge,
+    #[error("manifest.json cannot be read: {0}")]
+    ManifestRead(#[source] io::Error),
+    #[error("manifest.json is not valid JSON: {0}")]
+    ManifestJson(#[from] serde_json::Error),
+    #[error("manifest.json is not a JSON object")]
+    ManifestNotObject,
+    #[error("manifest.json has no manifest_version; only Manifest V3 extensions are loaded")]
+    MissingManifestVersion,
+    #[error("manifest_version is {0}; only Manifest V3 extensions are loaded")]
+    WrongManifestVersion(Value),
+}
+
+fn problem(option: &str, given: &Path, err: SourceError) -> PluginError {
+    PluginError::with_source(format!("crx: {option} `{}`", given.display()), err)
 }
 
 /// The real path of `given`, which must exist.
 fn resolve(option: &str, given: &Path) -> Result<PathBuf> {
-    fs::canonicalize(given).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => problem(option, given, "does not exist"),
-        _ => problem(option, given, format!("cannot be read: {error}")),
+    fs::canonicalize(given).map_err(|error| {
+        let source_err = match error.kind() {
+            io::ErrorKind::NotFound => SourceError::NotFound,
+            _ => SourceError::Read(error),
+        };
+        problem(option, given, source_err)
     })
 }
 
@@ -62,7 +99,7 @@ fn resolve(option: &str, given: &Path) -> Result<PathBuf> {
 ///
 /// # Errors
 ///
-/// [`PluginError::Other`], naming the option and the path as the user wrote it.
+/// Returns a [`PluginError`] naming the option and path when loading fails.
 pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> {
     let mut prepared = Prepared::default();
     let mut seen = HashSet::new();
@@ -75,34 +112,30 @@ pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> 
         };
         let real = resolve(option, given)?;
         let metadata = fs::metadata(&real)
-            .map_err(|error| problem(option, given, format!("cannot be read: {error}")))?;
+            .map_err(|error| problem(option, given, SourceError::Read(error)))?;
         if metadata.is_dir() {
-            return Err(problem(
-                option,
-                given,
-                "is a folder; use extension_dir for an unpacked extension",
-            ));
+            return Err(problem(option, given, SourceError::IsDirectory));
         }
         if !metadata.is_file() {
-            return Err(problem(option, given, "is not a regular file"));
+            return Err(problem(option, given, SourceError::NotRegularFile));
         }
         if !seen.insert(real.clone()) {
             continue;
         }
         if metadata.len() > MAX_ARCHIVE_BYTES {
-            return Err(problem(option, given, "is larger than 512 MiB"));
+            return Err(problem(option, given, SourceError::ArchiveTooLarge));
         }
-        let bytes = fs::read(&real)
-            .map_err(|error| problem(option, given, format!("cannot be read: {error}")))?;
+        let bytes =
+            fs::read(&real).map_err(|error| problem(option, given, SourceError::Read(error)))?;
         let temp = tempfile::Builder::new()
             .prefix("sbrs-crx-")
             .tempdir_in(temp_root)
-            .map_err(|error| problem(option, given, format!("cannot be unpacked: {error}")))?;
-        unpack_archive(&bytes, temp.path()).map_err(|what| problem(option, given, what))?;
+            .map_err(|error| problem(option, given, SourceError::UnpackIo(error)))?;
+        unpack_archive(&bytes, temp.path()).map_err(|err| problem(option, given, err))?;
         let has_worker = check_manifest(temp.path(), config.require_manifest_v3)
-            .map_err(|what| problem(option, given, what))?;
+            .map_err(|err| problem(option, given, err))?;
         let folder = fs::canonicalize(temp.path())
-            .map_err(|error| problem(option, given, format!("cannot be unpacked: {error}")))?;
+            .map_err(|error| problem(option, given, SourceError::UnpackIo(error)))?;
         if has_worker {
             prepared.workers.push(Worker {
                 folder: folder.clone(),
@@ -117,19 +150,15 @@ pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> 
         let option = "extension_dir";
         let real = resolve(option, given)?;
         let metadata = fs::metadata(&real)
-            .map_err(|error| problem(option, given, format!("cannot be read: {error}")))?;
+            .map_err(|error| problem(option, given, SourceError::Read(error)))?;
         if !metadata.is_dir() {
-            return Err(problem(
-                option,
-                given,
-                "is a file; use extension_zip for a .zip or .crx file",
-            ));
+            return Err(problem(option, given, SourceError::IsFile));
         }
         if !seen.insert(real.clone()) {
             continue;
         }
         let has_worker = check_manifest(&real, config.require_manifest_v3)
-            .map_err(|what| problem(option, given, what))?;
+            .map_err(|err| problem(option, given, err))?;
         if has_worker {
             prepared.workers.push(Worker {
                 folder: real.clone(),
@@ -144,9 +173,10 @@ pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> 
 
 /// Unpacks a CRX (version 2 or 3) or a plain ZIP file into `dest`. The format
 /// is read from the first bytes, not from the file name.
-fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), String> {
+fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), SourceError> {
     if bytes.starts_with(b"Cr24") {
-        return unpack(bytes, dest).map_err(|error| error.to_string());
+        unpack(bytes, dest)?;
+        return Ok(());
     }
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
         // The crx plugin's code unpacks the ZIP behind a CRX header, with its
@@ -158,42 +188,40 @@ fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), String> 
         wrapped.extend_from_slice(&3u32.to_le_bytes());
         wrapped.extend_from_slice(&0u32.to_le_bytes());
         wrapped.extend_from_slice(bytes);
-        return unpack(&wrapped, dest).map_err(|error| error.to_string());
+        unpack(&wrapped, dest)?;
+        return Ok(());
     }
-    Err("is neither a CRX nor a ZIP file".to_owned())
+    Err(SourceError::NotCrxOrZip)
 }
 
 /// Checks that `folder` holds a valid `manifest.json` (and enforces Manifest V3
 /// when `require_mv3` is true).
-fn check_manifest(folder: &Path, require_mv3: bool) -> std::result::Result<bool, String> {
+fn check_manifest(folder: &Path, require_mv3: bool) -> std::result::Result<bool, SourceError> {
     let path = folder.join("manifest.json");
-    let metadata = fs::metadata(&path)
-        .ok()
-        .filter(fs::Metadata::is_file)
-        .ok_or_else(|| "manifest.json is missing".to_owned())?;
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Err(SourceError::ManifestMissing),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(SourceError::ManifestMissing);
+        }
+        Err(error) => return Err(SourceError::ManifestRead(error)),
+    };
     if metadata.len() > MAX_MANIFEST_BYTES {
-        return Err("manifest.json is larger than 1 MiB".to_owned());
+        return Err(SourceError::ManifestTooLarge);
     }
-    let bytes =
-        fs::read(&path).map_err(|error| format!("manifest.json cannot be read: {error}"))?;
+    let bytes = fs::read(&path).map_err(SourceError::ManifestRead)?;
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let manifest: Value = serde_json::from_slice(text)
-        .map_err(|error| format!("manifest.json is not valid JSON: {error}"))?;
+    let manifest: Value = serde_json::from_slice(text)?;
     let Some(object) = manifest.as_object() else {
-        return Err("manifest.json is not a JSON object".to_owned());
+        return Err(SourceError::ManifestNotObject);
     };
     if !require_mv3 {
         return Ok(names_a_service_worker(object));
     }
     match object.get("manifest_version") {
-        None => Err(
-            "manifest.json has no manifest_version; only Manifest V3 extensions are loaded"
-                .to_owned(),
-        ),
+        None => Err(SourceError::MissingManifestVersion),
         Some(version) if version.as_u64() == Some(3) => Ok(names_a_service_worker(object)),
-        Some(version) => Err(format!(
-            "manifest_version is {version}; only Manifest V3 extensions are loaded"
-        )),
+        Some(version) => Err(SourceError::WrongManifestVersion(version.clone())),
     }
 }
 

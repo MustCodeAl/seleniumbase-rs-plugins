@@ -13,18 +13,17 @@
 //!
 //! The host asks [`PluginSet::interest`] which requests to pause at all, so
 //! Chrome stops only the matching ones. What a plugin may declare follows its
-//! capabilities: rules and intercept filters need [`Capability::NetIntercept`],
-//! observe filters [`Capability::NetObserve`], response bodies
-//! [`Capability::NetBodies`], and `Cookie`, `Authorization`,
-//! `Proxy-Authorization` and `Set-Cookie` headers [`Capability::NetSensitive`];
+//! capabilities: rules and intercept filters need [`Capability::NetIntercept`](crate::Capability::NetIntercept),
+//! observe filters [`Capability::NetObserve`](crate::Capability::NetObserve), response bodies
+//! [`Capability::NetBodies`](crate::Capability::NetBodies), and `Cookie`, `Authorization`,
+//! `Proxy-Authorization` and `Set-Cookie` headers [`Capability::NetSensitive`](crate::Capability::NetSensitive);
 //! without it their values read `[redacted]`.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::{BrowserHandle, Capability, ContextId, Entry, PageId, PluginError, PluginSet, Risk};
+use crate::handles::{ContextId, PageId};
 
 /// What a request is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -32,15 +31,15 @@ use crate::{BrowserHandle, Capability, ContextId, Entry, PageId, PluginError, Pl
 pub enum ResourceKind {
     /// A page or frame.
     Document,
-    /// A stylesheet.
+    /// External or inline CSS stylesheet resource.
     Stylesheet,
-    /// An image.
+    /// Raster or vector image resource.
     Image,
     /// Audio or video.
     Media,
     /// A web font.
     Font,
-    /// A script.
+    /// JavaScript module or classic script resource.
     Script,
     /// An `XMLHttpRequest`.
     Xhr,
@@ -66,7 +65,7 @@ pub struct RequestFilter {
     pub methods: Vec<String>,
     /// For `observe` filters: the most response-body bytes the plugin wants.
     /// `None` means no body. It only matters to plugins that hold
-    /// [`Capability::NetBodies`].
+    /// [`Capability::NetBodies`](crate::Capability::NetBodies).
     pub max_body: Option<usize>,
 }
 
@@ -232,7 +231,7 @@ pub struct RequestView {
     /// What the request is for.
     pub kind: ResourceKind,
     /// The request headers. Sensitive ones are redacted unless the plugin holds
-    /// [`Capability::NetSensitive`].
+    /// [`Capability::NetSensitive`](crate::Capability::NetSensitive).
     pub headers: BTreeMap<String, String>,
     /// Whether the request loads a document the page navigates to.
     pub navigation: bool,
@@ -307,7 +306,7 @@ impl RequestView {
         copy
     }
 
-    fn has_sensitive_headers(&self) -> bool {
+    pub(crate) fn has_sensitive_headers(&self) -> bool {
         self.headers.keys().any(|name| is_sensitive(name))
     }
 }
@@ -316,15 +315,6 @@ fn is_sensitive(name: &str) -> bool {
     SENSITIVE_HEADERS
         .iter()
         .any(|sensitive| sensitive.eq_ignore_ascii_case(name))
-}
-
-/// The request as `entry` may see it.
-fn view_for<'a>(entry: &Entry, request: &'a RequestView) -> Cow<'a, RequestView> {
-    if entry.grants.covers(&Capability::NetSensitive) || !request.has_sensitive_headers() {
-        Cow::Borrowed(request)
-    } else {
-        Cow::Owned(request.redacted())
-    }
 }
 
 /// What a plugin decides about a request.
@@ -362,7 +352,7 @@ pub struct ResponseView<'a> {
     pub status: u16,
     /// The MIME type, such as `text/html`.
     pub mime: &'a str,
-    /// The body, only for a plugin that holds [`Capability::NetBodies`] and an
+    /// The body, only for a plugin that holds [`Capability::NetBodies`](crate::Capability::NetBodies) and an
     /// observe filter with a `max_body`, and cut to that size.
     pub body: Option<&'a [u8]>,
     /// Whether the body was cut.
@@ -429,218 +419,9 @@ impl ProtocolEvent {
     }
 }
 
-/// Whether `entry` may receive events named `method`. Events of the `Target`
-/// and `Browser` domains name other tabs and need the matching capability.
-fn event_allowed(entry: &Entry, method: &str) -> bool {
-    let domain = method.split('.').next().unwrap_or_default();
-    let capability = Capability::Cdp(Cow::Owned(domain.to_owned()));
-    capability.risk() != Risk::Critical || entry.grants.covers(&capability)
-}
-
-impl PluginSet {
-    /// What the host has to watch for: the plugins' declarations merged, in run
-    /// order, and cut down to what each plugin may use.
-    ///
-    /// - `rules` are those of plugins that hold [`Capability::NetIntercept`],
-    ///   blocking rules first.
-    /// - `intercept` filters are those of the same plugins.
-    /// - `observe` filters are those of plugins that hold
-    ///   [`Capability::NetObserve`]; the `max_body` of a plugin without
-    ///   [`Capability::NetBodies`] is dropped.
-    #[must_use]
-    pub fn interest(&self) -> NetworkInterest {
-        let mut blocking = Vec::new();
-        let mut other = Vec::new();
-        let mut merged = NetworkInterest::none();
-        for entry in self.ordered() {
-            let declared = &entry.interest;
-            if entry.grants.covers(&Capability::NetIntercept) {
-                for rule in &declared.rules {
-                    if matches!(rule.action, RuleAction::Block) {
-                        blocking.push(rule.clone());
-                    } else {
-                        other.push(rule.clone());
-                    }
-                }
-                merged.intercept.extend(declared.intercept.iter().cloned());
-            }
-            if entry.grants.covers(&Capability::NetObserve) {
-                let bodies = entry.grants.covers(&Capability::NetBodies);
-                for filter in &declared.observe {
-                    let mut filter = filter.clone();
-                    if !bodies {
-                        filter.max_body = None;
-                    }
-                    merged.observe.push(filter);
-                }
-            }
-        }
-        blocking.append(&mut other);
-        merged.rules = blocking;
-        merged
-    }
-
-    /// The event names the host has to deliver: those the plugins asked for in
-    /// [`Plugin::protocol_events`](crate::Plugin::protocol_events), sorted,
-    /// without the `Target` and `Browser` events of a plugin that does not hold
-    /// the matching `cdp:` capability.
-    #[must_use]
-    pub fn protocol_events(&self) -> Vec<String> {
-        let mut names = BTreeSet::new();
-        for entry in self.ordered() {
-            for name in entry.plugin.protocol_events() {
-                if event_allowed(entry, name) {
-                    names.insert((*name).to_owned());
-                }
-            }
-        }
-        names.into_iter().collect()
-    }
-
-    /// Decides what happens to a request the host paused. Deny overrides: any
-    /// block wins, whatever the order, so the result does not depend on it.
-    ///
-    /// For each plugin that holds [`Capability::NetIntercept`], in run order, a
-    /// blocking rule that matches blocks the request, and so does
-    /// [`Plugin::on_request`](crate::Plugin::on_request) when one of the
-    /// plugin's `intercept` filters matches. A hook that fails blocks too: the
-    /// request does not go through a plugin that could not look at it. The
-    /// message of the [`RequestDecision::Block`] starts with the name of the
-    /// first plugin, in run order, that blocked.
-    pub async fn on_request(&self, request: &RequestView) -> RequestDecision {
-        let mut blocked: Option<String> = None;
-        for entry in self.holding(&Capability::NetIntercept) {
-            let name = entry.plugin.name();
-            let by_rule = entry.interest.rules.iter().any(|rule| {
-                matches!(rule.action, RuleAction::Block) && rule.filter.matches(request)
-            });
-            if by_rule && blocked.is_none() {
-                blocked = Some(format!("{name}: blocked by a network rule"));
-            }
-            if entry.interest.intercept.iter().any(|f| f.matches(request)) {
-                let view = view_for(entry, request);
-                let result = self
-                    .run_hook(entry, "on_request", entry.plugin.on_request(&view))
-                    .await;
-                let reason = match result {
-                    Ok(RequestDecision::Continue) => None,
-                    Ok(RequestDecision::Block(reason)) => Some(format!("{name}: {reason}")),
-                    Err(PluginError::Timeout(limit)) => {
-                        Some(format!("{name}: on_request timed out after {limit:?}"))
-                    }
-                    Err(error) => Some(error.to_string()),
-                };
-                if blocked.is_none() {
-                    blocked = reason;
-                }
-            }
-        }
-        blocked.map_or(RequestDecision::Continue, RequestDecision::Block)
-    }
-
-    /// The headers the `SetHeaders` rules of plugins that hold
-    /// [`Capability::NetIntercept`] add to a request. A later plugin's value
-    /// wins over an earlier one's for the same name.
-    #[must_use]
-    pub fn extra_headers(&self, request: &RequestView) -> BTreeMap<String, String> {
-        let mut headers = BTreeMap::new();
-        for entry in self.holding(&Capability::NetIntercept) {
-            for rule in &entry.interest.rules {
-                if let RuleAction::SetHeaders(set) = &rule.action
-                    && rule.filter.matches(request)
-                {
-                    headers.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
-                }
-            }
-        }
-        headers
-    }
-
-    /// Gives a response to each plugin that holds [`Capability::NetObserve`]
-    /// and has an `observe` filter that matches its request. The body reaches
-    /// only plugins that hold [`Capability::NetBodies`], cut to the largest
-    /// `max_body` of the filters that matched. Every plugin runs even when one
-    /// fails; the failures are returned for the caller to log.
-    pub async fn on_response(&self, response: &ResponseView<'_>) -> Vec<PluginError> {
-        let mut failures = Vec::new();
-        for entry in self.holding(&Capability::NetObserve) {
-            let wanted: Vec<&RequestFilter> = entry
-                .interest
-                .observe
-                .iter()
-                .filter(|filter| filter.matches(response.request))
-                .collect();
-            if wanted.is_empty() {
-                continue;
-            }
-            let cap = if entry.grants.covers(&Capability::NetBodies) {
-                wanted.iter().filter_map(|filter| filter.max_body).max()
-            } else {
-                None
-            };
-            let (body, truncated) = match (response.body, cap) {
-                (Some(body), Some(max)) if body.len() > max => (Some(&body[..max]), true),
-                (Some(body), Some(_)) => (Some(body), response.truncated),
-                _ => (None, false),
-            };
-            let request = view_for(entry, response.request);
-            let view = ResponseView {
-                request: &request,
-                status: response.status,
-                mime: response.mime,
-                body,
-                truncated,
-                outcome: response.outcome.clone(),
-            };
-            if let Err(error) = self
-                .run_hook(entry, "on_response", entry.plugin.on_response(&view))
-                .await
-            {
-                failures.push(error);
-            }
-        }
-        failures
-    }
-
-    /// Gives a protocol event to each plugin that asked for its name. Every
-    /// plugin runs even when one fails; the failures are returned for the
-    /// caller to log.
-    pub async fn on_protocol_event(
-        &self,
-        browser: &dyn BrowserHandle,
-        event: &ProtocolEvent,
-    ) -> Vec<PluginError> {
-        let mut failures = Vec::new();
-        for entry in self.ordered() {
-            if !entry
-                .plugin
-                .protocol_events()
-                .contains(&event.method.as_str())
-                || !event_allowed(entry, &event.method)
-            {
-                continue;
-            }
-            if let Err(error) = self
-                .run_hook(
-                    entry,
-                    "on_protocol_event",
-                    entry.plugin.on_protocol_event(
-                        &self.guard_browser(entry, crate::Scope::Free, browser),
-                        event,
-                    ),
-                )
-                .await
-            {
-                failures.push(error);
-            }
-        }
-        failures
-    }
-}
-
 /// Whether `text` matches `pattern`, where `*` stands for any run of
 /// characters (also none) and `?` for exactly one.
-fn glob_match(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);

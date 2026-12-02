@@ -60,7 +60,7 @@ pub async fn check_with(
     };
     let bootstrap = control::bootstrap_status(control, auth, env)
         .await
-        .map_err(|why| PluginError::other(format!("tor: {why}")))?;
+        .map_err(|why| PluginError::with_source("tor", why))?;
     if bootstrap.progress < 100 {
         let summary = if bootstrap.summary.is_empty() {
             String::new()

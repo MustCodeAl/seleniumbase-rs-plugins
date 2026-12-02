@@ -29,7 +29,7 @@ pub struct Broken {
 pub struct JsError {
     /// The page the crawl was on, when it knew.
     pub page: Option<String>,
-    /// The message.
+    /// Error text reported by the browser console.
     pub message: String,
 }
 

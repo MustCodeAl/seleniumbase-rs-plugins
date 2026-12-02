@@ -180,51 +180,77 @@ async fn accept_loop(listener: TcpListener, permits: Arc<Semaphore>, shared: Arc
 /// tunnel until either side closes.
 async fn serve(mut client: TcpStream, shared: &Shared) {
     let made = tokio::time::timeout(shared.handshake_timeout, negotiate(&mut client, shared)).await;
-    let Ok(Some(mut upstream)) = made else {
-        return;
+    let mut upstream = match made {
+        Ok(Ok(upstream)) => upstream,
+        Ok(Err(_)) | Err(_) => return,
     };
     let _ = client.set_nodelay(true);
     let _ = upstream.set_nodelay(true);
     let _ = copy_bidirectional(&mut client, &mut upstream).await;
 }
 
+enum HandshakeAbort {
+    Io,
+    Socks,
+    UnsupportedAuth,
+}
+
+impl From<io::Error> for HandshakeAbort {
+    fn from(_: io::Error) -> Self {
+        Self::Io
+    }
+}
+
+impl From<Error> for HandshakeAbort {
+    fn from(_: Error) -> Self {
+        Self::Socks
+    }
+}
+
 /// Answers the browser's greeting and request and makes the tunnel through
-/// Tor. Returns the connection to Tor, or `None` after answering the browser
-/// with a failure (or after saying nothing to a peer that is not SOCKS5).
+/// Tor. Returns the connection to Tor, or an abort reason after answering the
+/// browser with a failure (or after saying nothing to a peer that is not SOCKS5).
 ///
 /// The only address this function ever connects to is `shared.upstream`.
-async fn negotiate(client: &mut TcpStream, shared: &Shared) -> Option<TcpStream> {
-    let methods = socks::read_greeting(client).await.ok()?;
+async fn negotiate(client: &mut TcpStream, shared: &Shared) -> Result<TcpStream, HandshakeAbort> {
+    let methods = socks::read_greeting(client).await?;
     if !methods.contains(&NO_AUTH) {
-        let _ = client.write_all(&[socks::VERSION, NO_ACCEPTABLE]).await;
-        return None;
+        client.write_all(&[socks::VERSION, NO_ACCEPTABLE]).await?;
+        return Err(HandshakeAbort::UnsupportedAuth);
     }
-    client.write_all(&[socks::VERSION, NO_AUTH]).await.ok()?;
+    client.write_all(&[socks::VERSION, NO_AUTH]).await?;
     let target = match socks::read_request(client).await {
         Ok(target) => target,
         Err(Error::Refuse(code)) => {
-            let _ = client.write_all(&socks::reply(code)).await;
-            return None;
+            client.write_all(&socks::reply(code)).await?;
+            return Err(HandshakeAbort::Socks);
         }
-        Err(Error::Io(_) | Error::Protocol(_)) => return None,
+        Err(Error::Io(_) | Error::Protocol(_)) => return Err(HandshakeAbort::Socks),
     };
-    let Ok(mut upstream) = TcpStream::connect(shared.upstream).await else {
-        let _ = client.write_all(&socks::reply(rep::GENERAL_FAILURE)).await;
-        return None;
+    let mut upstream = match TcpStream::connect(shared.upstream).await {
+        Ok(stream) => stream,
+        Err(_) => {
+            client
+                .write_all(&socks::reply(rep::GENERAL_FAILURE))
+                .await?;
+            return Err(HandshakeAbort::Io);
+        }
     };
     match socks::client_connect(&mut upstream, &shared.credentials, &target).await {
         Ok(()) => {}
         Err(Error::Refuse(code)) => {
-            let _ = client.write_all(&socks::reply(code)).await;
-            return None;
+            client.write_all(&socks::reply(code)).await?;
+            return Err(HandshakeAbort::Socks);
         }
         Err(Error::Io(_) | Error::Protocol(_)) => {
-            let _ = client.write_all(&socks::reply(rep::GENERAL_FAILURE)).await;
-            return None;
+            client
+                .write_all(&socks::reply(rep::GENERAL_FAILURE))
+                .await?;
+            return Err(HandshakeAbort::Socks);
         }
     }
-    client.write_all(&socks::reply(rep::SUCCEEDED)).await.ok()?;
-    Some(upstream)
+    client.write_all(&socks::reply(rep::SUCCEEDED)).await?;
+    Ok(upstream)
 }
 
 impl Forwarder {

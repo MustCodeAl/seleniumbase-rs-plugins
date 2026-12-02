@@ -5,8 +5,9 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::error::{PluginError, Result};
 use crate::metadata::Metadata;
-use crate::{Plugin, PluginError, PluginSet, Result};
+use crate::set::{Plugin, PluginSet};
 
 /// Reads the options of the plugin called `plugin` into its own typed struct,
 /// for [`Configurable::configure`].
@@ -41,20 +42,26 @@ use crate::{Plugin, PluginError, PluginSet, Result};
 /// [`PluginError::Config`], naming the plugin: for an unknown option as
 /// ``crawler: unknown option `dept` ``, and for any other mistake with the
 /// message of the deserializer.
+fn decode_options_error(plugin: &str, error: serde_json::Error) -> PluginError {
+    let raw = error.to_string();
+    let unknown = raw
+        .strip_prefix("unknown field `")
+        .and_then(|rest| rest.split_once('`'));
+    let message = match unknown {
+        Some((name, _)) => format!("{plugin}: unknown option `{name}`"),
+        None => format!("{plugin}: {raw}"),
+    };
+    PluginError::config_exact_source(message, error)
+}
+
 pub fn options<T: DeserializeOwned + Default>(plugin: &str, options: &Value) -> Result<T> {
     if options.is_null() {
         return Ok(T::default());
     }
-    serde_json::from_value(options.clone()).map_err(|error| {
-        let message = error.to_string();
-        let unknown = message
-            .strip_prefix("unknown field `")
-            .and_then(|rest| rest.split_once('`'));
-        PluginError::Config(match unknown {
-            Some((name, _)) => format!("{plugin}: unknown option `{name}`"),
-            None => format!("{plugin}: {message}"),
-        })
-    })
+    match serde_json::from_value(options.clone()) {
+        Ok(parsed) => Ok(parsed),
+        Err(error) => Err(decode_options_error(plugin, error)),
+    }
 }
 
 /// A plugin that can be built from a name and a TOML or JSON options value.
@@ -92,7 +99,7 @@ impl Descriptor {
         }
     }
 
-    /// The name.
+    /// Unique lower-case plugin identifier registered in the catalog.
     #[must_use]
     pub fn name(&self) -> &'static str {
         self.name
@@ -124,7 +131,7 @@ impl PluginSpec {
         }
     }
 
-    /// Sets the options.
+    /// Attaches raw JSON or TOML configuration options for this plugin.
     #[must_use]
     pub fn options(mut self, options: Value) -> Self {
         self.options = options;

@@ -39,8 +39,7 @@ pub use config::{
 };
 pub use pace::{HostQueue, MAX_PACED_HOSTS, parse_retry_after};
 
-/// The name the plugin is enabled by.
-pub(crate) const NAME: &str = "batcher";
+pub(crate) use config::NAME;
 
 /// The batcher plugin. See the [crate documentation](crate).
 #[derive(Debug)]

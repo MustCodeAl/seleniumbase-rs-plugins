@@ -147,11 +147,7 @@ impl Shield {
     /// The same options and an empty origin list, for one pooled browser.
     fn fresh(&self) -> Self {
         #[cfg(feature = "tor")]
-        let tor = self
-            .config
-            .tor
-            .as_ref()
-            .and_then(|cfg| tor::Tor::new(cfg.clone()).ok());
+        let tor = self.tor.as_ref().map(tor::Tor::fresh);
         Self {
             config: self.config.clone(),
             seen: Mutex::default(),
@@ -272,7 +268,7 @@ impl Configurable for Shield {
             ShieldConfig::default()
         } else {
             serde_json::from_value(options.clone())
-                .map_err(|error| PluginError::Config(format!("shield: {error}")))?
+                .map_err(|error| PluginError::config_source("shield", error))?
         };
         Self::new(config)
     }
@@ -314,17 +310,7 @@ impl Plugin for Shield {
                     Capability::HostNet(NetScope::Loopback),
                 ])
                 .seal(Seals::PROXY | Seals::CONTEXT_PROXY | Seals::WEBRTC);
-            let cfg = tor_plugin.config();
-            if cfg.require_bootstrapped
-                && cfg.control.is_some()
-                && let Some(path) = cfg
-                    .control_auth
-                    .as_ref()
-                    .and_then(|auth| auth.cookie_path.clone())
-            {
-                meta.capabilities
-                    .insert(Capability::HostFsRead(PathScope::Declared(vec![path])));
-            }
+            tor_plugin.apply_cookie_read_capability(&mut meta);
         }
         meta
     }

@@ -12,8 +12,8 @@ use seleniumbase_rs_plugin::{
 };
 use serde_json::{Value, json};
 
-use crate::NAME;
 use crate::config::BatcherConfig;
+use crate::config::NAME;
 use crate::job::{self, Failure, Finished, Next};
 use crate::pace::{HostQueue, extract_host, parse_retry_after};
 use crate::resume::ResumeLog;
@@ -57,11 +57,7 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
         Runner::Open
     } else {
         let runner = cx.plugins.job_runner(&config.runner).map_err(|error| {
-            let detail = match error {
-                PluginError::Config(detail) => detail,
-                other => other.to_string(),
-            };
-            PluginError::Config(format!("batcher: runner `{}`: {detail}", config.runner))
+            PluginError::config_source(format!("batcher: runner `{}`", config.runner), error)
         })?;
         Runner::Plugin {
             name: &config.runner,

@@ -136,7 +136,7 @@ pub struct Tor {
     state: Mutex<State>,
 }
 
-/// The forwarders of one browser.
+/// Active SOCKS5 isolation forwarders held across browser and context lifetimes.
 #[derive(Debug, Default)]
 struct State {
     /// The forwarder the browser's `--proxy-server` points at.
@@ -172,11 +172,33 @@ impl Tor {
         Ok(Self::checked(config))
     }
 
-    fn checked(config: TorConfig) -> Self {
+    pub(crate) fn checked(config: TorConfig) -> Self {
         Self {
             config,
             gate: Arc::default(),
             state: Mutex::default(),
+        }
+    }
+
+    /// A plugin with the same options and no forwarders, for one pooled browser.
+    pub(crate) fn fresh(&self) -> Self {
+        Self::checked(self.config.clone())
+    }
+
+    /// Declares the read of the control-port cookie file, when the options ask
+    /// for a bootstrap check through a control port with cookie authentication.
+    pub(crate) fn apply_cookie_read_capability(&self, metadata: &mut Metadata) {
+        if self.config.require_bootstrapped
+            && self.config.control.is_some()
+            && let Some(path) = self
+                .config
+                .control_auth
+                .as_ref()
+                .and_then(|auth| auth.cookie_path.clone())
+        {
+            metadata
+                .capabilities
+                .insert(Capability::HostFsRead(PathScope::Declared(vec![path])));
         }
     }
 
@@ -198,14 +220,15 @@ impl Tor {
 
     /// A forwarder to Tor's SocksPort with an isolation token of its own.
     async fn start_forwarder(&self) -> Result<Forwarder> {
-        let token = IsolationToken::random()
-            .map_err(|error| PluginError::other(format!("tor: {error}")))?;
+        let token =
+            IsolationToken::random().map_err(|error| PluginError::with_source("tor", error))?;
         Forwarder::start(self.config.socks, token, Limits::default())
             .await
             .map_err(|error| {
-                PluginError::other(format!(
-                    "tor: cannot start the local SOCKS forwarder on a loopback port: {error}"
-                ))
+                PluginError::with_source(
+                    "tor: cannot start the local SOCKS forwarder on a loopback port",
+                    error,
+                )
             })
     }
 
@@ -277,18 +300,7 @@ impl Plugin for Tor {
 
     fn metadata(&self) -> Metadata {
         let mut metadata = Self::describe();
-        if self.config.require_bootstrapped
-            && self.config.control.is_some()
-            && let Some(path) = self
-                .config
-                .control_auth
-                .as_ref()
-                .and_then(|auth| auth.cookie_path.clone())
-        {
-            metadata
-                .capabilities
-                .insert(Capability::HostFsRead(PathScope::Declared(vec![path])));
-        }
+        self.apply_cookie_read_capability(&mut metadata);
         metadata
     }
 
@@ -393,14 +405,4 @@ impl Plugin for Tor {
     fn per_launch(&self) -> Option<Arc<dyn Plugin>> {
         Some(Arc::new(Self::checked(self.config.clone())))
     }
-}
-
-/// Runs a future to completion on a small runtime, for the unit tests.
-#[cfg(test)]
-pub(crate) fn run<F: std::future::Future>(future: F) -> F::Output {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a runtime")
-        .block_on(future)
 }

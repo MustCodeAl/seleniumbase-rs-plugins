@@ -192,7 +192,7 @@ impl Configurable for JsonCapture {
             JsonCaptureConfig::default()
         } else {
             serde_json::from_value(config.clone())
-                .map_err(|e| PluginError::Config(format!("json-capture: invalid config: {e}")))?
+                .map_err(|e| PluginError::config_source("json-capture: invalid config", e))?
         };
         if cfg.url_patterns.is_empty() {
             return Err(PluginError::Config(

@@ -47,6 +47,12 @@ pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
 
 const NAME: &str = "browser";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProxyTarget {
+    Browser,
+    Context,
+}
+
 /// Live state tracked for one running browser instance.
 #[derive(Debug, Default)]
 struct LiveState {
@@ -79,8 +85,8 @@ impl BrowserSession {
     pub fn container(name: impl Into<String>) -> Result<Self> {
         let config = SessionConfig::builder()
             .session(name)
-            .save_on_close(true)
-            .restore_tabs(true)
+            .save_on_close(/* save = */ true)
+            .restore_tabs(/* restore = */ true)
             .build()?;
         Self::new(config)
     }
@@ -94,8 +100,8 @@ impl BrowserSession {
         let config = SessionConfig::builder()
             .session(name)
             .country(country)
-            .save_on_close(true)
-            .restore_tabs(true)
+            .save_on_close(/* save = */ true)
+            .restore_tabs(/* restore = */ true)
             .build()?;
         Self::new(config)
     }
@@ -108,19 +114,25 @@ impl BrowserSession {
     pub fn new(mut config: SessionConfig) -> Result<Self> {
         config.normalize_and_check()?;
         let store = session::Store::from_config(&config)?;
-        Ok(Self::checked(config, store, Arc::new(AtomicUsize::new(0))))
+        let loaded_identity = match &store {
+            Some(s) => s.peek_identity(config.ttl_secs)?,
+            None => None,
+        };
+        let identity = Self::merge_identity(&config, loaded_identity.as_ref());
+        Ok(Self::from_identity(
+            config,
+            store,
+            Arc::new(AtomicUsize::new(0)),
+            identity,
+        ))
     }
 
-    fn checked(
+    fn from_identity(
         config: SessionConfig,
         store: Option<session::Store>,
         proxy_cursor: Arc<AtomicUsize>,
+        identity: ContainerIdentity,
     ) -> Self {
-        let loaded_identity = store
-            .as_ref()
-            .and_then(|s| s.load(config.ttl_secs).ok().flatten())
-            .map(|snap| snap.identity);
-        let identity = Self::merge_identity(&config, loaded_identity.as_ref());
         let live = LiveState {
             identity,
             ..LiveState::default()
@@ -290,21 +302,21 @@ impl BrowserSession {
         interest
     }
 
-    fn next_proxy(&self, for_context: bool) -> Option<(usize, String)> {
+    fn next_proxy(&self, target: ProxyTarget) -> Option<(usize, String)> {
         if self.config.proxies.is_empty() {
             return None;
         }
         let len = self.config.proxies.len();
         let idx = match self.config.rotation {
             RotationMode::Sticky => {
-                if for_context {
+                if target == ProxyTarget::Context {
                     return None;
                 }
                 self.live().identity.proxy_index.unwrap_or(0) % len
             }
             RotationMode::RoundRobin => self.proxy_cursor.fetch_add(1, Ordering::Relaxed) % len,
             RotationMode::PerContext => {
-                if for_context {
+                if target == ProxyTarget::Context {
                     self.proxy_cursor.fetch_add(1, Ordering::Relaxed) % len
                 } else {
                     0
@@ -427,9 +439,10 @@ impl Task for BrowserSession {
                 .wait(self.config.pause_message_or_default(), &*page)
                 .await
                 .map_err(|error| {
-                    PluginError::other(format!(
-                        "browser: `interactive` needs a person at the keyboard: {error}"
-                    ))
+                    PluginError::with_source(
+                        "browser: `interactive` needs a person at the keyboard",
+                        error,
+                    )
                 })?;
             if let Ok(current) = page.url().await {
                 self.record_tab(&current);
@@ -439,7 +452,7 @@ impl Task for BrowserSession {
             }
             let summary = self.save_container(&browser).await?;
             let out = serde_json::to_value(&summary)
-                .map_err(|e| PluginError::other(format!("browser: {e}")))?;
+                .map_err(|e| PluginError::with_source("browser", e))?;
             cx.sink.record(&out)?;
             return Ok(out);
         }
@@ -539,10 +552,12 @@ impl Plugin for BrowserSession {
     }
 
     fn per_launch(&self) -> Option<Arc<dyn Plugin>> {
-        Some(Arc::new(Self::checked(
+        let identity = self.live().identity.clone();
+        Some(Arc::new(Self::from_identity(
             self.config.clone(),
             self.store.clone(),
             Arc::clone(&self.proxy_cursor),
+            identity,
         )))
     }
 
@@ -561,7 +576,7 @@ impl Plugin for BrowserSession {
         }
 
         if launch.proxy.is_none()
-            && let Some((idx, proxy_url)) = self.next_proxy(false)
+            && let Some((idx, proxy_url)) = self.next_proxy(ProxyTarget::Browser)
         {
             launch.proxy = Some(proxy_url);
             identity.proxy_index = Some(idx);
@@ -579,7 +594,7 @@ impl Plugin for BrowserSession {
 
     async fn before_context(&self, settings: &mut ContextSettings) -> Result<()> {
         if settings.proxy.is_none()
-            && let Some((_, proxy_url)) = self.next_proxy(true)
+            && let Some((_, proxy_url)) = self.next_proxy(ProxyTarget::Context)
         {
             settings.proxy = Some(proxy_url);
         }
@@ -691,5 +706,19 @@ impl Plugin for BrowserSession {
             let _ = self.save_container(browser).await?;
         }
         Ok(())
+    }
+}
+
+impl ProfileSet {
+    /// Build a [`BrowserSession`] plugin instance for every provisioned profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if any profile configuration is invalid.
+    pub fn into_plugins(&self) -> Result<Vec<BrowserSession>> {
+        self.entries()
+            .iter()
+            .map(|entry| BrowserSession::new(entry.config.clone()))
+            .collect()
     }
 }

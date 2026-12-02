@@ -10,3 +10,4 @@ repository.workspace = true
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
 serde_json.workspace = true
+tokio.workspace = true

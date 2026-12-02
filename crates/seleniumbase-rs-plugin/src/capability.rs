@@ -78,7 +78,7 @@ pub enum Capability {
     LaunchHeadless,
     /// Change network settings: host rules, WebRTC policy, QUIC.
     LaunchNetwork,
-    /// Set the proxy.
+    /// Override the outbound proxy server at launch or context creation.
     LaunchProxy,
     /// Load extensions.
     LaunchExtensions,
@@ -88,7 +88,7 @@ pub enum Capability {
     PageScript(HostScope),
     /// Evaluate JavaScript in pages.
     PageEvaluate,
-    /// Navigate pages.
+    /// Navigate browser tabs to new URLs via PageHandle.
     PageNavigate,
     /// Use one CDP domain.
     Cdp(Cow<'static, str>),
@@ -102,11 +102,11 @@ pub enum Capability {
     NetIntercept,
     /// Answer requests without the network.
     NetFulfill,
-    /// Read cookies.
+    /// Inspect browser cookies across origins.
     CookiesRead,
-    /// Write cookies.
+    /// Set or modify browser cookies.
     CookiesWrite,
-    /// Clear storage.
+    /// Wipe browser cookies, cache, or site storage.
     StorageClear,
     /// Create browser contexts.
     Contexts,

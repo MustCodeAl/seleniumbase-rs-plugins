@@ -27,7 +27,10 @@ fn set_with(fetcher: Fetcher) -> PluginSet {
 
 fn config_error(config: Value) -> String {
     match Fetcher::configure(&config) {
-        Err(PluginError::Config(message)) => message,
+        Err(ref err) => match err.config_message() {
+            Some(message) => message.to_owned(),
+            None => panic!("expected a configuration error, got {err:?}"),
+        },
         other => panic!("expected a configuration error, got {other:?}"),
     }
 }
@@ -423,7 +426,7 @@ fn a_job_with_a_bad_url_or_field_fails_before_the_page_is_touched() {
         json!("https://a.test/"),
     ] {
         let error = block_on(plugin.run_job(&page, &job)).unwrap_err();
-        assert!(matches!(error, PluginError::Config(_)), "{job}: {error}");
+        assert!(error.is_config(), "{job}: {error}");
     }
     assert!(page.calls().is_empty(), "{:?}", page.calls());
 }
@@ -595,7 +598,7 @@ fn the_task_input_is_checked_before_a_tab_is_opened() {
         let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
         let result = block_on(set.task("fetcher").unwrap().run(&cx));
         assert!(
-            matches!(result, Err(PluginError::Config(_))),
+            result.as_ref().is_err_and(PluginError::is_config),
             "{:?}: {result:?}",
             input.to_string().chars().take(60).collect::<String>()
         );

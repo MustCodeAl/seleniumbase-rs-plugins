@@ -19,7 +19,9 @@ fn extractor() -> Extractor {
 
 fn config_error(config: Value) -> String {
     match Extractor::configure(&config) {
-        Err(PluginError::Config(message)) => message,
+        Err(ref error) if error.is_config() => {
+            error.config_message().unwrap_or_default().to_owned()
+        }
         other => panic!("expected a configuration error, got {other:?}"),
     }
 }
@@ -253,7 +255,7 @@ fn a_schema_is_checked_before_the_page_is_touched() {
     }))
     .unwrap();
     let error = block_on(extractor().extract(&page, &schema)).unwrap_err();
-    assert!(matches!(error, PluginError::Config(_)), "{error}");
+    assert!(error.is_config(), "{error}");
     assert!(page.calls().is_empty());
 }
 
@@ -438,7 +440,7 @@ fn a_bad_job_fails_before_the_page_is_touched() {
         json!({ "schema": { "source": "repeat", "fields": [] } }),
     ] {
         let error = run(&page, job.clone()).unwrap_err();
-        assert!(matches!(error, PluginError::Config(_)), "{job}: {error}");
+        assert!(error.is_config(), "{job}: {error}");
     }
     assert!(page.calls().is_empty(), "{:?}", page.calls());
 }
@@ -604,7 +606,7 @@ fn the_task_input_is_checked_before_a_tab_is_opened() {
         let browser = OneTab::new(RecordingPage::new());
         let (summary, lines) = run_task(&set, &browser, &input);
         assert!(
-            matches!(summary, Err(PluginError::Config(_))),
+            matches!(summary, Err(ref error) if error.is_config()),
             "{}: {summary:?}",
             input.to_string().chars().take(60).collect::<String>()
         );

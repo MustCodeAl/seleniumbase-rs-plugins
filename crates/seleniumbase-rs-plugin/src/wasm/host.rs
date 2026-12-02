@@ -15,7 +15,8 @@ use super::abi::{
     ABI_VERSION, EXPORT_BLOCKED_URLS, EXPORT_LAUNCH_ARGS, EXPORT_MEMORY, EXPORT_NAME,
     EXPORT_SCRIPTS, EXPORT_VERSION, KNOWN_FUNCTIONS, RESERVED_PREFIX, Raw, unpack,
 };
-use super::{Limits, WasmError};
+use super::error::{ExportTypeError, WasmError};
+use super::limits::Limits;
 
 /// How a failure in the start function is named.
 const START: &str = "(start function)";
@@ -35,8 +36,8 @@ pub(crate) fn read_exports(wasm: &[u8], limits: &Limits) -> Result<Raw, WasmErro
         });
     }
     let engine = engine();
-    let module = Module::new(&engine, wasm)
-        .map_err(|error| WasmError::InvalidModule(one_line(&error.to_string())))?;
+    let module =
+        Module::new(&engine, wasm).map_err(|error| WasmError::InvalidModule(Box::new(error)))?;
     refuse_imports(&module)?;
     refuse_big_memory(&module, limits)?;
 
@@ -47,10 +48,7 @@ pub(crate) fn read_exports(wasm: &[u8], limits: &Limits) -> Result<Raw, WasmErro
         return Err(WasmError::UnsupportedAbi { found });
     }
     refuse_unknown_exports(&module)?;
-    let memory = sandbox
-        .instance
-        .get_memory(&sandbox.store, EXPORT_MEMORY)
-        .ok_or(WasmError::MissingExport(EXPORT_MEMORY))?;
+    let memory = sandbox.memory()?;
 
     let name = sandbox.call::<i64>(EXPORT_NAME)?;
     let name = sandbox.read(memory, EXPORT_NAME, name, limits.max_value_bytes)?;
@@ -139,11 +137,11 @@ impl Sandbox {
         store.limiter(|limits| limits);
         store
             .set_fuel(limits.fuel_per_call)
-            .map_err(|error| WasmError::Instantiate(error.to_string()))?;
+            .map_err(|error| WasmError::Instantiate(Box::new(error)))?;
         let instance = Linker::<StoreLimits>::new(engine)
             .instantiate_and_start(&mut store, module)
             .map_err(|error| match error.as_trap_code() {
-                None => WasmError::Instantiate(error.to_string()),
+                None => WasmError::Instantiate(Box::new(error)),
                 Some(_) => trap(START, limits.fuel_per_call, &error),
             })?;
         Ok(Self {
@@ -151,6 +149,12 @@ impl Sandbox {
             instance,
             fuel: limits.fuel_per_call,
         })
+    }
+
+    fn memory(&mut self) -> Result<Memory, WasmError> {
+        self.instance
+            .get_memory(&self.store, EXPORT_MEMORY)
+            .ok_or(WasmError::MissingExport(EXPORT_MEMORY))
     }
 
     /// Calls the exported function `export`, which takes nothing and returns `R`,
@@ -162,7 +166,7 @@ impl Sandbox {
             Some(_) => {
                 return Err(WasmError::BadExport {
                     export,
-                    reason: "it is not a function".to_owned(),
+                    source: ExportTypeError::NotAFunction,
                 });
             }
         };
@@ -171,11 +175,11 @@ impl Sandbox {
                 .typed::<(), R>(&self.store)
                 .map_err(|error| WasmError::BadExport {
                     export,
-                    reason: error.to_string(),
+                    source: ExportTypeError::Signature(Box::new(error)),
                 })?;
         self.store
             .set_fuel(self.fuel)
-            .map_err(|error| WasmError::Instantiate(error.to_string()))?;
+            .map_err(|error| WasmError::Instantiate(Box::new(error)))?;
         function
             .call(&mut self.store, ())
             .map_err(|error| trap(export, self.fuel, &error))
@@ -227,11 +231,6 @@ impl Sandbox {
                 memory: data.len(),
             })
     }
-}
-
-/// `text` on one line: the parser's messages can span several lines.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A failed call: out of fuel, or any other trap.

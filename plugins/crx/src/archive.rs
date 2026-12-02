@@ -1,0 +1,97 @@
+//! Low-level CRX header stripping and ZIP archive extraction.
+
+use std::io::{Cursor, Read};
+use std::path::Path;
+
+/// Unpacked archives above this size are refused, as a guard against zip bombs.
+pub(crate) const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
+
+/// Why a file could not be unpacked.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum CrxError {
+    /// The file does not start like a CRX file, or its header is cut short.
+    NotCrx(String),
+    /// The archive inside could not be read or written out.
+    Archive(String),
+}
+
+impl std::fmt::Display for CrxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotCrx(why) => write!(f, "not a CRX file: {why}"),
+            Self::Archive(why) => write!(f, "cannot unpack the extension: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for CrxError {}
+
+/// The zip archive inside a CRX file (CRX3 or CRX2), without its header.
+///
+/// # Errors
+///
+/// [`CrxError::NotCrx`] when the bytes are not a CRX file.
+pub fn archive(crx: &[u8]) -> std::result::Result<&[u8], CrxError> {
+    let word = |at: usize| -> std::result::Result<usize, CrxError> {
+        crx.get(at..at + 4)
+            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+            .ok_or_else(|| CrxError::NotCrx("the header is cut short".into()))
+    };
+    if crx.get(..4) != Some(b"Cr24") {
+        return Err(CrxError::NotCrx("it does not start with `Cr24`".into()));
+    }
+    let start = match word(4)? {
+        3 => 12usize.checked_add(word(8)?),
+        2 => 16usize
+            .checked_add(word(8)?)
+            .and_then(|n| n.checked_add(word(12).ok()?)),
+        version => return Err(CrxError::NotCrx(format!("unknown version {version}"))),
+    }
+    .ok_or_else(|| CrxError::NotCrx("the header lengths overflow".into()))?;
+    crx.get(start..)
+        .ok_or_else(|| CrxError::NotCrx("the header is longer than the file".into()))
+}
+
+/// Unpacks a CRX file into `dest`, refusing entries that would land outside it.
+///
+/// # Errors
+///
+/// [`CrxError`] when the file is not a CRX file or its archive cannot be unpacked.
+pub fn unpack(crx: &[u8], dest: &Path) -> std::result::Result<(), CrxError> {
+    let archive_error = |error: &dyn std::fmt::Display| CrxError::Archive(error.to_string());
+    let mut zip =
+        zip::ZipArchive::new(Cursor::new(archive(crx)?)).map_err(|error| archive_error(&error))?;
+    let mut written = 0u64;
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|error| archive_error(&error))?;
+        let Some(relative) = entry.enclosed_name() else {
+            return Err(CrxError::Archive(format!(
+                "the entry `{}` leaves its folder",
+                entry.name().unwrap_or_default()
+            )));
+        };
+        let target = dest.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|error| archive_error(&error))?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| archive_error(&error))?;
+        }
+        let mut bytes = Vec::new();
+        (&mut entry)
+            .take(MAX_UNPACKED - written + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| archive_error(&error))?;
+        written += bytes.len() as u64;
+        if written > MAX_UNPACKED {
+            return Err(CrxError::Archive("it unpacks to more than 512 MB".into()));
+        }
+        std::fs::write(&target, &bytes).map_err(|error| archive_error(&error))?;
+    }
+    if !dest.join("manifest.json").is_file() {
+        return Err(CrxError::Archive("it has no manifest.json".into()));
+    }
+    Ok(())
+}

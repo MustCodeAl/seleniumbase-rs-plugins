@@ -8,7 +8,7 @@ use std::path::Path;
 use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::Report;
+use crate::report::Report;
 
 /// Maximum serialized link-graph store size (16 MiB).
 pub const MAX_GRAPH_BYTES: usize = 16 * 1024 * 1024;
@@ -268,9 +268,9 @@ impl LinkGraphStore {
     pub fn save(&self, path: &Path) -> Result<()> {
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(dir)
-            .map_err(|e| PluginError::other(format!("link graph mkdir failed: {e}")))?;
+            .map_err(|e| PluginError::with_source("link graph mkdir failed", e))?;
         let bytes = serde_json::to_vec_pretty(self)
-            .map_err(|e| PluginError::other(format!("link graph encode failed: {e}")))?;
+            .map_err(|e| PluginError::with_source("link graph encode failed", e))?;
         if bytes.len() > MAX_GRAPH_BYTES {
             return Err(PluginError::other(format!(
                 "link graph exceeds {MAX_GRAPH_BYTES} byte limit ({} bytes)",
@@ -284,14 +284,13 @@ impl LinkGraphStore {
                 .unwrap_or("link_graph")
         ));
         let mut file = fs::File::create(&tmp_path)
-            .map_err(|e| PluginError::other(format!("link graph write failed: {e}")))?;
-        set_mode_0600(&file)
-            .map_err(|e| PluginError::other(format!("link graph chmod failed: {e}")))?;
+            .map_err(|e| PluginError::with_source("link graph write failed", e))?;
+        set_mode_0600(&file).map_err(|e| PluginError::with_source("link graph chmod failed", e))?;
         file.write_all(&bytes)
             .and_then(|()| file.sync_all())
-            .map_err(|e| PluginError::other(format!("link graph flush failed: {e}")))?;
+            .map_err(|e| PluginError::with_source("link graph flush failed", e))?;
         fs::rename(&tmp_path, path)
-            .map_err(|e| PluginError::other(format!("link graph commit failed: {e}")))?;
+            .map_err(|e| PluginError::with_source("link graph commit failed", e))?;
         Ok(())
     }
 
@@ -304,8 +303,8 @@ impl LinkGraphStore {
         if !path.exists() {
             return Ok(Self::new());
         }
-        let bytes = fs::read(path)
-            .map_err(|e| PluginError::other(format!("link graph read failed: {e}")))?;
+        let bytes =
+            fs::read(path).map_err(|e| PluginError::with_source("link graph read failed", e))?;
         if bytes.len() > MAX_GRAPH_BYTES {
             return Err(PluginError::other(format!(
                 "link graph exceeds {MAX_GRAPH_BYTES} byte limit ({} bytes)",
@@ -313,7 +312,7 @@ impl LinkGraphStore {
             )));
         }
         serde_json::from_slice(&bytes)
-            .map_err(|e| PluginError::other(format!("link graph parse failed: {e}")))
+            .map_err(|e| PluginError::with_source("link graph parse failed", e))
     }
 }
 
@@ -331,13 +330,12 @@ fn set_mode_0600(_file: &fs::File) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Broken;
+    use crate::report::Broken;
 
     #[test]
     fn persists_queries_diffs_and_ranks_across_crawl_runs() {
-        let dir = std::env::temp_dir().join(format!("sbrs-crawler-graph-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
-        let path = dir.join("graph.json");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("graph.json");
 
         let r1 = Report {
             pages: 2,
@@ -387,8 +385,5 @@ mod tests {
         assert_eq!(ranked[0].url, "https://ex.com/a");
         assert_eq!(ranked[0].inbound, 2);
         assert!(ranked[0].backlink_weight > 1.0);
-
-        let _ = fs::remove_file(&path);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,5 +1,6 @@
 //! The options of the tor plugin.
 
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -25,7 +26,7 @@ pub enum Isolation {
 ///
 /// A password is never an option value: `password_env` names the environment
 /// variable that holds it, and the variable is read when it is needed.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ControlAuth {
@@ -35,6 +36,18 @@ pub struct ControlAuth {
     /// The environment variable that holds the control password
     /// (`HASHEDPASSWORD`).
     pub password_env: Option<String>,
+}
+
+impl fmt::Debug for ControlAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ControlAuth")
+            .field("cookie_path", &self.cookie_path)
+            .field(
+                "password_env",
+                &self.password_env.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 impl ControlAuth {

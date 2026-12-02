@@ -60,6 +60,7 @@ mod capture;
 mod config;
 mod job;
 pub mod referrer;
+mod validate;
 
 use std::sync::Arc;
 
@@ -426,17 +427,18 @@ impl Task for Fetcher {
         let input = TaskInput::parse(cx.input)?;
         let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
         let page = browser.new_page(None).await?;
+        let jobs = input.jobs();
+        let total = jobs.len();
         let mut here: Option<String> = None;
         let mut ok = 0_u64;
         let mut failed = 0_u64;
         let mut outcome = Ok(());
-        for (index, url) in input.urls.iter().enumerate() {
+        for (index, (url, job)) in jobs.into_iter().enumerate() {
             if index > 0 && !input.delay().is_zero() {
                 cx.clock.sleep(input.delay()).await;
             }
-            let job = input.to_job(url);
             let fetched = async {
-                let site = origin(url)?;
+                let site = origin(&url)?;
                 if !job.is_navigate() && input.warm_up && here.as_deref() != Some(site.as_str()) {
                     page.navigate(&format!("{site}/")).await?;
                     here = Some(site);
@@ -469,7 +471,7 @@ impl Task for Fetcher {
         let _ = page.close().await;
         outcome?;
         Ok(json!({
-            "total": input.urls.len(),
+            "total": total,
             "ok": ok,
             "failed": failed,
             "captured": self.log.len(),

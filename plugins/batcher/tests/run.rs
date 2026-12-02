@@ -16,7 +16,9 @@ use support::{Mode, Plain, Rig, Worker, batcher, indexes, jobs, poll_once, set_w
 
 fn config_error(result: Result<Value, PluginError>) -> String {
     match result {
-        Err(PluginError::Config(message)) => message,
+        Err(ref error) if error.is_config() => {
+            error.config_message().unwrap_or_default().to_owned()
+        }
         other => panic!("expected a configuration error, got {other:?}"),
     }
 }

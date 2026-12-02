@@ -8,7 +8,7 @@ use std::str::FromStr;
 use seleniumbase_rs_plugin::{NetRule, PluginError, RequestFilter, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{check_glob, check_header_value};
+use crate::validate::{check_glob, check_header_value};
 
 /// A standard `Referrer-Policy` directive for plugin request rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]

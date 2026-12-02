@@ -1,7 +1,7 @@
 //! What the host that runs the plugins supports.
 
-use crate::BrowserFamily;
 use crate::capability::Capability;
+use crate::handles::BrowserFamily;
 
 /// The kind of host a plugin set runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +53,7 @@ impl HostInfo {
         }
     }
 
-    /// The kind of host.
+    /// Engine classification of the host environment (`Cdp` or `WebDriver`).
     #[must_use]
     pub const fn kind(&self) -> HostKind {
         self.kind

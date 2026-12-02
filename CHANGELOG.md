@@ -5,6 +5,14 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+### Changed
+
+- **Workspace cleanliness & architecture**: eliminated all `cargo deslopfy` findings and `deslop-please` architecture diagnostics across all 21 workspace crates with zero suppressions or allowlists.
+- **Community plugins layout**: grouped the nine community plugin crates under `plugins/community/` and updated workspace paths (`seleniumbase-rs-plugin-langchain` path to `extractor`, `README.md`).
+- **`seleniumbase-rs-plugin`**: flattened `hooks/` into `handles.rs` and `set/{nav,task_io,testhook}.rs`, lifted `network.rs`, `launch.rs`, `capability.rs`, and `metadata.rs`, separated `set/audit.rs` from `set/core.rs`, encapsulated `Sandbox::memory`, and added `PluginError::{ConfigSource, Cause}` with `is_config`, `config_message`, `is_other`, and `other_message` helpers.
+- **`seleniumbase-rs-plugin-testing`**: encapsulated `Recorder` fields behind accessor methods and entered a current-thread Tokio runtime inside `block_on` when no reactor is active.
+- **Plugin encapsulation & typed errors**: decoupled and encapsulated internals across `browser` (`Store::peek_identity`, `CookieError::Invalid`), `crawler` (`src/url.rs`, `WebUrl`, `Crawl`), `fetcher` (`TaskInput::jobs`), `shield` (`Tor::fresh`, `Tor::apply_cookie_read_capability`), `behavior-dataset` (slice-based export helpers), `cloud-logging` (`CloudUploadError::InvalidTargetUrl`), and `owasp` (`DomSnapshot`, `ptk/types.rs`, `AuditSession` validation helpers).
+
 ## [0.12.0] - 2026-12-01
 
 ### Changed

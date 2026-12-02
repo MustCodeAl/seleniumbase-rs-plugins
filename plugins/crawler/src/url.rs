@@ -15,7 +15,7 @@ pub(crate) const MAX_URL_LEN: usize = 4096;
 pub(crate) struct WebUrl {
     https: bool,
     /// Lower-case host, with the brackets of an IPv6 literal.
-    pub(crate) host: String,
+    host: String,
     port: u16,
     path: String,
     query: Option<String>,
@@ -83,6 +83,18 @@ impl WebUrl {
     /// dropped, percent escapes in upper case.
     pub(crate) fn normalised(&self) -> String {
         format!("{}{}", self.origin(), self.path_and_query())
+    }
+
+    pub(crate) fn site_name(&self) -> String {
+        site(&self.host)
+    }
+
+    pub(crate) fn matches_host(&self, allowed: &str) -> bool {
+        self.host == allowed
+            || self
+                .host
+                .strip_suffix(allowed)
+                .is_some_and(|rest| rest.ends_with('.'))
     }
 }
 
@@ -174,7 +186,7 @@ fn upper_escapes(text: &str) -> String {
 /// it at most three (`example.co.uk`). There is no public-suffix list, so a
 /// few hosts are put in the wrong site; use `scope = { hosts = [..] }` when it
 /// matters.
-pub(crate) fn site(host: &str) -> String {
+fn site(host: &str) -> String {
     if host.starts_with('[') || host.parse::<Ipv4Addr>().is_ok() {
         return host.to_owned();
     }

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::{PluginError, Result};
+use crate::error::{PluginError, Result};
 
 /// A source of sleeps, so the API crate needs no async runtime.
 pub trait Timer: Send + Sync {

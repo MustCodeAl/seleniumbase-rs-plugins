@@ -57,7 +57,7 @@ pub struct Job {
 impl Job {
     pub fn parse(job: &Value) -> Result<Self> {
         serde_json::from_value(job.clone())
-            .map_err(|error| PluginError::Config(format!("fetcher: bad job: {error}")))
+            .map_err(|error| PluginError::config_source("fetcher: bad job", error))
     }
 
     /// Whether this job needs full browser navigation and DOM rendering rather
@@ -119,7 +119,7 @@ pub(crate) fn read_reply(reply: &Value) -> Result<Value> {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct TaskInput {
-    pub(crate) urls: Vec<String>,
+    urls: Vec<String>,
     delay_ms: u64,
     pub(crate) warm_up: bool,
     pub(crate) mode: Option<String>,
@@ -153,7 +153,7 @@ impl Default for TaskInput {
 impl TaskInput {
     pub(crate) fn parse(input: &Value) -> Result<Self> {
         let parsed: Self = serde_json::from_value(input.clone())
-            .map_err(|error| PluginError::Config(format!("fetcher: bad task input: {error}")))?;
+            .map_err(|error| PluginError::config_source("fetcher: bad task input", error))?;
         if parsed.urls.is_empty() {
             return Err(PluginError::Config(
                 "fetcher: the task input needs `urls`, a list of http(s) addresses".into(),
@@ -176,8 +176,15 @@ impl TaskInput {
         Duration::from_millis(self.delay_ms)
     }
 
+    pub(crate) fn jobs(&self) -> Vec<(String, Job)> {
+        self.urls
+            .iter()
+            .map(|url| (url.clone(), self.to_job(url)))
+            .collect()
+    }
+
     /// Converts a URL in the task to a full [`Job`].
-    pub(crate) fn to_job(&self, url: &str) -> Job {
+    fn to_job(&self, url: &str) -> Job {
         Job {
             url: url.to_owned(),
             max_bytes: None,

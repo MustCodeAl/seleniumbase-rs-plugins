@@ -6,50 +6,14 @@
 //! into plain data; a value it cannot vouch for is an error, never a panic and
 //! never silently dropped.
 
-use crate::Package;
+use crate::launch::Package;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::WasmError;
+use super::error::{JsonDecodeError, WasmError};
 
-/// The ABI version this host speaks: what `sbrs_abi_version` must return.
-pub const ABI_VERSION: i32 = 1;
-
-/// Browser switches (names, without the leading dashes) that a module may not
-/// ask for: the ones that run a program, switch the browser's sandbox or other
-/// protections off, open a control channel, load code from disk, or send the
-/// traffic elsewhere. The list is a floor, not an audit of every switch; see the
-/// README.
-pub const FORBIDDEN_FLAGS: &[&str] = &[
-    // Run a program of the module's choosing.
-    "renderer-cmd-prefix",
-    "utility-cmd-prefix",
-    "zygote-cmd-prefix",
-    "gpu-launcher",
-    "ppapi-plugin-launcher",
-    "browser-subprocess-path",
-    "nacl-gdb",
-    // Switch the browser's sandbox or protections off.
-    "no-sandbox",
-    "disable-setuid-sandbox",
-    "disable-gpu-sandbox",
-    "no-zygote",
-    "disable-web-security",
-    "ignore-certificate-errors",
-    // Send the traffic elsewhere; `LaunchSettings::proxy` is the way to set a proxy.
-    "proxy-server",
-    "proxy-pac-url",
-    // Open a control channel to the browser.
-    "remote-debugging-port",
-    "remote-debugging-address",
-    "remote-debugging-pipe",
-    "remote-allow-origins",
-    // Load code or a profile from disk.
-    "load-extension",
-    "disable-extensions-except",
-    "user-data-dir",
-];
+pub(crate) use super::constants::{ABI_VERSION, FORBIDDEN_FLAGS};
 
 pub(crate) const EXPORT_MEMORY: &str = "memory";
 pub(crate) const EXPORT_VERSION: &str = "sbrs_abi_version";
@@ -130,11 +94,11 @@ pub(crate) fn describe(raw: &Raw) -> Result<Description, WasmError> {
 fn parse<T: DeserializeOwned>(export: &'static str, bytes: &[u8]) -> Result<T, WasmError> {
     let text = std::str::from_utf8(bytes).map_err(|error| WasmError::Json {
         export,
-        message: format!("not valid UTF-8: {error}"),
+        source: JsonDecodeError::Utf8(error),
     })?;
     serde_json::from_str(text).map_err(|error| WasmError::Json {
         export,
-        message: error.to_string(),
+        source: JsonDecodeError::Parse(error),
     })
 }
 

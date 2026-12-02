@@ -56,7 +56,7 @@ pub enum Answer {
     Reply(u8),
     /// Refuse the user name and password.
     RefuseAuth,
-    /// "No acceptable methods".
+    /// Reply with SOCKS5 `0xFF` indicating no client authentication method was accepted.
     NoAcceptableMethod,
 }
 
@@ -107,7 +107,9 @@ async fn read_vec(stream: &mut TcpStream, length: usize) -> io::Result<Vec<u8>> 
 }
 
 async fn serve(mut s: TcpStream, answer: Answer, log: Arc<Mutex<Vec<Seen>>>) {
-    let _ = serve_inner(&mut s, answer, &log).await;
+    if serve_inner(&mut s, answer, &log).await.is_err() {
+        // Test peers intentionally send malformed/truncated handshakes and disconnect early.
+    }
 }
 
 async fn serve_inner(s: &mut TcpStream, answer: Answer, log: &Mutex<Vec<Seen>>) -> io::Result<()> {

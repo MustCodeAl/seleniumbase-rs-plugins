@@ -463,7 +463,7 @@ impl JobRunner for Extractor {
     /// `tables`, `meta`).
     async fn run_job(&self, page: &dyn PageHandle, job: &Value) -> Result<Value> {
         let request: Request = serde_json::from_value(job.clone())
-            .map_err(|error| PluginError::Config(format!("extractor: bad job: {error}")))?;
+            .map_err(|error| PluginError::config_source("extractor: bad job", error))?;
         self.run_request(page, &request).await
     }
 }

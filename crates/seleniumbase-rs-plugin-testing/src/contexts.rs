@@ -9,21 +9,20 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use seleniumbase_rs_plugin::{
-    ContextHandle, ContextId, ContextSettings, Engine, PageHandle, PageId, PluginError, Result,
-    async_trait,
+    ContextHandle, ContextId, ContextSettings, Engine, PageHandle, PageId, Result, async_trait,
 };
 use serde_json::Value;
 
-use crate::{Call, Recorder, RecordingBrowser, RecordingPage};
+use crate::page::{Call, Recorder, RecordingPage};
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Counts {
-    contexts_live: usize,
-    contexts_max: usize,
-    contexts_made: usize,
-    pages_live: usize,
-    pages_max: usize,
-    pages_made: usize,
+pub(crate) struct Counts {
+    pub(crate) contexts_live: usize,
+    pub(crate) contexts_max: usize,
+    pub(crate) contexts_made: usize,
+    pub(crate) pages_live: usize,
+    pub(crate) pages_max: usize,
+    pub(crate) pages_made: usize,
 }
 
 /// What the browser keeps count of.
@@ -33,11 +32,11 @@ pub(crate) struct World {
 }
 
 impl World {
-    fn counts(&self) -> MutexGuard<'_, Counts> {
+    pub(crate) fn counts(&self) -> MutexGuard<'_, Counts> {
         self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn open_context(&self) -> usize {
+    pub(crate) fn open_context(&self) -> usize {
         let mut counts = self.counts();
         counts.contexts_live += 1;
         counts.contexts_made += 1;
@@ -45,7 +44,7 @@ impl World {
         counts.contexts_made
     }
 
-    fn open_page(&self) -> usize {
+    pub(crate) fn open_page(&self) -> usize {
         let mut counts = self.counts();
         counts.pages_live += 1;
         counts.pages_made += 1;
@@ -53,7 +52,7 @@ impl World {
         counts.pages_made
     }
 
-    fn close_pages(&self, count: usize) {
+    pub(crate) fn close_pages(&self, count: usize) {
         let mut counts = self.counts();
         counts.pages_live = counts.pages_live.saturating_sub(count);
     }
@@ -62,13 +61,13 @@ impl World {
 /// A fake browser context. Cloning gives another handle to the same context.
 #[derive(Clone, Debug)]
 pub struct FakeContext {
-    id: ContextId,
-    settings: ContextSettings,
-    world: Arc<World>,
-    recorder: Arc<Recorder>,
-    open_pages: Arc<AtomicUsize>,
-    disposed: Arc<AtomicBool>,
-    pages: Arc<Mutex<Vec<RecordingPage>>>,
+    pub(crate) id: ContextId,
+    pub(crate) settings: ContextSettings,
+    pub(crate) world: Arc<World>,
+    pub(crate) recorder: Arc<Recorder>,
+    pub(crate) open_pages: Arc<AtomicUsize>,
+    pub(crate) disposed: Arc<AtomicBool>,
+    pub(crate) pages: Arc<Mutex<Vec<RecordingPage>>>,
 }
 
 impl FakeContext {
@@ -155,11 +154,11 @@ fn take_one(counter: &AtomicUsize) -> bool {
 }
 
 /// A recording tab that gives its place back to the count when it is closed.
-struct CountedPage {
-    page: RecordingPage,
-    world: Arc<World>,
-    open_pages: Option<Arc<AtomicUsize>>,
-    closed: AtomicBool,
+pub(crate) struct CountedPage {
+    pub(crate) page: RecordingPage,
+    pub(crate) world: Arc<World>,
+    pub(crate) open_pages: Option<Arc<AtomicUsize>>,
+    pub(crate) closed: AtomicBool,
 }
 
 #[async_trait]
@@ -210,128 +209,5 @@ impl PageHandle for CountedPage {
             }
         }
         Ok(())
-    }
-}
-
-impl RecordingBrowser {
-    /// Makes `method` (`"new_context"`, `"new_page"`, `"dispose"`, `"extension_workers"` or a protocol
-    /// command) answer with an error.
-    #[must_use]
-    pub fn failing(self, method: &str) -> Self {
-        *self
-            .recorder
-            .failing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(method.to_owned());
-        self
-    }
-
-    fn count<T>(&self, read: impl FnOnce(Counts) -> T) -> T {
-        let counts = self
-            .world
-            .as_ref()
-            .map_or_else(Counts::default, |world| *world.counts());
-        read(counts)
-    }
-
-    /// Contexts open now.
-    #[must_use]
-    pub fn live_contexts(&self) -> usize {
-        self.count(|c| c.contexts_live)
-    }
-
-    /// The most contexts that were ever open at once.
-    #[must_use]
-    pub fn max_live_contexts(&self) -> usize {
-        self.count(|c| c.contexts_max)
-    }
-
-    /// Contexts made in all.
-    #[must_use]
-    pub fn contexts_made(&self) -> usize {
-        self.count(|c| c.contexts_made)
-    }
-
-    /// Tabs open now, in contexts or not.
-    #[must_use]
-    pub fn live_pages(&self) -> usize {
-        self.count(|c| c.pages_live)
-    }
-
-    /// The most tabs that were ever open at once.
-    #[must_use]
-    pub fn max_live_pages(&self) -> usize {
-        self.count(|c| c.pages_max)
-    }
-
-    /// Tabs opened in all.
-    #[must_use]
-    pub fn pages_made(&self) -> usize {
-        self.count(|c| c.pages_made)
-    }
-
-    /// The contexts made so far, in order.
-    #[must_use]
-    pub fn contexts(&self) -> Vec<FakeContext> {
-        self.made_contexts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The tabs opened outside any context, in order.
-    #[must_use]
-    pub fn pages(&self) -> Vec<RecordingPage> {
-        self.made_pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    pub(crate) fn make_context(&self, settings: ContextSettings) -> Result<FakeContext> {
-        self.recorder.record(Call::NewContext(settings.clone()));
-        self.recorder.answer("new_context")?;
-        let world = self
-            .world
-            .as_ref()
-            .ok_or_else(|| PluginError::unsupported("new_context"))?;
-        let serial = world.open_context();
-        let context = FakeContext {
-            id: ContextId::new(format!("context-{serial}")),
-            settings,
-            world: Arc::clone(world),
-            recorder: Arc::default(),
-            open_pages: Arc::default(),
-            disposed: Arc::default(),
-            pages: Arc::default(),
-        };
-        self.made_contexts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(context.clone());
-        Ok(context)
-    }
-
-    pub(crate) fn make_page(&self, url: Option<&str>) -> Result<Box<dyn PageHandle + '_>> {
-        self.recorder.record(Call::NewPage(url.map(str::to_owned)));
-        self.recorder.answer("new_page")?;
-        let world = self
-            .world
-            .as_ref()
-            .ok_or_else(|| PluginError::unsupported("new_page"))?;
-        let serial = world.open_page();
-        let page = RecordingPage::builder()
-            .id(PageId::new(format!("page-{serial}")))
-            .build();
-        self.made_pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(page.clone());
-        Ok(Box::new(CountedPage {
-            page,
-            world: Arc::clone(world),
-            open_pages: None,
-            closed: AtomicBool::new(false),
-        }))
     }
 }
