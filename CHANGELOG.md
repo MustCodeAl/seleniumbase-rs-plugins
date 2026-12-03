@@ -5,6 +5,10 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+### Added
+
+- **`seleniumbase-rs-plugin-visual-cloud` (`plugins/community/visual-cloud/`)**: Added community plugin for uploading visual regression snapshots to Percy (`PercyUploader`) and Applitools Eyes (`ApplitoolsUploader`) with `Plugin`, `Configurable`, and `Task` support and mock-HTTP tests.
+
 ### Changed
 
 - **Workspace cleanliness & architecture**: eliminated all `cargo deslopfy` findings and `deslop-please` architecture diagnostics across all 21 workspace crates with zero suppressions or allowlists.
