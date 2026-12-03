@@ -25,6 +25,7 @@ members = [
     "plugins/community/langchain",
     "plugins/community/ocr",
     "plugins/community/owasp",
+    "plugins/community/visual-cloud",
 ]
 exclude = ["template"]
 
