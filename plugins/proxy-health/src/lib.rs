@@ -72,15 +72,28 @@ pub struct ProxyHealthConfig {
     pub challenge_markers: Vec<String>,
 }
 
+const DEFAULT_BAN_THRESHOLD: u32 = 3;
+const DEFAULT_BASE_BACKOFF_MS: u64 = 5_000;
+const DEFAULT_MAX_BACKOFF_MS: u64 = 300_000;
+const HTTP_STATUS_FORBIDDEN: u16 = 403;
+const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
+const HTTP_STATUS_SERVICE_UNAVAILABLE: u16 = 503;
+const MAX_BACKOFF_SHIFT: u32 = 16;
+const MAX_OBSERVED_BODY_BYTES: usize = 16 * 1024;
+
 impl Default for ProxyHealthConfig {
     fn default() -> Self {
         Self {
             proxies: Vec::new(),
             degrade_threshold: 1,
-            ban_threshold: 3,
-            base_backoff_ms: 5_000,
-            max_backoff_ms: 300_000,
-            bad_statuses: vec![403, 429, 503],
+            ban_threshold: DEFAULT_BAN_THRESHOLD,
+            base_backoff_ms: DEFAULT_BASE_BACKOFF_MS,
+            max_backoff_ms: DEFAULT_MAX_BACKOFF_MS,
+            bad_statuses: vec![
+                HTTP_STATUS_FORBIDDEN,
+                HTTP_STATUS_TOO_MANY_REQUESTS,
+                HTTP_STATUS_SERVICE_UNAVAILABLE,
+            ],
             challenge_markers: vec![
                 "cf-browser-verification".into(),
                 "attention required".into(),
@@ -174,7 +187,7 @@ impl ProxyHealth {
         let rec = state.records.entry(proxy.to_owned()).or_default();
         rec.last_signal = Some(signal);
         rec.failures = rec.failures.saturating_add(1);
-        let shift = rec.failures.saturating_sub(1).min(16);
+        let shift = rec.failures.saturating_sub(1).min(MAX_BACKOFF_SHIFT);
         let backoff = self
             .config
             .base_backoff_ms
@@ -245,7 +258,6 @@ impl ProxyHealth {
                 return Some(candidate.clone());
             }
         }
-        // All proxies are in backoff; pick the one whose cooldown expires soonest.
         let fallback = self
             .config
             .proxies
@@ -404,7 +416,7 @@ impl Plugin for ProxyHealth {
     }
 
     fn network(&self) -> NetworkInterest {
-        NetworkInterest::none().observe(RequestFilter::any().max_body(16 * 1024))
+        NetworkInterest::none().observe(RequestFilter::any().max_body(MAX_OBSERVED_BODY_BYTES))
     }
 
     async fn before_context(&self, settings: &mut ContextSettings) -> Result<()> {
@@ -514,7 +526,6 @@ mod tests {
         assert_eq!(entries[0].status, 429);
         assert_eq!(entries[0].proxy, "http://***@p1.example:8080");
 
-        // Swapping profile proxy moves acct-1 to p2 while preserving profile binding.
         let swapped = plugin.swap_proxy_for_profile("acct-1", epoch_ms());
         assert_eq!(swapped, Some("http://bob:secret9@p2.example:8080".into()));
         assert_eq!(

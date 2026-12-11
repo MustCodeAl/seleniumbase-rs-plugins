@@ -28,13 +28,19 @@ pub struct Limits {
     pub max_value_bytes: usize,
 }
 
+const MEBIBYTE: usize = 1024 * 1024;
+const DEFAULT_MAX_MODULE_BYTES: usize = 4 * MEBIBYTE;
+const DEFAULT_MAX_MEMORY_BYTES: usize = 16 * MEBIBYTE;
+const DEFAULT_FUEL_PER_CALL: u64 = 20_000_000;
+const DEFAULT_MAX_VALUE_BYTES: usize = MEBIBYTE;
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_module_bytes: 4 * 1024 * 1024,
-            max_memory_bytes: 16 * 1024 * 1024,
-            fuel_per_call: 20_000_000,
-            max_value_bytes: 1024 * 1024,
+            max_module_bytes: DEFAULT_MAX_MODULE_BYTES,
+            max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
+            fuel_per_call: DEFAULT_FUEL_PER_CALL,
+            max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
         }
     }
 }

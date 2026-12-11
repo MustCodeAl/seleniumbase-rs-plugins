@@ -8,6 +8,14 @@ use crate::scenario::{ScenarioKind, ScenarioOutput, simulate_linear_baseline, si
 
 use super::model::{DatasetBatch, DatasetConfig, DatasetSample, SampleOrigin};
 
+const DEFAULT_BASELINE_VIEWPORT: (f64, f64) = (1440.0, 900.0);
+const SPLITMIX64_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+const SPLITMIX64_MIX1: u64 = 0xBF58_476D_1CE4_E5B9;
+const SPLITMIX64_MIX2: u64 = 0x94D0_49BB_1331_11EB;
+const SPLITMIX64_SHIFT1: u32 = 30;
+const SPLITMIX64_SHIFT2: u32 = 27;
+const SPLITMIX64_SHIFT3: u32 = 31;
+
 /// Deterministic generator of synthetic human and baseline behavioral batches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetBatchGenerator {
@@ -63,7 +71,7 @@ impl DatasetBatchGenerator {
                 .summary
                 .profile
                 .as_ref()
-                .map_or((1440.0, 900.0), PersonaProfile::viewport);
+                .map_or(DEFAULT_BASELINE_VIEWPORT, PersonaProfile::viewport);
             samples.push(human);
 
             if self.config.include_baseline_negatives {
@@ -202,10 +210,10 @@ pub(crate) fn build_live_sample(
 
 /// SplitMix64 mixing so `(base_seed, index)` streams remain uncorrelated across adjacent seeds.
 fn derive_sample_seed(base_seed: u64, index: u64) -> u64 {
-    let mut z = base_seed
-        .wrapping_add(index.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-        .wrapping_add(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    let mut mixed = base_seed
+        .wrapping_add(index.wrapping_mul(SPLITMIX64_GAMMA))
+        .wrapping_add(SPLITMIX64_MIX1);
+    mixed = (mixed ^ (mixed >> SPLITMIX64_SHIFT1)).wrapping_mul(SPLITMIX64_MIX1);
+    mixed = (mixed ^ (mixed >> SPLITMIX64_SHIFT2)).wrapping_mul(SPLITMIX64_MIX2);
+    mixed ^ (mixed >> SPLITMIX64_SHIFT3)
 }

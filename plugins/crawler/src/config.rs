@@ -32,6 +32,14 @@ pub const MAX_LINKS_LIMIT: usize = 100_000;
 /// entries each option may hold.
 pub const MAX_LIST: usize = 1_000;
 
+pub(crate) const HTTP_STATUS_MIN: u16 = 100;
+pub(crate) const HTTP_STATUS_MAX: u16 = 599;
+const DEFAULT_MAX_STATUS: u16 = 399;
+const DEFAULT_MAX_DEPTH: u32 = 3;
+const DEFAULT_MAX_PAGES: usize = 500;
+const DEFAULT_DELAY_MS: u64 = 1_000;
+const DEFAULT_MAX_LINKS: usize = 1_000;
+
 /// Which addresses a crawl may visit, besides the `include` and `exclude`
 /// patterns.
 ///
@@ -80,7 +88,7 @@ pub struct Expect {
 impl Default for Expect {
     fn default() -> Self {
         Self {
-            max_status: 399,
+            max_status: DEFAULT_MAX_STATUS,
             must_reach: Vec::new(),
             no_console_errors: false,
         }
@@ -156,11 +164,11 @@ impl Default for CrawlerConfig {
             scope: Scope::SameOrigin,
             include: Vec::new(),
             exclude: Vec::new(),
-            max_depth: 3,
-            max_pages: 500,
-            delay_ms: 1000,
+            max_depth: DEFAULT_MAX_DEPTH,
+            max_pages: DEFAULT_MAX_PAGES,
+            delay_ms: DEFAULT_DELAY_MS,
             respect_robots: true,
-            max_links: 1000,
+            max_links: DEFAULT_MAX_LINKS,
             state_file: None,
             expect: Expect::default(),
             wait_for: None,
@@ -214,7 +222,7 @@ impl CrawlerConfig {
                 path.display()
             )));
         }
-        if !(100..=599).contains(&self.expect.max_status) {
+        if !(HTTP_STATUS_MIN..=HTTP_STATUS_MAX).contains(&self.expect.max_status) {
             return Err(bad("`expect.max_status` must be 100 to 599"));
         }
         check_list("expect.must_reach", self.expect.must_reach.len())?;

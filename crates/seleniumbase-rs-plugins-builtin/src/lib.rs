@@ -51,47 +51,26 @@ pub use seleniumbase_rs_plugin_shield as shield;
 /// Empty when no feature is on.
 #[must_use]
 pub fn registry() -> Registry {
-    #[allow(unused_mut)]
-    let mut registry = Registry::new();
+    let registry = Registry::new();
     #[cfg(feature = "shield")]
-    {
-        registry = registry.with(Descriptor::of::<shield::Shield>());
-    }
+    let registry = registry.with(Descriptor::of::<shield::Shield>());
     #[cfg(feature = "crx")]
-    {
-        registry = registry.with(Descriptor::of::<crx::CrxExtensions>());
-    }
+    let registry = registry.with(Descriptor::of::<crx::CrxExtensions>());
     #[cfg(feature = "fetcher")]
-    {
-        registry = registry.with(Descriptor::of::<fetcher::Fetcher>());
-    }
+    let registry = registry.with(Descriptor::of::<fetcher::Fetcher>());
     #[cfg(feature = "extractor")]
-    {
-        registry = registry.with(Descriptor::of::<extractor::Extractor>());
-    }
+    let registry = registry.with(Descriptor::of::<extractor::Extractor>());
     #[cfg(feature = "batcher")]
-    {
-        registry = registry.with(Descriptor::of::<batcher::Batcher>());
-    }
+    let registry = registry.with(Descriptor::of::<batcher::Batcher>());
     #[cfg(feature = "crawler")]
-    {
-        registry = registry.with(Descriptor::of::<crawler::Crawler>());
-    }
+    let registry = registry.with(Descriptor::of::<crawler::Crawler>());
     #[cfg(feature = "browser")]
-    {
-        registry = registry.with(Descriptor::of::<browser::BrowserSession>());
-    }
+    let registry = registry.with(Descriptor::of::<browser::BrowserSession>());
     #[cfg(feature = "json-capture")]
-    {
-        registry = registry.with(Descriptor::of::<json_capture::JsonCapture>());
-    }
+    let registry = registry.with(Descriptor::of::<json_capture::JsonCapture>());
     #[cfg(feature = "proxy-health")]
-    {
-        registry = registry.with(Descriptor::of::<proxy_health::ProxyHealth>());
-    }
+    let registry = registry.with(Descriptor::of::<proxy_health::ProxyHealth>());
     #[cfg(feature = "response-cache")]
-    {
-        registry = registry.with(Descriptor::of::<response_cache::ResponseCache>());
-    }
+    let registry = registry.with(Descriptor::of::<response_cache::ResponseCache>());
     registry
 }

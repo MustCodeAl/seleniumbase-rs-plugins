@@ -146,9 +146,13 @@ fn with_the_upstream_down_the_target_is_never_dialled() {
             assert_ne!(reply[1], 0, "the browser is told that it failed");
             expect_closed(&mut client).await;
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        wait_for("every connection to be released", || {
+            forwarder.active_connections() == 0
+        })
+        .await;
+        drop(forwarder);
         assert_eq!(
-            target.accepted(),
+            target.sync_accepted().await,
             0,
             "the forwarder never dials the target itself"
         );
@@ -171,8 +175,12 @@ fn a_refusal_from_tor_is_relayed_and_the_target_is_not_dialled() {
             [5, 5, 0, 1, 0, 0, 0, 0, 0, 0]
         );
         expect_closed(&mut client).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(target.accepted(), 0);
+        wait_for("every connection to be released", || {
+            forwarder.active_connections() == 0
+        })
+        .await;
+        drop(forwarder);
+        assert_eq!(target.sync_accepted().await, 0);
     });
 }
 

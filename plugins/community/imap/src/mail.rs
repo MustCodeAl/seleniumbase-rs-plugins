@@ -205,11 +205,11 @@ impl Mail {
         let sender = message.from().and_then(|from| from.first());
         let date = message.date();
         Some(Self {
-            from_name: sender.and_then(|s| s.name()).map(str::to_owned),
-            from_address: sender.and_then(|s| s.address()).map(str::to_owned),
+            from_name: sender.and_then(|addr| addr.name()).map(str::to_owned),
+            from_address: sender.and_then(|addr| addr.address()).map(str::to_owned),
             subject: message.subject().unwrap_or_default().to_owned(),
-            date: date.map(|d| d.to_rfc3339()),
-            timestamp: date.map(|d| d.to_timestamp()),
+            date: date.map(|dt| dt.to_rfc3339()),
+            timestamp: date.map(|dt| dt.to_timestamp()),
             text: message
                 .body_text(0)
                 .map(|text| text.into_owned())
@@ -281,7 +281,28 @@ impl Found {
     }
 }
 
-// ---- one-time codes -----------------------------------------------------------
+const SPLIT_CODE_HALF_LEN: usize = 3;
+const SPLIT_CODE_TOTAL_LEN: usize = 6;
+const SPLIT_CODE_TAIL_LEN: usize = 4;
+const MIN_OTP_DIGITS: usize = 4;
+const MAX_OTP_DIGITS: usize = 8;
+const KEYWORD_LOOKBACK_CHARS: usize = 60;
+const KEYWORD_LOOKAHEAD_CHARS: usize = 40;
+const SECONDS_PER_DAY: u64 = 86_400;
+const CIVIL_EPOCH_DAY_SHIFT: i64 = 719_468;
+const DAYS_PER_ERA: i64 = 146_097;
+const DAYS_PER_FOUR_YEARS: i64 = 1_460;
+const DAYS_PER_CENTURY: i64 = 36_524;
+const DAYS_PER_ERA_MINUS_ONE: i64 = 146_096;
+const DAYS_PER_COMMON_YEAR: i64 = 365;
+const YEARS_PER_LEAP_CYCLE: i64 = 4;
+const YEARS_PER_CENTURY: i64 = 100;
+const YEARS_PER_ERA: i64 = 400;
+const FIVE_MONTH_CYCLE_DAYS: i64 = 153;
+const MARCH_CYCLE_MONTHS: i64 = 5;
+const MARCH_BASED_MONTH_CUTOFF: i64 = 10;
+const MARCH_TO_JAN_OFFSET: i64 = 3;
+const JAN_FEB_WRAP_OFFSET: i64 = 9;
 
 /// Words that, close to a number, mark it as the code.
 const KEYWORDS: [&str; 9] = [
@@ -316,7 +337,6 @@ pub fn find_code(texts: &[&str]) -> Option<String> {
         .iter()
         .flat_map(|text| code_candidates(text))
         .collect();
-    // The number closest to a keyword; the first of those equally close.
     all.iter()
         .filter(|(_, distance)| distance.is_some())
         .min_by_key(|(_, distance)| *distance)
@@ -326,36 +346,38 @@ pub fn find_code(texts: &[&str]) -> Option<String> {
 
 fn code_candidates(text: &str) -> Vec<(String, Option<usize>)> {
     let chars: Vec<char> = without_urls(text).chars().collect();
-    let digit_at = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let digit_at = |idx: usize| chars.get(idx).is_some_and(char::is_ascii_digit);
     let mut found = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if !chars[i].is_ascii_digit() {
-            i += 1;
+    let mut idx = 0;
+    while idx < chars.len() {
+        if !chars[idx].is_ascii_digit() {
+            idx += 1;
             continue;
         }
-        let start = i;
-        while digit_at(i) {
-            i += 1;
+        let start = idx;
+        while digit_at(idx) {
+            idx += 1;
         }
-        let mut end = i;
+        let mut end = idx;
         let mut len = end - start;
-        // "123 456": a code written in two groups.
-        if len == 3
+        if len == SPLIT_CODE_HALF_LEN
             && chars.get(end) == Some(&' ')
-            && (end + 1..end + 4).all(digit_at)
-            && !digit_at(end + 4)
+            && (end + 1..end + SPLIT_CODE_TAIL_LEN).all(digit_at)
+            && !digit_at(end + SPLIT_CODE_TAIL_LEN)
         {
-            end += 4;
-            len = 6;
-            i = end;
+            end += SPLIT_CODE_TAIL_LEN;
+            len = SPLIT_CODE_TOTAL_LEN;
+            idx = end;
         }
-        if !(4..=8).contains(&len) || glued_before(&chars, start) || glued_after(&chars, end) {
+        if !(MIN_OTP_DIGITS..=MAX_OTP_DIGITS).contains(&len)
+            || glued_before(&chars, start)
+            || glued_after(&chars, end)
+        {
             continue;
         }
         let code: String = chars[start..end]
             .iter()
-            .filter(|c| c.is_ascii_digit())
+            .filter(|ch| ch.is_ascii_digit())
             .collect();
         found.push((code, keyword_distance(&chars, start, end)));
     }
@@ -364,9 +386,9 @@ fn code_candidates(text: &str) -> Vec<(String, Option<usize>)> {
 
 /// Whether what comes before the digits makes them part of something else.
 fn glued_before(chars: &[char], start: usize) -> bool {
-    match start.checked_sub(1).map(|j| chars[j]) {
+    match start.checked_sub(1).map(|prev| chars[prev]) {
         None => false,
-        Some(c) if c.is_alphabetic() => true,
+        Some(ch) if ch.is_alphabetic() => true,
         Some('$' | '#') => true,
         Some('.' | ',' | '-' | '/' | ':' | '+') => start >= 2 && chars[start - 2].is_ascii_digit(),
         Some(_) => false,
@@ -377,18 +399,18 @@ fn glued_before(chars: &[char], start: usize) -> bool {
 fn glued_after(chars: &[char], end: usize) -> bool {
     match chars.get(end) {
         None => false,
-        Some(c) if c.is_alphabetic() || *c == '%' => true,
+        Some(ch) if ch.is_alphabetic() || *ch == '%' => true,
         Some('.' | ',' | '-' | '/' | ':') => chars.get(end + 1).is_some_and(char::is_ascii_digit),
         Some(_) => false,
     }
 }
 
 fn keyword_distance(chars: &[char], start: usize, end: usize) -> Option<usize> {
-    let before: String = chars[start.saturating_sub(60)..start]
+    let before: String = chars[start.saturating_sub(KEYWORD_LOOKBACK_CHARS)..start]
         .iter()
         .collect::<String>()
         .to_lowercase();
-    let after: String = chars[end..chars.len().min(end + 40)]
+    let after: String = chars[end..chars.len().min(end + KEYWORD_LOOKAHEAD_CHARS)]
         .iter()
         .collect::<String>()
         .to_lowercase();
@@ -413,7 +435,7 @@ fn without_urls(text: &str) -> String {
         out.push(' ');
         at = text[pos..]
             .find(char::is_whitespace)
-            .map_or(text.len(), |n| pos + n);
+            .map_or(text.len(), |offset| pos + offset);
     }
     out.push_str(&text[at..]);
     out
@@ -426,10 +448,8 @@ fn next_url(lower: &str, from: usize) -> Option<usize> {
         .into_iter()
         .chain(rest.find("https://"))
         .min()
-        .map(|n| from + n)
+        .map(|offset| from + offset)
 }
-
-// ---- links --------------------------------------------------------------------
 
 /// The first `http(s)` link in `text`, without the punctuation that ends a
 /// sentence.
@@ -449,10 +469,10 @@ pub fn find_link(text: &str) -> Option<String> {
     let mut from = 0;
     while let Some(pos) = next_url(&lower, from) {
         let end = text[pos..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-            .map_or(text.len(), |n| pos + n);
-        let url = text[pos..end].trim_end_matches(|c: char| {
-            matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '\''))
+            .map_or(text.len(), |offset| pos + offset);
+        let url = text[pos..end].trim_end_matches(|ch: char| {
+            matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
         });
         if url
             .split_once("://")
@@ -469,14 +489,14 @@ pub fn find_link(text: &str) -> Option<String> {
 fn find_href(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
     let mut from = 0;
-    while let Some(n) = lower[from..].find("href=") {
-        let at = from + n + "href=".len();
+    while let Some(offset) = lower[from..].find("href=") {
+        let at = from + offset + "href=".len();
         from = at;
         let rest = &html[at..];
         let value = match rest.chars().next() {
             Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next().unwrap_or_default(),
             _ => rest
-                .split(|c: char| c.is_whitespace() || c == '>')
+                .split(|ch: char| ch.is_whitespace() || ch == '>')
                 .next()
                 .unwrap_or_default(),
         };
@@ -488,8 +508,6 @@ fn find_href(html: &str) -> Option<String> {
     }
     None
 }
-
-// ---- dates --------------------------------------------------------------------
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -505,25 +523,30 @@ const MONTHS: [&str; 12] = [
 /// ```
 #[must_use]
 pub fn imap_date(epoch_secs: u64) -> String {
-    let (year, month, day) = civil_from_days(i64::try_from(epoch_secs / 86_400).unwrap_or(0));
+    let (year, month, day) =
+        civil_from_days(i64::try_from(epoch_secs / SECONDS_PER_DAY).unwrap_or(0));
     format!("{day}-{}-{year}", MONTHS[month - 1])
 }
 
 /// The proleptic Gregorian date of a day count since 1970-01-01.
 fn civil_from_days(days: i64) -> (i64, usize, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
+    let shifted_days = days + CIVIL_EPOCH_DAY_SHIFT;
+    let era = shifted_days.div_euclid(DAYS_PER_ERA);
+    let day_of_era = shifted_days.rem_euclid(DAYS_PER_ERA);
+    let year_of_era = (day_of_era - day_of_era / DAYS_PER_FOUR_YEARS
+        + day_of_era / DAYS_PER_CENTURY
+        - day_of_era / DAYS_PER_ERA_MINUS_ONE)
+        / DAYS_PER_COMMON_YEAR;
+    let day_of_year = day_of_era
+        - (DAYS_PER_COMMON_YEAR * year_of_era + year_of_era / YEARS_PER_LEAP_CYCLE
+            - year_of_era / YEARS_PER_CENTURY);
+    let shifted_month = (MARCH_CYCLE_MONTHS * day_of_year + 2) / FIVE_MONTH_CYCLE_DAYS;
+    let day = day_of_year - (FIVE_MONTH_CYCLE_DAYS * shifted_month + 2) / MARCH_CYCLE_MONTHS + 1;
+    let month = if shifted_month < MARCH_BASED_MONTH_CUTOFF {
+        shifted_month + MARCH_TO_JAN_OFFSET
     } else {
-        shifted_month - 9
+        shifted_month - JAN_FEB_WRAP_OFFSET
     };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let year = year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2);
     (year, usize::try_from(month).unwrap_or(1), day)
 }

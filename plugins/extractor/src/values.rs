@@ -27,6 +27,27 @@ pub enum FieldType {
     Url,
 }
 
+const THOUSANDS_GROUP_LEN: usize = 3;
+const CURRENCY_CODE_LEN: usize = 3;
+const ISO_DATE_LEN: usize = 10;
+const ISO_YEAR_END: usize = 4;
+const ISO_MONTH_START: usize = 5;
+const ISO_MONTH_END: usize = 7;
+const ISO_DAY_START: usize = 8;
+const MIN_ISO_YEAR: u32 = 1000;
+const MAX_ISO_YEAR: u32 = 9999;
+const LEAP_YEAR_DIVISOR: u32 = 4;
+const CENTURY_DIVISOR: u32 = 100;
+const QUAD_CENTURY_DIVISOR: u32 = 400;
+const DAYS_PER_MONTH: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const DAYS_IN_LEAP_FEBRUARY: u32 = 29;
+const MIN_TIME_TAIL_LEN: usize = 6;
+const TIME_COLON_OFFSET: usize = 3;
+const TIME_MINUTE_START: usize = 4;
+const MIN_HTTP_URL_LEN: usize = 8;
+const MAX_EXACT_INT_FLOAT: f64 = 1e15;
+const ERROR_SNIPPET_MAX_CHARS: usize = 40;
+
 const SYMBOLS: [(char, &str); 11] = [
     ('$', "USD"),
     ('€', "EUR"),
@@ -45,7 +66,7 @@ const SYMBOLS: [(char, &str); 11] = [
 pub(crate) fn parse_number(text: &str) -> Option<f64> {
     let cleaned: String = text
         .chars()
-        .filter(|c| !c.is_whitespace() && *c != '\'' && *c != '\u{2019}')
+        .filter(|ch| !ch.is_whitespace() && *ch != '\'' && *ch != '\u{2019}')
         .collect();
     let cleaned = cleaned.strip_suffix('%').unwrap_or(&cleaned);
     let (sign, digits) = match cleaned.strip_prefix('-') {
@@ -54,18 +75,17 @@ pub(crate) fn parse_number(text: &str) -> Option<f64> {
     };
     if !digits
         .chars()
-        .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
-        || !digits.chars().any(|c| c.is_ascii_digit())
+        .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',')
+        || !digits.chars().any(|ch| ch.is_ascii_digit())
     {
         return None;
     }
-    // Which separator, if any, is the decimal mark.
     let decimal = match (digits.rfind('.'), digits.rfind(',')) {
         (Some(dot), Some(comma)) => Some(dot.max(comma)),
         (Some(at), None) | (None, Some(at)) => {
             let mark = digits.as_bytes()[at];
-            let repeated = digits.bytes().filter(|b| *b == mark).count() > 1;
-            let thousands = mark == b',' && digits.len() - at - 1 == 3;
+            let repeated = digits.bytes().filter(|byte| *byte == mark).count() > 1;
+            let thousands = mark == b',' && digits.len() - at - 1 == THOUSANDS_GROUP_LEN;
             if repeated || thousands {
                 None
             } else {
@@ -75,9 +95,9 @@ pub(crate) fn parse_number(text: &str) -> Option<f64> {
         (None, None) => None,
     };
     let mut normal = String::with_capacity(digits.len());
-    for (at, c) in digits.char_indices() {
-        if c.is_ascii_digit() {
-            normal.push(c);
+    for (at, ch) in digits.char_indices() {
+        if ch.is_ascii_digit() {
+            normal.push(ch);
         } else if Some(at) == decimal {
             normal.push('.');
         }
@@ -85,28 +105,35 @@ pub(crate) fn parse_number(text: &str) -> Option<f64> {
     normal
         .parse::<f64>()
         .ok()
-        .map(|n| n * sign)
-        .filter(|n| n.is_finite())
+        .map(|num| num * sign)
+        .filter(|num| num.is_finite())
 }
 
 /// An amount with the currency written next to it, if any.
 pub(crate) fn parse_money(text: &str) -> Option<(f64, Option<String>)> {
     let mut currency: Option<String> = None;
     let mut rest = String::new();
-    for c in text.chars() {
-        match SYMBOLS.iter().find(|(symbol, _)| *symbol == c) {
+    for ch in text.chars() {
+        match SYMBOLS.iter().find(|(symbol, _)| *symbol == ch) {
             Some((_, code)) => set_currency(&mut currency, code)?,
-            None => rest.push(c),
+            None => rest.push(ch),
         }
     }
     let mut rest = rest.trim().to_owned();
-    // A code in front of the amount or behind it: `USD 5`, `5 EUR`, `EUR5`.
-    if let Some(code) = rest.get(..3).filter(|c| is_code(c)).map(str::to_owned) {
+    if let Some(code) = rest
+        .get(..CURRENCY_CODE_LEN)
+        .filter(|candidate| is_code(candidate))
+        .map(str::to_owned)
+    {
         set_currency(&mut currency, &code)?;
-        rest = rest[3..].trim().to_owned();
+        rest = rest[CURRENCY_CODE_LEN..].trim().to_owned();
     }
-    let from = rest.len().saturating_sub(3);
-    if let Some(code) = rest.get(from..).filter(|c| is_code(c)).map(str::to_owned) {
+    let from = rest.len().saturating_sub(CURRENCY_CODE_LEN);
+    if let Some(code) = rest
+        .get(from..)
+        .filter(|candidate| is_code(candidate))
+        .map(str::to_owned)
+    {
         set_currency(&mut currency, &code)?;
         rest.truncate(from);
     }
@@ -114,7 +141,7 @@ pub(crate) fn parse_money(text: &str) -> Option<(f64, Option<String>)> {
 }
 
 fn is_code(text: &str) -> bool {
-    text.len() == 3 && text.bytes().all(|b| b.is_ascii_uppercase())
+    text.len() == CURRENCY_CODE_LEN && text.bytes().all(|byte| byte.is_ascii_uppercase())
 }
 
 /// Sets the currency, or fails when two different ones are written.
@@ -132,7 +159,7 @@ fn set_currency(currency: &mut Option<String>, code: &str) -> Option<()> {
 pub(crate) fn parse_date(text: &str) -> Option<String> {
     let text = text.trim();
     let bytes = text.as_bytes();
-    if bytes.len() < 10 || !text.is_char_boundary(10) {
+    if bytes.len() < ISO_DATE_LEN || !text.is_char_boundary(ISO_DATE_LEN) {
         return None;
     }
     let digits = |from: usize, to: usize| -> Option<u32> {
@@ -143,31 +170,42 @@ pub(crate) fn parse_date(text: &str) -> Option<String> {
             None
         }
     };
-    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
-    if bytes[4] != b'-' || bytes[7] != b'-' || !(1000..=9999).contains(&year) {
+    let (year, month, day) = (
+        digits(0, ISO_YEAR_END)?,
+        digits(ISO_MONTH_START, ISO_MONTH_END)?,
+        digits(ISO_DAY_START, ISO_DATE_LEN)?,
+    );
+    if bytes[ISO_YEAR_END] != b'-'
+        || bytes[ISO_MONTH_END] != b'-'
+        || !(MIN_ISO_YEAR..=MAX_ISO_YEAR).contains(&year)
+    {
         return None;
     }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let longest = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
+    let leap = year % LEAP_YEAR_DIVISOR == 0
+        && (year % CENTURY_DIVISOR != 0 || year % QUAD_CENTURY_DIVISOR == 0);
+    let base_days = *month
+        .checked_sub(1)
+        .and_then(|idx| DAYS_PER_MONTH.get(idx as usize))?;
+    let longest = if month == 2 && leap {
+        DAYS_IN_LEAP_FEBRUARY
+    } else {
+        base_days
     };
     if day < 1 || day > longest {
         return None;
     }
-    let tail = &bytes[10..];
+    let tail = &bytes[ISO_DATE_LEN..];
     let time_ok = tail.is_empty()
         || ((tail[0] == b'T' || tail[0] == b' ')
-            && tail.len() >= 6
-            && tail[1..3].iter().all(u8::is_ascii_digit)
-            && tail[3] == b':'
-            && tail[4..6].iter().all(u8::is_ascii_digit)
-            && tail[6..]
+            && tail.len() >= MIN_TIME_TAIL_LEN
+            && tail[1..TIME_COLON_OFFSET].iter().all(u8::is_ascii_digit)
+            && tail[TIME_COLON_OFFSET] == b':'
+            && tail[TIME_MINUTE_START..MIN_TIME_TAIL_LEN]
                 .iter()
-                .all(|b| b.is_ascii_digit() || b":.+-Zz".contains(b)));
+                .all(u8::is_ascii_digit)
+            && tail[MIN_TIME_TAIL_LEN..]
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || b":.+-Zz".contains(byte)));
     time_ok.then(|| text.to_owned())
 }
 
@@ -175,8 +213,8 @@ pub(crate) fn parse_date(text: &str) -> Option<String> {
 pub(crate) fn parse_url(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let has_scheme = lower.starts_with("http://") || lower.starts_with("https://");
-    let plain = !text.chars().any(|c| c.is_whitespace() || c.is_control());
-    (has_scheme && plain && text.len() > 8).then(|| text.to_owned())
+    let plain = !text.chars().any(|ch| ch.is_whitespace() || ch.is_control());
+    (has_scheme && plain && text.len() > MIN_HTTP_URL_LEN).then(|| text.to_owned())
 }
 
 /// The JSON value of `text` as a field of type `kind`; the error says what is
@@ -206,7 +244,7 @@ pub(crate) fn convert(kind: FieldType, text: &str) -> Result<Value, String> {
 
 #[allow(clippy::cast_possible_truncation)]
 fn number(value: f64) -> std::result::Result<Value, String> {
-    if value.fract() == 0.0 && value.abs() < 1e15 {
+    if value.fract() == 0.0 && value.abs() < MAX_EXACT_INT_FLOAT {
         return Ok(Value::Number(Number::from(value as i64)));
     }
     Number::from_f64(value)
@@ -215,27 +253,27 @@ fn number(value: f64) -> std::result::Result<Value, String> {
 }
 
 fn shorten(text: &str) -> String {
-    text.chars().take(40).collect()
+    text.chars().take(ERROR_SNIPPET_MAX_CHARS).collect()
 }
 
 /// The type that fits every sample, `Text` when none does or there are none.
 pub(crate) fn infer_type(samples: &[String]) -> FieldType {
     let samples: Vec<&str> = samples
         .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .map(|sample| sample.trim())
+        .filter(|sample| !sample.is_empty())
         .collect();
     if samples.is_empty() {
         return FieldType::Text;
     }
-    let all = |check: &dyn Fn(&str) -> bool| samples.iter().all(|s| check(s));
-    if all(&|s| parse_money(s).is_some_and(|(_, currency)| currency.is_some())) {
+    let all = |check: &dyn Fn(&str) -> bool| samples.iter().all(|sample| check(sample));
+    if all(&|sample| parse_money(sample).is_some_and(|(_, currency)| currency.is_some())) {
         FieldType::Money
-    } else if all(&|s| parse_date(s).is_some()) {
+    } else if all(&|sample| parse_date(sample).is_some()) {
         FieldType::Date
-    } else if all(&|s| parse_url(s).is_some()) {
+    } else if all(&|sample| parse_url(sample).is_some()) {
         FieldType::Url
-    } else if all(&|s| parse_number(s).is_some()) {
+    } else if all(&|sample| parse_number(sample).is_some()) {
         FieldType::Number
     } else {
         FieldType::Text

@@ -40,6 +40,10 @@ fn failed(what: &str, error: impl Display) -> PluginError {
 fn connector() -> Result<TlsConnector> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[expect(
+        deprecated,
+        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

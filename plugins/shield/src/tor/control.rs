@@ -50,6 +50,18 @@ const CLIENT_HASH_KEY: &[u8] = b"Tor safe cookie authentication controller-to-se
 /// Tor's authentication cookies are 32 bytes long, and a controller must not
 /// use a file of another length.
 const COOKIE_LENGTH: usize = 32;
+/// Tor control-spec success status code.
+const STATUS_OK: u16 = 250;
+/// Length of a control-port status code (`NNN`).
+const STATUS_CODE_LEN: usize = 3;
+/// Length of a control-port status prefix (`NNN` plus `-`, `+`, or space).
+const STATUS_PREFIX_LEN: usize = 4;
+/// Base used for hexadecimal encoding in control-port authentication messages.
+const HEX_RADIX: u32 = 16;
+/// Upper bound of Tor's bootstrap progress percentage.
+const MAX_BOOTSTRAP_PROGRESS: u8 = 100;
+/// Byte length of SAFECOOKIE nonces and SHA-256 HMAC digests.
+const CHALLENGE_FIELD_LEN: usize = COOKIE_LENGTH;
 
 /// Where a password is read from. The process environment in the plugin;
 /// a closure in the tests.
@@ -161,15 +173,19 @@ async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<String, Co
 /// Splits `250-text` into the code, the separator (`-`, `+` or a space) and the text.
 fn split_status(line: &str) -> Option<(u16, u8, &str)> {
     let bytes = line.as_bytes();
-    if bytes.len() < 4 || !bytes[..3].iter().all(u8::is_ascii_digit) {
+    if bytes.len() < STATUS_PREFIX_LEN || !bytes[..STATUS_CODE_LEN].iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let separator = bytes[3];
+    let separator = bytes[STATUS_CODE_LEN];
     if !matches!(separator, b' ' | b'-' | b'+') {
         return None;
     }
     // The first four bytes are ASCII, so these are character boundaries.
-    Some((line[..3].parse().ok()?, separator, &line[4..]))
+    Some((
+        line[..STATUS_CODE_LEN].parse().ok()?,
+        separator,
+        &line[STATUS_PREFIX_LEN..],
+    ))
 }
 
 /// Lower-case hexadecimal.
@@ -190,7 +206,7 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     (0..text.len() / 2)
-        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], HEX_RADIX).ok())
         .collect()
 }
 
@@ -250,7 +266,7 @@ pub(crate) fn parse_bootstrap(value: &str) -> Option<Bootstrap> {
     let progress: u8 = get("PROGRESS")?
         .parse()
         .ok()
-        .filter(|progress| *progress <= 100)?;
+        .filter(|progress| *progress <= MAX_BOOTSTRAP_PROGRESS)?;
     Some(Bootstrap {
         progress,
         tag: get("TAG").unwrap_or_default().to_owned(),
@@ -389,7 +405,7 @@ async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, Con
         })?;
     let mut connection = BufReader::new(stream);
     let info = command(&mut connection, "PROTOCOLINFO 1").await?;
-    if info.status != 250 {
+    if info.status != STATUS_OK {
         return Err(refused("PROTOCOLINFO", &info));
     }
     let methods = auth_methods(&info);
@@ -402,7 +418,7 @@ async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, Con
         }
     }
     let phase = command(&mut connection, "GETINFO status/bootstrap-phase").await?;
-    if phase.status != 250 {
+    if phase.status != STATUS_OK {
         return Err(refused("`GETINFO status/bootstrap-phase`", &phase));
     }
     let bootstrap = phase
@@ -459,7 +475,7 @@ async fn safe_cookie(
             methods.join(", ")
         )));
     }
-    let mut client_nonce = [0u8; 32];
+    let mut client_nonce = [0u8; CHALLENGE_FIELD_LEN];
     SystemRandom::new().fill(&mut client_nonce).map_err(|_| {
         ControlError::Message("the system random number generator failed".to_owned())
     })?;
@@ -468,7 +484,7 @@ async fn safe_cookie(
         &format!("AUTHCHALLENGE SAFECOOKIE {}", hex(&client_nonce)),
     )
     .await?;
-    if challenge.status != 250 {
+    if challenge.status != STATUS_OK {
         return Err(refused("AUTHCHALLENGE", &challenge));
     }
     let malformed = || {
@@ -486,7 +502,7 @@ async fn safe_cookie(
             .iter()
             .find(|(key, _)| key == name)
             .and_then(|(_, value)| unhex(value))
-            .filter(|bytes| bytes.len() == 32)
+            .filter(|bytes| bytes.len() == CHALLENGE_FIELD_LEN)
     };
     let server_hash = field("SERVERHASH").ok_or_else(malformed)?;
     let server_nonce = field("SERVERNONCE").ok_or_else(malformed)?;
@@ -513,7 +529,7 @@ async fn safe_cookie(
         &format!("AUTHENTICATE {}", hex(client_hash.as_ref())),
     )
     .await?;
-    if reply.status == 250 {
+    if reply.status == STATUS_OK {
         Ok(())
     } else {
         Err(refused("the authentication", &reply))
@@ -535,7 +551,7 @@ async fn password_login(
         )));
     }
     let reply = command(connection, &format!("AUTHENTICATE {}", quote(password)?)).await?;
-    if reply.status == 250 {
+    if reply.status == STATUS_OK {
         Ok(())
     } else {
         Err(refused("the password", &reply))

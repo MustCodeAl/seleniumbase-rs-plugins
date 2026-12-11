@@ -40,8 +40,7 @@ function (req) {
     return name;
   }
 
-  // ---- reading values --------------------------------------------------------
-
+  
   function read(el, field) {
     if (!el) {
       return null;
@@ -66,8 +65,7 @@ function (req) {
     }
   }
 
-  // ---- JSON-LD ---------------------------------------------------------------
-
+  
   function collect(node, found, depth) {
     if (depth > 6) {
       return;
@@ -201,8 +199,7 @@ function (req) {
     return candidates;
   }
 
-  // ---- selectors -------------------------------------------------------------
-
+  
   function segment(el, useId) {
     if (useId && el.id && /^[A-Za-z][\w-]*$/.test(el.id)) {
       return "#" + esc(el.id);
@@ -265,8 +262,7 @@ function (req) {
     return uniqueName(slug(raw), taken);
   }
 
-  // ---- tables ----------------------------------------------------------------
-
+  
   function discoverTables() {
     const candidates = [];
     for (const table of document.querySelectorAll("table")) {
@@ -312,8 +308,7 @@ function (req) {
     return candidates;
   }
 
-  // ---- repeated structure ----------------------------------------------------
-
+  
   const NOT_REPEATS = new Set(["TR", "TD", "TH", "THEAD", "TBODY", "TFOOT", "OPTION", "BR", "HR", "SOURCE", "COL"]);
 
   function itemFields(items) {
@@ -422,8 +417,7 @@ function (req) {
     return candidates.slice(0, 3);
   }
 
-  // ---- extraction ------------------------------------------------------------
-
+  
   function extractDom(schema) {
     const skip = schema.skip || 0;
     let roots = [document];
@@ -472,8 +466,7 @@ function (req) {
     });
   }
 
-  // ---- the page itself -------------------------------------------------------
-
+  
   function pageParts(want) {
     const page = { title: document.title, url: location.href };
     if (want.text && document.body) {
@@ -527,8 +520,7 @@ function (req) {
     return page;
   }
 
-  // ---- the two modes ---------------------------------------------------------
-
+  
   if (req.mode === "discover") {
     const candidates = discoverJsonLd().concat(discoverTables(), discoverRepeats());
     return { candidates, truncated, nodes };

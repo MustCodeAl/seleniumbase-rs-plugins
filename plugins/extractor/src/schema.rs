@@ -60,8 +60,8 @@ pub struct Field {
     pub all: bool,
 }
 
-fn is_zero(n: &usize) -> bool {
-    *n == 0
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// How to find the records on a page and what each one holds.
@@ -229,7 +229,7 @@ impl Schema {
             }
             if let Some(attr) = &field.attr {
                 let plain = !attr.is_empty()
-                    && attr.len() <= 64
+                    && attr.len() <= MAX_NAME_LEN
                     && attr
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':');
@@ -389,9 +389,9 @@ impl Extraction {
 /// The text of a raw cell, whitespace collapsed; empty for no value.
 fn text_of(cell: &Value) -> String {
     let raw = match cell {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
+        Value::String(text) => text.clone(),
+        Value::Number(num) => num.to_string(),
+        Value::Bool(flag) => flag.to_string(),
         _ => String::new(),
     };
     raw.split_whitespace().collect::<Vec<_>>().join(" ")

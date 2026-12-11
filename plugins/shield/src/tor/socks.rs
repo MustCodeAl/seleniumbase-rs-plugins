@@ -18,6 +18,22 @@ pub(crate) const USER_PASS: u8 = 0x02;
 pub(crate) const NO_ACCEPTABLE: u8 = 0xff;
 /// Command: CONNECT, the only one the forwarder serves.
 pub(crate) const CMD_CONNECT: u8 = 0x01;
+/// Address type: IPv4 (`0x01`).
+const ATYP_IPV4: u8 = 0x01;
+/// Address type: domain name (`0x03`).
+const ATYP_DOMAIN: u8 = 0x03;
+/// Address type: IPv6 (`0x04`).
+const ATYP_IPV6: u8 = 0x04;
+/// Byte length of an IPv4 address.
+const IPV4_ADDR_LEN: usize = 4;
+/// Byte length of an IPv6 address.
+const IPV6_ADDR_LEN: usize = 16;
+/// Byte length of the SOCKS5 request/reply header (`VER`, `CMD/REP`, `RSV`, `ATYP`).
+const FRAME_HEADER_LEN: usize = 4;
+/// RFC 1929 username/password subnegotiation version byte.
+const USER_PASS_VERSION: u8 = 0x01;
+/// Fixed framing overhead (version + username length + password length) for RFC 1929 auth.
+const USER_PASS_HEADER_LEN: usize = 3;
 
 /// Reply codes of RFC 1928, section 6.
 pub(crate) mod rep {
@@ -113,7 +129,7 @@ pub(crate) async fn read_greeting<R: AsyncRead + Unpin>(reader: &mut R) -> Resul
 /// and refused with [`rep::COMMAND_NOT_SUPPORTED`], an address type that is
 /// not known with [`rep::ADDRESS_TYPE_NOT_SUPPORTED`].
 pub(crate) async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Target, Error> {
-    let mut head = [0u8; 4];
+    let mut head = [0u8; FRAME_HEADER_LEN];
     reader.read_exact(&mut head).await?;
     let [version, command, reserved, address_type] = head;
     if version != VERSION {
@@ -125,12 +141,12 @@ pub(crate) async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result
         ));
     }
     let host = match address_type {
-        0x01 => {
-            let mut address = [0u8; 4];
+        ATYP_IPV4 => {
+            let mut address = [0u8; IPV4_ADDR_LEN];
             reader.read_exact(&mut address).await?;
             Host::V4(address)
         }
-        0x03 => {
+        ATYP_DOMAIN => {
             let mut length = [0u8; 1];
             reader.read_exact(&mut length).await?;
             if length[0] == 0 {
@@ -140,8 +156,8 @@ pub(crate) async fn read_request<R: AsyncRead + Unpin>(reader: &mut R) -> Result
             reader.read_exact(&mut name).await?;
             Host::Name(name)
         }
-        0x04 => {
-            let mut address = [0u8; 16];
+        ATYP_IPV6 => {
+            let mut address = [0u8; IPV6_ADDR_LEN];
             reader.read_exact(&mut address).await?;
             Host::V6(address)
         }
@@ -163,17 +179,17 @@ pub(crate) fn encode_request(target: &Target) -> Vec<u8> {
     let mut out = vec![VERSION, CMD_CONNECT, 0];
     match &target.host {
         Host::V4(address) => {
-            out.push(0x01);
+            out.push(ATYP_IPV4);
             out.extend_from_slice(address);
         }
         Host::V6(address) => {
-            out.push(0x04);
+            out.push(ATYP_IPV6);
             out.extend_from_slice(address);
         }
         Host::Name(name) => {
             // A parsed name is at most 255 bytes; cut a longer one rather than lie about its length.
             let name = &name[..name.len().min(usize::from(u8::MAX))];
-            out.push(0x03);
+            out.push(ATYP_DOMAIN);
             out.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
             out.extend_from_slice(name);
         }
@@ -184,7 +200,7 @@ pub(crate) fn encode_request(target: &Target) -> Vec<u8> {
 
 /// A ten-byte reply with the reply code `code` and an all-zero bound address.
 pub(crate) const fn reply(code: u8) -> [u8; 10] {
-    [VERSION, code, 0, 0x01, 0, 0, 0, 0, 0, 0]
+    [VERSION, code, 0, ATYP_IPV4, 0, 0, 0, 0, 0, 0]
 }
 
 /// Does the client side towards the upstream proxy: offers user name and
@@ -216,8 +232,10 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     ) else {
         return Err(Error::Protocol("the isolation credentials are too long"));
     };
-    let mut auth = Vec::with_capacity(3 + credentials.username.len() + credentials.password.len());
-    auth.push(0x01);
+    let mut auth = Vec::with_capacity(
+        USER_PASS_HEADER_LEN + credentials.username.len() + credentials.password.len(),
+    );
+    auth.push(USER_PASS_VERSION);
     auth.push(user_length);
     auth.extend_from_slice(&credentials.username);
     auth.push(password_length);
@@ -225,14 +243,14 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     stream.write_all(&auth).await?;
     let mut status = [0u8; 2];
     stream.read_exact(&mut status).await?;
-    if status != [0x01, 0x00] {
+    if status != [USER_PASS_VERSION, 0x00] {
         return Err(Error::Protocol(
             "the upstream proxy refused the isolation credentials",
         ));
     }
 
     stream.write_all(&encode_request(target)).await?;
-    let mut head = [0u8; 4];
+    let mut head = [0u8; FRAME_HEADER_LEN];
     stream.read_exact(&mut head).await?;
     if head[0] != VERSION {
         return Err(Error::Protocol("the upstream reply is not SOCKS5"));
@@ -242,9 +260,9 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     }
     // The bound address is of no use here: read it so the tunnel starts clean.
     let bound = match head[3] {
-        0x01 => 4,
-        0x04 => 16,
-        0x03 => {
+        ATYP_IPV4 => IPV4_ADDR_LEN,
+        ATYP_IPV6 => IPV6_ADDR_LEN,
+        ATYP_DOMAIN => {
             let mut length = [0u8; 1];
             stream.read_exact(&mut length).await?;
             usize::from(length[0])

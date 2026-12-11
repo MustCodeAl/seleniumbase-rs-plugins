@@ -23,7 +23,12 @@ use super::types::{
 const LEGACY_FORMAT_VERSION: u64 = 1;
 const FORMAT_VERSION: u64 = 2;
 const ENCRYPTED_MAGIC: &[u8; 8] = b"SBRSBRW1";
+const AES_GCM_NONCE_LEN: usize = 12;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+#[cfg(unix)]
+const PRIVATE_DIR_MODE: u32 = 0o700;
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
 
 #[derive(Debug, thiserror::Error)]
 enum StoreError {
@@ -167,7 +172,7 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new()
         .recursive(true)
-        .mode(0o700)
+        .mode(PRIVATE_DIR_MODE)
         .create(dir)
 }
 
@@ -186,7 +191,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(PRIVATE_FILE_MODE)
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
@@ -297,8 +302,8 @@ impl Store {
             let entry =
                 entry.map_err(|e| PluginError::with_source("browser: directory entry error", e))?;
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json")
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            if path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
             {
                 names.push(stem.to_owned());
             }
@@ -435,7 +440,7 @@ fn encrypt_bytes(key_bytes: &[u8; 32], plain: &[u8]) -> std::result::Result<Vec<
     let unbound = UnboundKey::new(&AES_256_GCM, key_bytes).map_err(|_| ())?;
     let key = LessSafeKey::new(unbound);
     let rng = SystemRandom::new();
-    let mut nonce_bytes = [0_u8; 12];
+    let mut nonce_bytes = [0_u8; AES_GCM_NONCE_LEN];
     rng.fill(&mut nonce_bytes).map_err(|_| ())?;
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let mut in_out = plain.to_vec();
@@ -449,13 +454,13 @@ fn encrypt_bytes(key_bytes: &[u8; 32], plain: &[u8]) -> std::result::Result<Vec<
 }
 
 fn decrypt_bytes(key_bytes: &[u8; 32], raw: &[u8]) -> std::result::Result<Vec<u8>, ()> {
-    let min_len = ENCRYPTED_MAGIC.len() + 12;
+    let min_len = ENCRYPTED_MAGIC.len() + AES_GCM_NONCE_LEN;
     if raw.len() < min_len || !raw.starts_with(ENCRYPTED_MAGIC) {
         return Err(());
     }
     let unbound = UnboundKey::new(&AES_256_GCM, key_bytes).map_err(|_| ())?;
     let key = LessSafeKey::new(unbound);
-    let mut nonce_bytes = [0_u8; 12];
+    let mut nonce_bytes = [0_u8; AES_GCM_NONCE_LEN];
     nonce_bytes.copy_from_slice(&raw[ENCRYPTED_MAGIC.len()..min_len]);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let mut in_out = raw[min_len..].to_vec();

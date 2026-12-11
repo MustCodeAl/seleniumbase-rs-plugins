@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::auditors::cwe;
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity};
 
 const CSRF_TOKEN_HINTS: &[&str] = &[
@@ -157,7 +158,7 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
         let action_is_http = form
             .action
             .as_deref()
-            .is_some_and(|a| a.trim().to_ascii_lowercase().starts_with("http://"));
+            .is_some_and(|action| action.trim().to_ascii_lowercase().starts_with("http://"));
 
         if page_is_https && action_is_http {
             findings.push(
@@ -168,7 +169,7 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
                     OwaspCategory::A02CryptographicFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(319)
+                .cwe(cwe::CLEARTEXT_TRANSMISSION)
                 .wstg("WSTG-CRYP-03")
                 .location(page_url.to_owned())
                 .evidence(format!(
@@ -180,7 +181,10 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
             );
         }
 
-        let has_password = form.inputs.iter().any(|i| i.input_type == "password");
+        let has_password = form
+            .inputs
+            .iter()
+            .any(|input| input.input_type == "password");
         if has_password && (page_is_http || is_get) {
             findings.push(
                 Finding::new(
@@ -190,7 +194,7 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
                     OwaspCategory::A07IdentificationAndAuthenticationFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(598)
+                .cwe(cwe::SENSITIVE_INFO_IN_GET_QUERY)
                 .wstg("WSTG-ATHN-01")
                 .location(page_url.to_owned())
                 .evidence(format!("form={form_label}, method={method}"))
@@ -224,7 +228,7 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
                         OwaspCategory::A01BrokenAccessControl,
                         AuditorKind::Dom,
                     )
-                    .cwe(352)
+                    .cwe(cwe::CROSS_SITE_REQUEST_FORGERY)
                     .wstg("WSTG-SESS-05")
                     .location(page_url.to_owned())
                     .evidence(format!("form={form_label}, method=POST"))
@@ -245,12 +249,14 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
                 input.id.as_deref().unwrap_or_default().to_ascii_lowercase()
             );
             let is_sensitive = input.input_type == "password"
-                || SENSITIVE_INPUT_HINTS.iter().any(|h| name_id.contains(h));
+                || SENSITIVE_INPUT_HINTS
+                    .iter()
+                    .any(|hint| name_id.contains(hint));
             if is_sensitive
                 && input
                     .autocomplete
                     .as_deref()
-                    .is_none_or(|a| a.trim().is_empty())
+                    .is_none_or(|autocomplete| autocomplete.trim().is_empty())
             {
                 findings.push(
                     Finding::new(
@@ -260,7 +266,7 @@ pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Dom,
                     )
-                    .cwe(522)
+                    .cwe(cwe::INSUFFICIENTLY_PROTECTED_CREDENTIALS)
                     .wstg("WSTG-ATHN-06")
                     .location(page_url.to_owned())
                     .evidence(format!(

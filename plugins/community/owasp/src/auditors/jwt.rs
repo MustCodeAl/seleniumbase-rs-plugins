@@ -5,10 +5,22 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::auditors::cwe;
 use crate::error::{OwaspError, Result};
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity, redact_secret};
 
 const THIRTY_DAYS_SECS: i64 = 30 * 24 * 60 * 60;
+const JWT_HEADER_PREFIX: &[u8] = b"eyJ";
+const MIN_JWT_HEADER_LEN: usize = 8;
+const BASE64_QUANTUM_CHARS: usize = 4;
+const BASE64_QUANTUM_BYTES: usize = 3;
+const BASE64_LOWER_OFFSET: u8 = 26;
+const BASE64_DIGIT_OFFSET: u8 = 52;
+const BASE64_DASH_VALUE: u8 = 62;
+const BASE64_UNDERSCORE_VALUE: u8 = 63;
+const BASE64_BITS_PER_CHAR: u8 = 6;
+const BITS_PER_BYTE: u8 = 8;
+const BYTE_MASK: u32 = 0xFF;
 
 const CREDENTIAL_CLAIM_KEYS: &[&str] = &[
     "password",
@@ -194,7 +206,7 @@ pub fn audit_jwt(
                     OwaspCategory::A02CryptographicFailures,
                     AuditorKind::Jwt,
                 )
-                .cwe(347)
+                .cwe(cwe::IMPROPER_SIGNATURE_VERIFICATION)
                 .wstg("WSTG-SESS-10")
                 .location(loc)
                 .evidence(format!("alg={alg}, token={masked}"))
@@ -215,7 +227,7 @@ pub fn audit_jwt(
                     OwaspCategory::A07IdentificationAndAuthenticationFailures,
                     AuditorKind::Jwt,
                 )
-                .cwe(347)
+                .cwe(cwe::IMPROPER_SIGNATURE_VERIFICATION)
                 .wstg("WSTG-SESS-10")
                 .location(loc)
                 .evidence(format!("token={masked}"))
@@ -236,7 +248,7 @@ pub fn audit_jwt(
                     OwaspCategory::A02CryptographicFailures,
                     AuditorKind::Jwt,
                 )
-                .cwe(347)
+                .cwe(cwe::IMPROPER_SIGNATURE_VERIFICATION)
                 .wstg("WSTG-SESS-10")
                 .location(loc)
                 .evidence(format!(
@@ -259,7 +271,7 @@ pub fn audit_jwt(
                 OwaspCategory::A08SoftwareAndDataIntegrityFailures,
                 AuditorKind::Jwt,
             )
-            .cwe(347)
+            .cwe(cwe::IMPROPER_SIGNATURE_VERIFICATION)
             .wstg("WSTG-SESS-10")
             .location(loc)
             .evidence(format!("jku={jku}"))
@@ -281,7 +293,7 @@ pub fn audit_jwt(
                 OwaspCategory::A08SoftwareAndDataIntegrityFailures,
                 AuditorKind::Jwt,
             )
-            .cwe(347)
+            .cwe(cwe::IMPROPER_SIGNATURE_VERIFICATION)
             .wstg("WSTG-SESS-10")
             .location(loc)
             .evidence(format!("x5u={x5u}"))
@@ -304,7 +316,7 @@ pub fn audit_jwt(
                     OwaspCategory::A07IdentificationAndAuthenticationFailures,
                     AuditorKind::Jwt,
                 )
-                .cwe(613)
+                .cwe(cwe::INSUFFICIENT_SESSION_EXPIRATION)
                 .wstg("WSTG-SESS-07")
                 .location(loc)
                 .evidence(format!(
@@ -332,7 +344,7 @@ pub fn audit_jwt(
                         OwaspCategory::A07IdentificationAndAuthenticationFailures,
                         AuditorKind::Jwt,
                     )
-                    .cwe(613)
+                    .cwe(cwe::INSUFFICIENT_SESSION_EXPIRATION)
                     .wstg("WSTG-SESS-07")
                     .location(loc)
                     .evidence(format!("exp={exp}, observed_at={now}"))
@@ -353,7 +365,7 @@ pub fn audit_jwt(
                         OwaspCategory::A07IdentificationAndAuthenticationFailures,
                         AuditorKind::Jwt,
                     )
-                    .cwe(613)
+                    .cwe(cwe::INSUFFICIENT_SESSION_EXPIRATION)
                     .wstg("WSTG-SESS-07")
                     .location(loc)
                     .evidence(format!("ttl_seconds={}", exp.saturating_sub(iat)))
@@ -380,7 +392,7 @@ pub fn audit_jwt(
                 OwaspCategory::A02CryptographicFailures,
                 AuditorKind::Jwt,
             )
-            .cwe(312)
+            .cwe(cwe::CLEARTEXT_STORAGE_OF_SENSITIVE_INFO)
             .wstg("WSTG-ATHN-06")
             .location(loc)
             .evidence(format!("claim_keys=[{joined}]"))
@@ -403,7 +415,7 @@ pub fn audit_jwt(
                 OwaspCategory::A02CryptographicFailures,
                 AuditorKind::Jwt,
             )
-            .cwe(200)
+            .cwe(cwe::INFORMATION_EXPOSURE)
             .wstg("WSTG-SESS-10")
             .location(loc)
             .evidence(format!("pii_claim_keys=[{joined}]"))
@@ -417,6 +429,23 @@ pub fn audit_jwt(
     }
 
     Ok(JwtAuditResult { decoded, findings })
+}
+
+/// Audits a heuristically extracted JWT candidate, silently ignoring strings
+/// that fail Base64URL/JSON decoding as non-JWT false positives.
+pub(crate) fn audit_jwt_candidate(token: &str, location: &str, findings: &mut Vec<Finding>) {
+    match audit_jwt(token, Some(location), None) {
+        Ok(result) => findings.extend(result.findings),
+        Err(OwaspError::InvalidJwt(_) | OwaspError::Json { .. }) => {
+            // Heuristic text matches can resemble 3-segment tokens without being valid JWTs.
+        }
+        Err(other) => {
+            debug_assert!(
+                false,
+                "audit_jwt only fails on decode errors; unexpected error: {other}"
+            );
+        }
+    }
 }
 
 fn collect_sensitive_claim_keys(
@@ -463,9 +492,11 @@ fn collect_sensitive_claim_keys(
 pub fn find_jwts_in_text(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let bytes = text.as_bytes();
+    let prefix_len = JWT_HEADER_PREFIX.len();
     let mut i = 0;
-    while i + 3 < bytes.len() {
-        if &bytes[i..i + 3] == b"eyJ" && (i == 0 || !is_jwt_char(bytes[i - 1])) {
+    while i + prefix_len < bytes.len() {
+        if &bytes[i..i + prefix_len] == JWT_HEADER_PREFIX && (i == 0 || !is_jwt_char(bytes[i - 1]))
+        {
             let mut end = i;
             let mut dots = 0_usize;
             while end < bytes.len() && (is_jwt_char(bytes[end]) || bytes[end] == b'.') {
@@ -480,9 +511,10 @@ pub fn find_jwts_in_text(text: &str) -> Vec<String> {
             let candidate = &text[i..end];
             if candidate.matches('.').count() == 2 {
                 let mut parts = candidate.split('.');
-                if let (Some(h), Some(p), Some(_)) = (parts.next(), parts.next(), parts.next())
-                    && h.len() >= 8
-                    && p.starts_with("eyJ")
+                if let (Some(header_seg), Some(payload_seg), Some(_)) =
+                    (parts.next(), parts.next(), parts.next())
+                    && header_seg.len() >= MIN_JWT_HEADER_LEN
+                    && payload_seg.starts_with("eyJ")
                     && !found.iter().any(|existing| existing == candidate)
                 {
                     found.push(candidate.to_owned());
@@ -496,8 +528,8 @@ pub fn find_jwts_in_text(text: &str) -> Vec<String> {
     found
 }
 
-const fn is_jwt_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'='
+const fn is_jwt_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'='
 }
 
 /// Decodes RFC 4648 Base64URL (padded or unpadded) into bytes.
@@ -506,35 +538,36 @@ fn decode_base64url(input: &str) -> Result<Vec<u8>> {
     if stripped.is_empty() {
         return Err(OwaspError::InvalidJwt("empty Base64URL segment".to_owned()));
     }
-    if stripped.len() % 4 == 1 {
+    if stripped.len() % BASE64_QUANTUM_CHARS == 1 {
         return Err(OwaspError::InvalidJwt(
             "invalid Base64URL segment length".to_owned(),
         ));
     }
 
-    let mut out = Vec::with_capacity((stripped.len() * 3) / 4);
+    let mut out =
+        Vec::with_capacity((stripped.len() * BASE64_QUANTUM_BYTES) / BASE64_QUANTUM_CHARS);
     let mut buf: u32 = 0;
     let mut bits: u8 = 0;
 
-    for b in stripped.bytes() {
-        let val = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
+    for byte in stripped.bytes() {
+        let val = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + BASE64_LOWER_OFFSET,
+            b'0'..=b'9' => byte - b'0' + BASE64_DIGIT_OFFSET,
+            b'-' => BASE64_DASH_VALUE,
+            b'_' => BASE64_UNDERSCORE_VALUE,
             _ => {
                 return Err(OwaspError::InvalidJwt(format!(
                     "invalid Base64URL byte `{}`",
-                    char::from(b)
+                    char::from(byte)
                 )));
             }
         };
-        buf = (buf << 6) | u32::from(val);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xFF) as u8);
+        buf = (buf << BASE64_BITS_PER_CHAR) | u32::from(val);
+        bits += BASE64_BITS_PER_CHAR;
+        if bits >= BITS_PER_BYTE {
+            bits -= BITS_PER_BYTE;
+            out.push(((buf >> bits) & BYTE_MASK) as u8);
         }
     }
     Ok(out)

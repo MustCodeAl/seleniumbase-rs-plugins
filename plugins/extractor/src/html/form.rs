@@ -52,15 +52,15 @@ impl FormData {
         let mut fields = BTreeMap::new();
 
         if let Value::Object(map) = json_val {
-            for (k, v) in map {
-                let str_val = match v {
-                    Value::String(s) => s,
-                    Value::Bool(b) => b.to_string(),
-                    Value::Number(n) => n.to_string(),
+            for (key, val) in map {
+                let str_val = match val {
+                    Value::String(text) => text,
+                    Value::Bool(flag) => flag.to_string(),
+                    Value::Number(num) => num.to_string(),
                     Value::Null => String::new(),
                     other => other.to_string(),
                 };
-                fields.insert(k, str_val);
+                fields.insert(key, str_val);
             }
         }
 

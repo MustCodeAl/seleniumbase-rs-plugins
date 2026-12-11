@@ -8,6 +8,15 @@ use waf::{akamai, aws_waf, cloudflare, imperva};
 
 use crate::types::BotProtectionResult;
 
+pub(crate) const CONFIDENCE_DEFINITIVE: u8 = 100;
+pub(crate) const CONFIDENCE_HIGH: u8 = 95;
+pub(crate) const CONFIDENCE_STRONG: u8 = 90;
+pub(crate) const CONFIDENCE_MEDIUM: u8 = 85;
+pub(crate) const CONFIDENCE_MODERATE: u8 = 80;
+pub(crate) const CONFIDENCE_LOW: u8 = 70;
+pub(crate) const HTTP_STATUS_FORBIDDEN: u16 = 403;
+pub(crate) const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
+
 /// Evaluates all detection rules against the provided context.
 pub(crate) fn evaluate_rules(ctx: &DetectionContext<'_>) -> Vec<BotProtectionResult> {
     let mut results = Vec::new();

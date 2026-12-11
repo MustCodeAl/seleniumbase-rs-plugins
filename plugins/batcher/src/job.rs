@@ -228,9 +228,9 @@ pub(crate) fn origin(url: &str) -> Result<String> {
     }
     let lower = url.to_ascii_lowercase();
     let scheme_len = if lower.starts_with("https://") {
-        8
+        "https://".len()
     } else if lower.starts_with("http://") {
-        7
+        "http://".len()
     } else {
         return Err(bad("is not an http or https address"));
     };
@@ -288,12 +288,12 @@ mod tests {
 
     #[test]
     fn a_job_has_one_name_whatever_the_order_of_its_keys() {
-        let a = json!({ "url": "https://a.test/", "extract": { "x": 1, "y": [1, 2] } });
-        let b = json!({ "extract": { "y": [1, 2], "x": 1 }, "url": "https://a.test/" });
-        assert_eq!(job_key("fetcher", &a), job_key("fetcher", &b));
-        assert_eq!(job_key("fetcher", &a).len(), 32);
+        let first = json!({ "url": "https://a.test/", "extract": { "x": 1, "y": [1, 2] } });
+        let second = json!({ "extract": { "y": [1, 2], "x": 1 }, "url": "https://a.test/" });
+        assert_eq!(job_key("fetcher", &first), job_key("fetcher", &second));
+        assert_eq!(job_key("fetcher", &first).len(), 32);
         assert!(
-            job_key("fetcher", &a)
+            job_key("fetcher", &first)
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
         );
@@ -314,9 +314,9 @@ mod tests {
             job_key("fetcher", &json!("https://a.test/1")),
             job_key("fetchera", &json!({ "url": "https://a.test/1" })),
         ];
-        for (i, a) in keys.iter().enumerate() {
-            for b in &keys[i + 1..] {
-                assert_ne!(a, b);
+        for (idx, left) in keys.iter().enumerate() {
+            for right in &keys[idx + 1..] {
+                assert_ne!(left, right);
             }
         }
         // The text of a job does not leak into its name.

@@ -10,6 +10,8 @@
 /// The most redirects plugins may apply to one navigation.
 pub const MAX_REDIRECTS: usize = 5;
 
+const HTTP_CLIENT_ERROR_MIN: u16 = 400;
+
 /// Who started a navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -101,7 +103,10 @@ impl NavOutcome {
     /// Whether the page loaded: no error, and a status below 400 when known.
     #[must_use]
     pub fn ok(&self) -> bool {
-        self.error.is_none() && self.status.is_none_or(|status| status < 400)
+        self.error.is_none()
+            && self
+                .status
+                .is_none_or(|status| status < HTTP_CLIENT_ERROR_MIN)
     }
 }
 

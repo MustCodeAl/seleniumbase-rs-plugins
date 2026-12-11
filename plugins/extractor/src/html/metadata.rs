@@ -114,28 +114,24 @@ impl PageMetadata {
             }
         }
 
-        // HTML lang attribute
         if let Some(html_elem) = document.select(&HTML_LANG_SEL).next()
             && let Some(lang) = html_elem.value().attr("lang")
         {
             meta.language = Some(lang.trim().to_string());
         }
 
-        // Canonical link
         if let Some(canon_elem) = document.select(&CANONICAL_SEL).next()
             && let Some(href) = canon_elem.value().attr("href")
         {
             meta.canonical_url = Some(href.trim().to_string());
         }
 
-        // Favicon link
         if let Some(icon_elem) = document.select(&FAVICON_SEL).next()
             && let Some(href) = icon_elem.value().attr("href")
         {
             meta.favicon = Some(href.trim().to_string());
         }
 
-        // Meta tags
         for element in document.select(&META_SEL) {
             let val = element.value();
 
@@ -149,9 +145,9 @@ impl PageMetadata {
                 .or_else(|| val.attr("http-equiv"));
             let content = val.attr("content");
 
-            if let (Some(k), Some(c)) = (key, content) {
-                let k_lower = k.trim().to_ascii_lowercase();
-                let content_trimmed = c.trim().to_string();
+            if let (Some(raw_key), Some(raw_content)) = (key, content) {
+                let k_lower = raw_key.trim().to_ascii_lowercase();
+                let content_trimmed = raw_content.trim().to_string();
 
                 match k_lower.as_str() {
                     "description" => meta.description = Some(content_trimmed.clone()),
@@ -181,7 +177,8 @@ impl PageMetadata {
                     _ => {}
                 }
 
-                meta.custom.insert(k.trim().to_string(), content_trimmed);
+                meta.custom
+                    .insert(raw_key.trim().to_string(), content_trimmed);
             }
         }
 

@@ -120,7 +120,7 @@ impl OwaspAuditReport {
         let refs: BTreeSet<String> = self
             .findings
             .iter()
-            .filter_map(|f| f.wstg.clone())
+            .filter_map(|finding| finding.wstg.clone())
             .collect();
         refs.into_iter().collect()
     }
@@ -129,8 +129,8 @@ impl OwaspAuditReport {
     #[must_use]
     pub fn category_breakdown(&self) -> BTreeMap<OwaspCategory, usize> {
         let mut counts = BTreeMap::new();
-        for f in &self.findings {
-            *counts.entry(f.category).or_insert(0) += 1;
+        for finding in &self.findings {
+            *counts.entry(finding.category).or_insert(0) += 1;
         }
         counts
     }
@@ -197,33 +197,33 @@ impl OwaspAuditReport {
             return md;
         }
 
-        for (idx, f) in self.findings.iter().enumerate() {
+        for (idx, finding) in self.findings.iter().enumerate() {
             let _ = writeln!(
                 md,
                 "### {}. [{}] {} (`{}`)",
                 idx + 1,
-                f.severity.as_str().to_ascii_uppercase(),
-                f.title,
-                f.rule_id
+                finding.severity.as_str().to_ascii_uppercase(),
+                finding.title,
+                finding.rule_id
             );
-            let _ = writeln!(md, "- **OWASP Top 10:** {}", f.category);
-            if let Some(cwe) = f.cwe_code() {
+            let _ = writeln!(md, "- **OWASP Top 10:** {}", finding.category);
+            if let Some(cwe) = finding.cwe_code() {
                 let _ = writeln!(md, "- **CWE:** {cwe}");
             }
-            if let Some(wstg) = &f.wstg {
+            if let Some(wstg) = &finding.wstg {
                 let _ = writeln!(md, "- **WSTG v4.2:** {wstg}");
             }
-            if let Some(loc) = &f.location {
+            if let Some(loc) = &finding.location {
                 let _ = writeln!(md, "- **Location:** `{loc}`");
             }
-            if let Some(ev) = &f.evidence {
+            if let Some(ev) = &finding.evidence {
                 let _ = writeln!(md, "- **Evidence:** `{ev}`");
             }
-            if !f.description.is_empty() {
-                let _ = writeln!(md, "- **Description:** {}", f.description);
+            if !finding.description.is_empty() {
+                let _ = writeln!(md, "- **Description:** {}", finding.description);
             }
-            if !f.remediation.is_empty() {
-                let _ = writeln!(md, "- **Remediation:** {}", f.remediation);
+            if !finding.remediation.is_empty() {
+                let _ = writeln!(md, "- **Remediation:** {}", finding.remediation);
             }
             let _ = writeln!(md);
         }
@@ -275,9 +275,9 @@ impl OwaspAuditReport {
                 if let Some(wstg) = &finding.wstg {
                     tags.push(wstg.clone());
                 }
-                for t in &finding.tags {
-                    if !tags.contains(t) {
-                        tags.push(t.clone());
+                for tag in &finding.tags {
+                    if !tags.contains(tag) {
+                        tags.push(tag.clone());
                     }
                 }
                 let short_desc = finding.title.clone();
@@ -418,37 +418,47 @@ impl OwaspAuditReport {
     }
 }
 
+const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
+
 fn deduplicate_findings(findings: &mut Vec<Finding>) {
     let mut seen: BTreeSet<(String, Option<String>, Option<String>)> = BTreeSet::new();
-    findings.retain(|f| {
-        let key = (f.rule_id.clone(), f.location.clone(), f.evidence.clone());
+    findings.retain(|finding| {
+        let key = (
+            finding.rule_id.clone(),
+            finding.location.clone(),
+            finding.evidence.clone(),
+        );
         seen.insert(key)
     });
 }
 
 fn sort_findings(findings: &mut [Finding]) {
-    findings.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
-            .then_with(|| a.location.cmp(&b.location))
-            .then_with(|| a.evidence.cmp(&b.evidence))
+    findings.sort_by(|left, right| {
+        right
+            .severity
+            .cmp(&left.severity)
+            .then_with(|| left.rule_id.cmp(&right.rule_id))
+            .then_with(|| left.location.cmp(&right.location))
+            .then_with(|| left.evidence.cmp(&right.evidence))
     });
 }
 
 fn build_category_counts(findings: &[Finding]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    for f in findings {
-        *counts.entry(f.category.code().to_owned()).or_insert(0) += 1;
+    for finding in findings {
+        *counts
+            .entry(finding.category.code().to_owned())
+            .or_insert(0) += 1;
     }
     counts
 }
 
 fn fnv1a_hex(input: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut hash: u64 = FNV1A_OFFSET_BASIS;
     for byte in input.as_bytes() {
         hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
     }
     format!("{hash:016x}")
 }
@@ -456,5 +466,7 @@ fn fnv1a_hex(input: &str) -> String {
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }

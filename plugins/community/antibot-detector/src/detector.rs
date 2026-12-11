@@ -54,13 +54,7 @@ impl AntibotDetector {
     /// assert_eq!(results[0].provider, BotProtectionKind::DataDome);
     /// ```
     pub fn detect(&self, page: &Page) -> Result<Vec<BotProtectionResult>, DetectionError> {
-        let ctx = DetectionContext::new(
-            &page.html,
-            &page.cookies,
-            &page.headers,
-            page.status_code,
-            page.url.as_deref(),
-        );
+        let ctx = DetectionContext::new(&page.html, &page.cookies, &page.headers, page.status_code);
         Ok(evaluate_rules(&ctx))
     }
 
@@ -80,7 +74,7 @@ impl AntibotDetector {
     #[must_use]
     pub fn detect_html(&self, html: &str, cookies: &[Cookie]) -> Vec<BotProtectionResult> {
         let empty_headers = HashMap::new();
-        let ctx = DetectionContext::new(html, cookies, &empty_headers, None, None);
+        let ctx = DetectionContext::new(html, cookies, &empty_headers, None);
         evaluate_rules(&ctx)
     }
 

@@ -102,8 +102,8 @@ impl fmt::Display for ScenarioKind {
 impl FromStr for ScenarioKind {
     type Err = DatasetError;
 
-    fn from_str(s: &str) -> Result<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
+    fn from_str(text: &str) -> Result<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
             "target_approach_click" | "targetapproachclick" => Ok(Self::TargetApproachClick),
             "form_entry" | "formentry" => Ok(Self::FormEntry),
             "article_reading_scroll" | "articlereadingscroll" => Ok(Self::ArticleReadingScroll),
@@ -111,7 +111,7 @@ impl FromStr for ScenarioKind {
             "checkout_flow" | "checkoutflow" => Ok(Self::CheckoutFlow),
             _ => Err(DatasetError::Parse {
                 kind: "ScenarioKind",
-                value: s.to_owned(),
+                value: text.to_owned(),
             }),
         }
     }
@@ -143,11 +143,273 @@ struct ScenarioPlan {
     steps: Vec<PlanStep>,
 }
 
-fn rect_in_viewport(vw: f64, vh: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> Rect {
-    let width = (vw * rw).clamp(24.0, (vw - 32.0).max(24.0));
-    let height = (vh * rh).clamp(20.0, (vh - 32.0).max(20.0));
-    let x = (vw * rx).clamp(16.0, (vw - width - 16.0).max(16.0));
-    let y = (vh * ry).clamp(16.0, (vh - height - 16.0).max(16.0));
+struct RelativeRect {
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+}
+
+struct TargetApproachSpec {
+    direction_chance: f64,
+    left_start_x: (f64, f64),
+    right_start_x: (f64, f64),
+    start_y: (f64, f64),
+    right_target_x: (f64, f64),
+    left_target_x: (f64, f64),
+    target_y: (f64, f64),
+    target_w: (f64, f64),
+    target_h: (f64, f64),
+}
+
+struct ArticleScrollSpec {
+    start_x: (f64, f64),
+    start_y: (f64, f64),
+    four_chunk_chance: f64,
+    short_chunks: usize,
+    long_chunks: usize,
+    hover_rect: RelativeRect,
+    chunk_words: (f64, f64),
+    scroll_down_px: (f64, f64),
+    backtrack_chance: f64,
+    backtrack_px: (f64, f64),
+    closing_words: (f64, f64),
+}
+
+struct SearchBrowseSpec {
+    start_x: (f64, f64),
+    start_y: (f64, f64),
+    search_box: RelativeRect,
+    result_rx: f64,
+    result_ry: (f64, f64),
+    result_rw: f64,
+    result_rh: (f64, f64),
+    preview_words: (f64, f64),
+    scroll_px: (f64, f64),
+    result_words: (f64, f64),
+}
+
+struct CheckoutSpec {
+    start_x: (f64, f64),
+    start_y: (f64, f64),
+    add_cart: RelativeRect,
+    promo_field: RelativeRect,
+    note_field: RelativeRect,
+    place_order: RelativeRect,
+    cart_read_words: (f64, f64),
+    scroll_px: (f64, f64),
+}
+
+struct HumanTimingSpec {
+    distraction_scale: f64,
+    distraction_mean_ms: f64,
+    distraction_sigma_ms: f64,
+    distraction_bounds_ms: (f64, f64),
+    key_dwell_mean_ms: f64,
+    key_dwell_sigma_ms: f64,
+    key_dwell_bounds_ms: (f64, f64),
+    enter_wait_mean_ms: f64,
+    enter_wait_sigma_ms: f64,
+    enter_wait_bounds_ms: (f64, f64),
+    enter_dwell_mean_ms: f64,
+    enter_dwell_sigma_ms: f64,
+    enter_dwell_bounds_ms: (f64, f64),
+    min_scroll_pace: f64,
+    min_reading_wpm: f64,
+    reading_jitter: (f64, f64),
+    reading_bounds_ms: (f64, f64),
+    click_settle_ms: (f64, f64),
+}
+
+struct LinearBaselineSpec {
+    pointer_speed_px_s: f64,
+    min_pointer_speed_px_s: f64,
+    type_initial_pause_ms: f64,
+    key_wait_ms: f64,
+    key_dwell_ms: f64,
+    scroll_notch_px: f64,
+    scroll_wait_ms: f64,
+    read_ms_per_word: f64,
+    read_bounds_ms: (f64, f64),
+    frame_step_ms: f64,
+    click_settle_ms: f64,
+    click_dwell_ms: f64,
+}
+
+const PLAN_RNG_XOR_SALT: u64 = 0xA24B_AED4_963E_E407;
+const APPROACH_RNG_XOR_SALT: u64 = 0xD1B5_4A32_D192_ED03;
+const SIMULATE_RNG_XOR_SALT: u64 = 0x94D0_49BB_1331_11EB;
+const MIN_VIEWPORT_WIDTH_PX: f64 = 320.0;
+const MIN_VIEWPORT_HEIGHT_PX: f64 = 480.0;
+const MIN_TARGET_WIDTH_PX: f64 = 24.0;
+const MIN_TARGET_HEIGHT_PX: f64 = 20.0;
+const VIEWPORT_MARGIN_PX: f64 = 16.0;
+const VIEWPORT_INSET_PX: f64 = 32.0;
+const MIN_RECORDED_TARGET_WIDTH_PX: f64 = 4.0;
+const CENTER_FACTOR: f64 = 0.5;
+const MS_PER_SEC: f64 = 1000.0;
+const MS_PER_MINUTE: f64 = 60_000.0;
+
+const TARGET_APPROACH_SPEC: TargetApproachSpec = TargetApproachSpec {
+    direction_chance: 0.5,
+    left_start_x: (0.10, 0.28),
+    right_start_x: (0.72, 0.90),
+    start_y: (0.20, 0.80),
+    right_target_x: (0.58, 0.82),
+    left_target_x: (0.08, 0.30),
+    target_y: (0.18, 0.76),
+    target_w: (0.08, 0.16),
+    target_h: (0.05, 0.08),
+};
+
+const FORM_START_X: (f64, f64) = (0.20, 0.80);
+const FORM_START_Y: (f64, f64) = (0.10, 0.25);
+const FORM_NAME_FIELD: RelativeRect = RelativeRect {
+    rx: 0.22,
+    ry: 0.24,
+    rw: 0.50,
+    rh: 0.055,
+};
+const FORM_EMAIL_FIELD: RelativeRect = RelativeRect {
+    rx: 0.22,
+    ry: 0.36,
+    rw: 0.50,
+    rh: 0.055,
+};
+const FORM_NOTE_FIELD: RelativeRect = RelativeRect {
+    rx: 0.22,
+    ry: 0.49,
+    rw: 0.52,
+    rh: 0.13,
+};
+const FORM_SUBMIT_BUTTON: RelativeRect = RelativeRect {
+    rx: 0.36,
+    ry: 0.70,
+    rw: 0.22,
+    rh: 0.06,
+};
+
+const ARTICLE_SCROLL_SPEC: ArticleScrollSpec = ArticleScrollSpec {
+    start_x: (0.35, 0.65),
+    start_y: (0.25, 0.45),
+    four_chunk_chance: 0.5,
+    short_chunks: 4,
+    long_chunks: 5,
+    hover_rect: RelativeRect {
+        rx: 0.30,
+        ry: 0.35,
+        rw: 0.40,
+        rh: 0.20,
+    },
+    chunk_words: (24.0, 62.0),
+    scroll_down_px: (360.0, 760.0),
+    backtrack_chance: 0.4,
+    backtrack_px: (120.0, 220.0),
+    closing_words: (16.0, 35.0),
+};
+
+const SEARCH_BROWSE_SPEC: SearchBrowseSpec = SearchBrowseSpec {
+    start_x: (0.15, 0.85),
+    start_y: (0.40, 0.80),
+    search_box: RelativeRect {
+        rx: 0.20,
+        ry: 0.14,
+        rw: 0.56,
+        rh: 0.06,
+    },
+    result_rx: 0.18,
+    result_ry: (0.36, 0.66),
+    result_rw: 0.55,
+    result_rh: (0.08, 0.12),
+    preview_words: (12.0, 24.0),
+    scroll_px: (320.0, 680.0),
+    result_words: (18.0, 42.0),
+};
+
+const CHECKOUT_SPEC: CheckoutSpec = CheckoutSpec {
+    start_x: (0.12, 0.45),
+    start_y: (0.20, 0.45),
+    add_cart: RelativeRect {
+        rx: 0.60,
+        ry: 0.34,
+        rw: 0.24,
+        rh: 0.065,
+    },
+    promo_field: RelativeRect {
+        rx: 0.22,
+        ry: 0.44,
+        rw: 0.35,
+        rh: 0.055,
+    },
+    note_field: RelativeRect {
+        rx: 0.22,
+        ry: 0.56,
+        rw: 0.48,
+        rh: 0.08,
+    },
+    place_order: RelativeRect {
+        rx: 0.56,
+        ry: 0.74,
+        rw: 0.26,
+        rh: 0.07,
+    },
+    cart_read_words: (8.0, 18.0),
+    scroll_px: (280.0, 520.0),
+};
+
+const HUMAN_TIMING: HumanTimingSpec = HumanTimingSpec {
+    distraction_scale: 0.45,
+    distraction_mean_ms: 900.0,
+    distraction_sigma_ms: 260.0,
+    distraction_bounds_ms: (350.0, 2400.0),
+    key_dwell_mean_ms: 82.0,
+    key_dwell_sigma_ms: 22.0,
+    key_dwell_bounds_ms: (28.0, 180.0),
+    enter_wait_mean_ms: 190.0,
+    enter_wait_sigma_ms: 55.0,
+    enter_wait_bounds_ms: (80.0, 420.0),
+    enter_dwell_mean_ms: 75.0,
+    enter_dwell_sigma_ms: 18.0,
+    enter_dwell_bounds_ms: (30.0, 150.0),
+    min_scroll_pace: 0.2,
+    min_reading_wpm: 40.0,
+    reading_jitter: (0.75, 1.30),
+    reading_bounds_ms: (300.0, 5000.0),
+    click_settle_ms: (8.0, 35.0),
+};
+
+const LINEAR_BASELINE: LinearBaselineSpec = LinearBaselineSpec {
+    pointer_speed_px_s: 750.0,
+    min_pointer_speed_px_s: 50.0,
+    type_initial_pause_ms: 100.0,
+    key_wait_ms: 110.0,
+    key_dwell_ms: 40.0,
+    scroll_notch_px: 100.0,
+    scroll_wait_ms: 50.0,
+    read_ms_per_word: 12.0,
+    read_bounds_ms: (250.0, 1200.0),
+    frame_step_ms: 12.0,
+    click_settle_ms: 10.0,
+    click_dwell_ms: 50.0,
+};
+
+fn rect_in_viewport(vw: f64, vh: f64, rel: RelativeRect) -> Rect {
+    let width = (vw * rel.rw).clamp(
+        MIN_TARGET_WIDTH_PX,
+        (vw - VIEWPORT_INSET_PX).max(MIN_TARGET_WIDTH_PX),
+    );
+    let height = (vh * rel.rh).clamp(
+        MIN_TARGET_HEIGHT_PX,
+        (vh - VIEWPORT_INSET_PX).max(MIN_TARGET_HEIGHT_PX),
+    );
+    let x = (vw * rel.rx).clamp(
+        VIEWPORT_MARGIN_PX,
+        (vw - width - VIEWPORT_MARGIN_PX).max(VIEWPORT_MARGIN_PX),
+    );
+    let y = (vh * rel.ry).clamp(
+        VIEWPORT_MARGIN_PX,
+        (vh - height - VIEWPORT_MARGIN_PX).max(VIEWPORT_MARGIN_PX),
+    );
     Rect {
         x,
         y,
@@ -157,30 +419,62 @@ fn rect_in_viewport(vw: f64, vh: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> Rec
 }
 
 fn build_plan(scenario: ScenarioKind, viewport: (f64, f64), seed: u64) -> ScenarioPlan {
-    let mut rng = Rng::new(seed ^ 0xA24B_AED4_963E_E407);
-    let (vw, vh) = (viewport.0.max(320.0), viewport.1.max(480.0));
+    let mut rng = Rng::new(seed ^ PLAN_RNG_XOR_SALT);
+    let (vw, vh) = (
+        viewport.0.max(MIN_VIEWPORT_WIDTH_PX),
+        viewport.1.max(MIN_VIEWPORT_HEIGHT_PX),
+    );
 
     match scenario {
         ScenarioKind::TargetApproachClick => {
-            let left_to_right = rng.chance(0.5);
+            let left_to_right = rng.chance(TARGET_APPROACH_SPEC.direction_chance);
             let start_x = if left_to_right {
-                vw * rng.range(0.10, 0.28)
+                vw * rng.range(
+                    TARGET_APPROACH_SPEC.left_start_x.0,
+                    TARGET_APPROACH_SPEC.left_start_x.1,
+                )
             } else {
-                vw * rng.range(0.72, 0.90)
+                vw * rng.range(
+                    TARGET_APPROACH_SPEC.right_start_x.0,
+                    TARGET_APPROACH_SPEC.right_start_x.1,
+                )
             };
-            let start = Point::new(start_x, vh * rng.range(0.20, 0.80));
+            let start = Point::new(
+                start_x,
+                vh * rng.range(
+                    TARGET_APPROACH_SPEC.start_y.0,
+                    TARGET_APPROACH_SPEC.start_y.1,
+                ),
+            );
             let target_rx = if left_to_right {
-                rng.range(0.58, 0.82)
+                rng.range(
+                    TARGET_APPROACH_SPEC.right_target_x.0,
+                    TARGET_APPROACH_SPEC.right_target_x.1,
+                )
             } else {
-                rng.range(0.08, 0.30)
+                rng.range(
+                    TARGET_APPROACH_SPEC.left_target_x.0,
+                    TARGET_APPROACH_SPEC.left_target_x.1,
+                )
             };
             let target = rect_in_viewport(
                 vw,
                 vh,
-                target_rx,
-                rng.range(0.18, 0.76),
-                rng.range(0.08, 0.16),
-                rng.range(0.05, 0.08),
+                RelativeRect {
+                    rx: target_rx,
+                    ry: rng.range(
+                        TARGET_APPROACH_SPEC.target_y.0,
+                        TARGET_APPROACH_SPEC.target_y.1,
+                    ),
+                    rw: rng.range(
+                        TARGET_APPROACH_SPEC.target_w.0,
+                        TARGET_APPROACH_SPEC.target_w.1,
+                    ),
+                    rh: rng.range(
+                        TARGET_APPROACH_SPEC.target_h.0,
+                        TARGET_APPROACH_SPEC.target_h.1,
+                    ),
+                },
             );
             ScenarioPlan {
                 start,
@@ -188,15 +482,18 @@ fn build_plan(scenario: ScenarioKind, viewport: (f64, f64), seed: u64) -> Scenar
             }
         }
         ScenarioKind::FormEntry => {
-            let start = Point::new(vw * rng.range(0.20, 0.80), vh * rng.range(0.10, 0.25));
+            let start = Point::new(
+                vw * rng.range(FORM_START_X.0, FORM_START_X.1),
+                vh * rng.range(FORM_START_Y.0, FORM_START_Y.1),
+            );
             let name = (*rng.pick(&FULL_NAMES)).to_owned();
             let email = (*rng.pick(&EMAILS)).to_owned();
             let note = (*rng.pick(&DELIVERY_NOTES)).to_owned();
 
-            let f1 = rect_in_viewport(vw, vh, 0.22, 0.24, 0.50, 0.055);
-            let f2 = rect_in_viewport(vw, vh, 0.22, 0.36, 0.50, 0.055);
-            let f3 = rect_in_viewport(vw, vh, 0.22, 0.49, 0.52, 0.13);
-            let submit = rect_in_viewport(vw, vh, 0.36, 0.70, 0.22, 0.06);
+            let f1 = rect_in_viewport(vw, vh, FORM_NAME_FIELD);
+            let f2 = rect_in_viewport(vw, vh, FORM_EMAIL_FIELD);
+            let f3 = rect_in_viewport(vw, vh, FORM_NOTE_FIELD);
+            let submit = rect_in_viewport(vw, vh, FORM_SUBMIT_BUTTON);
 
             ScenarioPlan {
                 start,
@@ -221,39 +518,69 @@ fn build_plan(scenario: ScenarioKind, viewport: (f64, f64), seed: u64) -> Scenar
             }
         }
         ScenarioKind::ArticleReadingScroll => {
-            let start = Point::new(vw * rng.range(0.35, 0.65), vh * rng.range(0.25, 0.45));
-            let chunks = if rng.chance(0.5) { 4 } else { 5 };
+            let start = Point::new(
+                vw * rng.range(ARTICLE_SCROLL_SPEC.start_x.0, ARTICLE_SCROLL_SPEC.start_x.1),
+                vh * rng.range(ARTICLE_SCROLL_SPEC.start_y.0, ARTICLE_SCROLL_SPEC.start_y.1),
+            );
+            let chunks = if rng.chance(ARTICLE_SCROLL_SPEC.four_chunk_chance) {
+                ARTICLE_SCROLL_SPEC.short_chunks
+            } else {
+                ARTICLE_SCROLL_SPEC.long_chunks
+            };
             let mut steps = vec![PlanStep::MoveHover {
-                target: rect_in_viewport(vw, vh, 0.30, 0.35, 0.40, 0.20),
+                target: rect_in_viewport(vw, vh, ARTICLE_SCROLL_SPEC.hover_rect),
             }];
             for idx in 0..chunks {
                 steps.push(PlanStep::Read {
-                    words: rng.range(24.0, 62.0),
+                    words: rng.range(
+                        ARTICLE_SCROLL_SPEC.chunk_words.0,
+                        ARTICLE_SCROLL_SPEC.chunk_words.1,
+                    ),
                 });
-                let down = rng.range(360.0, 760.0);
+                let down = rng.range(
+                    ARTICLE_SCROLL_SPEC.scroll_down_px.0,
+                    ARTICLE_SCROLL_SPEC.scroll_down_px.1,
+                );
                 steps.push(PlanStep::Scroll { dy: down });
-                if idx == 1 && rng.chance(0.4) {
+                if idx == 1 && rng.chance(ARTICLE_SCROLL_SPEC.backtrack_chance) {
                     steps.push(PlanStep::Scroll {
-                        dy: -rng.range(120.0, 220.0),
+                        dy: -rng.range(
+                            ARTICLE_SCROLL_SPEC.backtrack_px.0,
+                            ARTICLE_SCROLL_SPEC.backtrack_px.1,
+                        ),
                     });
                 }
             }
             steps.push(PlanStep::Read {
-                words: rng.range(16.0, 35.0),
+                words: rng.range(
+                    ARTICLE_SCROLL_SPEC.closing_words.0,
+                    ARTICLE_SCROLL_SPEC.closing_words.1,
+                ),
             });
             ScenarioPlan { start, steps }
         }
         ScenarioKind::SearchAndBrowse => {
-            let start = Point::new(vw * rng.range(0.15, 0.85), vh * rng.range(0.40, 0.80));
+            let start = Point::new(
+                vw * rng.range(SEARCH_BROWSE_SPEC.start_x.0, SEARCH_BROWSE_SPEC.start_x.1),
+                vh * rng.range(SEARCH_BROWSE_SPEC.start_y.0, SEARCH_BROWSE_SPEC.start_y.1),
+            );
             let query = (*rng.pick(&SEARCH_QUERIES)).to_owned();
-            let search_box = rect_in_viewport(vw, vh, 0.20, 0.14, 0.56, 0.06);
+            let search_box = rect_in_viewport(vw, vh, SEARCH_BROWSE_SPEC.search_box);
             let result_card = rect_in_viewport(
                 vw,
                 vh,
-                0.18,
-                rng.range(0.36, 0.66),
-                0.55,
-                rng.range(0.08, 0.12),
+                RelativeRect {
+                    rx: SEARCH_BROWSE_SPEC.result_rx,
+                    ry: rng.range(
+                        SEARCH_BROWSE_SPEC.result_ry.0,
+                        SEARCH_BROWSE_SPEC.result_ry.1,
+                    ),
+                    rw: SEARCH_BROWSE_SPEC.result_rw,
+                    rh: rng.range(
+                        SEARCH_BROWSE_SPEC.result_rh.0,
+                        SEARCH_BROWSE_SPEC.result_rh.1,
+                    ),
+                },
             );
             ScenarioPlan {
                 start,
@@ -264,26 +591,38 @@ fn build_plan(scenario: ScenarioKind, viewport: (f64, f64), seed: u64) -> Scenar
                         submit_enter: true,
                     },
                     PlanStep::Read {
-                        words: rng.range(12.0, 24.0),
+                        words: rng.range(
+                            SEARCH_BROWSE_SPEC.preview_words.0,
+                            SEARCH_BROWSE_SPEC.preview_words.1,
+                        ),
                     },
                     PlanStep::Scroll {
-                        dy: rng.range(320.0, 680.0),
+                        dy: rng.range(
+                            SEARCH_BROWSE_SPEC.scroll_px.0,
+                            SEARCH_BROWSE_SPEC.scroll_px.1,
+                        ),
                     },
                     PlanStep::MoveAndClick {
                         target: result_card,
                     },
                     PlanStep::Read {
-                        words: rng.range(18.0, 42.0),
+                        words: rng.range(
+                            SEARCH_BROWSE_SPEC.result_words.0,
+                            SEARCH_BROWSE_SPEC.result_words.1,
+                        ),
                     },
                 ],
             }
         }
         ScenarioKind::CheckoutFlow => {
-            let start = Point::new(vw * rng.range(0.12, 0.45), vh * rng.range(0.20, 0.45));
-            let add_cart = rect_in_viewport(vw, vh, 0.60, 0.34, 0.24, 0.065);
-            let promo_field = rect_in_viewport(vw, vh, 0.22, 0.44, 0.35, 0.055);
-            let note_field = rect_in_viewport(vw, vh, 0.22, 0.56, 0.48, 0.08);
-            let place_order = rect_in_viewport(vw, vh, 0.56, 0.74, 0.26, 0.07);
+            let start = Point::new(
+                vw * rng.range(CHECKOUT_SPEC.start_x.0, CHECKOUT_SPEC.start_x.1),
+                vh * rng.range(CHECKOUT_SPEC.start_y.0, CHECKOUT_SPEC.start_y.1),
+            );
+            let add_cart = rect_in_viewport(vw, vh, CHECKOUT_SPEC.add_cart);
+            let promo_field = rect_in_viewport(vw, vh, CHECKOUT_SPEC.promo_field);
+            let note_field = rect_in_viewport(vw, vh, CHECKOUT_SPEC.note_field);
+            let place_order = rect_in_viewport(vw, vh, CHECKOUT_SPEC.place_order);
             let promo = (*rng.pick(&PROMO_CODES)).to_owned();
             let note = (*rng.pick(&DELIVERY_NOTES)).to_owned();
 
@@ -292,10 +631,13 @@ fn build_plan(scenario: ScenarioKind, viewport: (f64, f64), seed: u64) -> Scenar
                 steps: vec![
                     PlanStep::MoveAndClick { target: add_cart },
                     PlanStep::Read {
-                        words: rng.range(8.0, 18.0),
+                        words: rng.range(
+                            CHECKOUT_SPEC.cart_read_words.0,
+                            CHECKOUT_SPEC.cart_read_words.1,
+                        ),
                     },
                     PlanStep::Scroll {
-                        dy: rng.range(280.0, 520.0),
+                        dy: rng.range(CHECKOUT_SPEC.scroll_px.0, CHECKOUT_SPEC.scroll_px.1),
                     },
                     PlanStep::MoveAndClick {
                         target: promo_field,
@@ -329,7 +671,7 @@ pub fn simulate_target_approach(
     target: Rect,
 ) -> Result<ScenarioOutput> {
     let mut humanizer = profile.humanizer()?;
-    let mut rng = Rng::new(profile.seed ^ 0xD1B5_4A32_D192_ED03);
+    let mut rng = Rng::new(profile.seed ^ APPROACH_RNG_XOR_SALT);
     let mut timeline = TimelineBuilder::new();
     let mut target_widths = Vec::new();
 
@@ -391,7 +733,7 @@ pub fn simulate_scenario(
 ) -> Result<ScenarioOutput> {
     let plan = build_plan(scenario, profile.viewport(), seed);
     let mut humanizer = profile.humanizer()?;
-    let mut rng = Rng::new(seed ^ 0x94D0_49BB_1331_11EB);
+    let mut rng = Rng::new(seed ^ SIMULATE_RNG_XOR_SALT);
     let mut timeline = TimelineBuilder::new();
     let mut target_widths = Vec::new();
     let mut expected_texts = Vec::new();
@@ -399,8 +741,16 @@ pub fn simulate_scenario(
     timeline.anchor_at(plan.start);
 
     for step in plan.steps {
-        if rng.chance(profile.distraction_prob * 0.45) {
-            let pause = rng.gaussian(900.0, 260.0).clamp(350.0, 2400.0);
+        if rng.chance(profile.distraction_prob * HUMAN_TIMING.distraction_scale) {
+            let pause = rng
+                .gaussian(
+                    HUMAN_TIMING.distraction_mean_ms,
+                    HUMAN_TIMING.distraction_sigma_ms,
+                )
+                .clamp(
+                    HUMAN_TIMING.distraction_bounds_ms.0,
+                    HUMAN_TIMING.distraction_bounds_ms.1,
+                );
             timeline.push_pause(pause);
         }
 
@@ -430,13 +780,20 @@ pub fn simulate_scenario(
             PlanStep::Type { text, submit_enter } => {
                 expected_texts.push(text.clone());
                 let reaction_ms =
-                    humanizer.reaction().as_secs_f64() * 1000.0 * profile.reaction_scale;
+                    humanizer.reaction().as_secs_f64() * MS_PER_SEC * profile.reaction_scale;
                 timeline.push_pause(reaction_ms);
 
                 for keystroke in humanizer.typing_plan(&text) {
-                    let wait_ms = keystroke.wait.as_secs_f64() * 1000.0;
+                    let wait_ms = keystroke.wait.as_secs_f64() * MS_PER_SEC;
                     let dwell_ms =
-                        rng.gaussian(82.0, 22.0).clamp(28.0, 180.0) * profile.dwell_scale;
+                        rng.gaussian(
+                            HUMAN_TIMING.key_dwell_mean_ms,
+                            HUMAN_TIMING.key_dwell_sigma_ms,
+                        )
+                        .clamp(
+                            HUMAN_TIMING.key_dwell_bounds_ms.0,
+                            HUMAN_TIMING.key_dwell_bounds_ms.1,
+                        ) * profile.dwell_scale;
                     let label = match keystroke.action {
                         KeyAction::Type(ch) => ch.to_string(),
                         KeyAction::Backspace => "Backspace".to_owned(),
@@ -447,23 +804,43 @@ pub fn simulate_scenario(
                     }
                 }
                 if submit_enter {
-                    let enter_wait = rng.gaussian(190.0, 55.0).clamp(80.0, 420.0);
-                    let enter_dwell = rng.gaussian(75.0, 18.0).clamp(30.0, 150.0);
+                    let enter_wait = rng
+                        .gaussian(
+                            HUMAN_TIMING.enter_wait_mean_ms,
+                            HUMAN_TIMING.enter_wait_sigma_ms,
+                        )
+                        .clamp(
+                            HUMAN_TIMING.enter_wait_bounds_ms.0,
+                            HUMAN_TIMING.enter_wait_bounds_ms.1,
+                        );
+                    let enter_dwell = rng
+                        .gaussian(
+                            HUMAN_TIMING.enter_dwell_mean_ms,
+                            HUMAN_TIMING.enter_dwell_sigma_ms,
+                        )
+                        .clamp(
+                            HUMAN_TIMING.enter_dwell_bounds_ms.0,
+                            HUMAN_TIMING.enter_dwell_bounds_ms.1,
+                        );
                     timeline.push_key("Enter".to_owned(), enter_wait, enter_dwell);
                 }
             }
             PlanStep::Scroll { dy } => {
-                let pace = profile.scroll_pace.max(0.2);
+                let pace = profile.scroll_pace.max(HUMAN_TIMING.min_scroll_pace);
                 for notch in humanizer.scroll_plan(dy) {
-                    let wait_ms = notch.wait.as_secs_f64() * 1000.0 / pace;
+                    let wait_ms = notch.wait.as_secs_f64() * MS_PER_SEC / pace;
                     timeline.push_scroll(notch.dy, wait_ms);
                 }
             }
             PlanStep::Read { words } => {
-                let wpm = profile.reading_wpm.max(40.0);
-                let base_ms = (words / wpm) * 60_000.0;
-                let jitter = rng.range(0.75, 1.30);
-                timeline.push_pause((base_ms * jitter).clamp(300.0, 5000.0));
+                let wpm = profile.reading_wpm.max(HUMAN_TIMING.min_reading_wpm);
+                let base_ms = (words / wpm) * MS_PER_MINUTE;
+                let jitter =
+                    rng.range(HUMAN_TIMING.reading_jitter.0, HUMAN_TIMING.reading_jitter.1);
+                timeline.push_pause((base_ms * jitter).clamp(
+                    HUMAN_TIMING.reading_bounds_ms.0,
+                    HUMAN_TIMING.reading_bounds_ms.1,
+                ));
             }
         }
     }
@@ -498,7 +875,7 @@ pub fn simulate_linear_baseline(
                     &mut timeline,
                     &mut target_widths,
                     target,
-                    750.0,
+                    LINEAR_BASELINE.pointer_speed_px_s,
                     PointerAction::Click,
                 );
             }
@@ -507,18 +884,26 @@ pub fn simulate_linear_baseline(
                     &mut timeline,
                     &mut target_widths,
                     target,
-                    750.0,
+                    LINEAR_BASELINE.pointer_speed_px_s,
                     PointerAction::HoverOnly,
                 );
             }
             PlanStep::Type { text, submit_enter } => {
                 expected_texts.push(text.clone());
-                timeline.push_pause(100.0);
+                timeline.push_pause(LINEAR_BASELINE.type_initial_pause_ms);
                 for ch in text.chars() {
-                    timeline.push_key(ch.to_string(), 110.0, 40.0);
+                    timeline.push_key(
+                        ch.to_string(),
+                        LINEAR_BASELINE.key_wait_ms,
+                        LINEAR_BASELINE.key_dwell_ms,
+                    );
                 }
                 if submit_enter {
-                    timeline.push_key("Enter".to_owned(), 110.0, 40.0);
+                    timeline.push_key(
+                        "Enter".to_owned(),
+                        LINEAR_BASELINE.key_wait_ms,
+                        LINEAR_BASELINE.key_dwell_ms,
+                    );
                 }
             }
             PlanStep::Scroll { dy } => {
@@ -526,13 +911,16 @@ pub fn simulate_linear_baseline(
                 let sign = dy.signum();
                 let mut done = 0.0;
                 while done < total {
-                    let step_dy = (total - done).min(100.0);
+                    let step_dy = (total - done).min(LINEAR_BASELINE.scroll_notch_px);
                     done += step_dy;
-                    timeline.push_scroll(sign * step_dy, 50.0);
+                    timeline.push_scroll(sign * step_dy, LINEAR_BASELINE.scroll_wait_ms);
                 }
             }
             PlanStep::Read { words } => {
-                let fixed_ms = (words * 12.0).clamp(250.0, 1200.0);
+                let fixed_ms = (words * LINEAR_BASELINE.read_ms_per_word).clamp(
+                    LINEAR_BASELINE.read_bounds_ms.0,
+                    LINEAR_BASELINE.read_bounds_ms.1,
+                );
                 timeline.push_pause(fixed_ms);
             }
         }
@@ -569,12 +957,15 @@ fn emit_human_move(
     let to = humanizer.target_point(target);
     let path = humanizer.mouse_path(from, to, target.width);
     for step in path {
-        timeline.push_move(step.at, step.wait.as_secs_f64() * 1000.0);
+        timeline.push_move(step.at, step.wait.as_secs_f64() * MS_PER_SEC);
     }
-    target_widths.push(target.width.max(4.0));
+    target_widths.push(target.width.max(MIN_RECORDED_TARGET_WIDTH_PX));
     if action == PointerAction::Click {
-        let settle_ms = rng.range(8.0, 35.0) * profile.dwell_scale;
-        let dwell_ms = humanizer.click_dwell().as_secs_f64() * 1000.0 * profile.dwell_scale;
+        let settle_ms = rng.range(
+            HUMAN_TIMING.click_settle_ms.0,
+            HUMAN_TIMING.click_settle_ms.1,
+        ) * profile.dwell_scale;
+        let dwell_ms = humanizer.click_dwell().as_secs_f64() * MS_PER_SEC * profile.dwell_scale;
         timeline.push_click(to, settle_ms, dwell_ms);
     } else {
         timeline.reset_stroke();
@@ -589,36 +980,40 @@ fn emit_linear_move(
     action: PointerAction,
 ) {
     let center = Point::new(
-        target.x + target.width * 0.5,
-        target.y + target.height * 0.5,
+        target.x + target.width * CENTER_FACTOR,
+        target.y + target.height * CENTER_FACTOR,
     );
     let from = timeline.cursor().unwrap_or(center);
     let distance = (center.x - from.x).hypot(center.y - from.y);
-    target_widths.push(target.width.max(4.0));
+    target_widths.push(target.width.max(MIN_RECORDED_TARGET_WIDTH_PX));
 
     if distance < 1.0 {
         timeline.push_move(center, 0.0);
     } else {
-        let speed = speed_px_s.max(50.0);
-        let total_ms = (distance / speed) * 1000.0;
+        let speed = speed_px_s.max(LINEAR_BASELINE.min_pointer_speed_px_s);
+        let total_ms = (distance / speed) * MS_PER_SEC;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let count = ((total_ms / 12.0).ceil() as usize).max(2);
+        let count = ((total_ms / LINEAR_BASELINE.frame_step_ms).ceil() as usize).max(2);
         #[allow(clippy::cast_precision_loss)]
         let dt_ms = total_ms / count as f64;
 
         for idx in 1..=count {
             #[allow(clippy::cast_precision_loss)]
-            let t = idx as f64 / count as f64;
+            let progress = idx as f64 / count as f64;
             let pt = Point::new(
-                from.x + (center.x - from.x) * t,
-                from.y + (center.y - from.y) * t,
+                from.x + (center.x - from.x) * progress,
+                from.y + (center.y - from.y) * progress,
             );
             timeline.push_move(pt, dt_ms);
         }
     }
 
     if action == PointerAction::Click {
-        timeline.push_click(center, 10.0, 50.0);
+        timeline.push_click(
+            center,
+            LINEAR_BASELINE.click_settle_ms,
+            LINEAR_BASELINE.click_dwell_ms,
+        );
     } else {
         timeline.reset_stroke();
     }

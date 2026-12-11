@@ -282,11 +282,7 @@ impl Plugin for Shield {
 
     fn metadata(&self) -> Metadata {
         use Capability::{Cdp, LaunchArgs, LaunchNetwork, LaunchPrefs, PageScript};
-        #[cfg_attr(
-            not(feature = "tor"),
-            expect(unused_mut, reason = "extended when tor feature is enabled")
-        )]
-        let mut meta = Metadata::new(Category::Privacy)
+        let meta = Metadata::new(Category::Privacy)
             .version(env!("CARGO_PKG_VERSION"))
             .summary(
                 "Privacy hardening: turns off browser telemetry, WebRTC address leaks and \
@@ -302,8 +298,8 @@ impl Plugin for Shield {
             ]);
 
         #[cfg(feature = "tor")]
-        if let Some(ref tor_plugin) = self.tor {
-            meta = meta
+        let meta = if let Some(ref tor_plugin) = self.tor {
+            let mut meta = meta
                 .capabilities([
                     Capability::LaunchProxy,
                     Capability::Contexts,
@@ -311,7 +307,10 @@ impl Plugin for Shield {
                 ])
                 .seal(Seals::PROXY | Seals::CONTEXT_PROXY | Seals::WEBRTC);
             tor_plugin.apply_cookie_read_capability(&mut meta);
-        }
+            meta
+        } else {
+            meta
+        };
         meta
     }
 

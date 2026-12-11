@@ -19,6 +19,13 @@ use thiserror::Error;
 
 /// Maximum serialized size of a single cached response entry (4 MiB).
 pub const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_TTL_SECS: u64 = 300;
+const HTTP_CACHEABLE_START: u16 = 200;
+const HTTP_CACHEABLE_END: u16 = 400;
+const FNV1A_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+const FNV1A_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+#[cfg(unix)]
+const CACHE_FILE_MODE: u32 = 0o600;
 
 /// Errors returned by [`ResponseCacheStore`].
 #[derive(Debug, Error)]
@@ -61,7 +68,7 @@ impl Default for ResponseCacheConfig {
     fn default() -> Self {
         Self {
             cache_dir: PathBuf::from("saved_cache"),
-            ttl_secs: 300,
+            ttl_secs: DEFAULT_TTL_SECS,
             url_patterns: vec!["*".to_owned()],
             max_body_bytes: MAX_CACHE_ENTRY_BYTES,
             fingerprint_bucket: None,
@@ -130,10 +137,10 @@ impl ResponseCacheStore {
         } else {
             base.to_owned()
         };
-        let Some(q) = query else {
+        let Some(query_str) = query else {
             return normalized_base;
         };
-        let mut pairs: Vec<&str> = q.split('&').filter(|p| !p.is_empty()).collect();
+        let mut pairs: Vec<&str> = query_str.split('&').filter(|p| !p.is_empty()).collect();
         pairs.sort_unstable();
         if pairs.is_empty() {
             normalized_base
@@ -379,7 +386,9 @@ impl Plugin for ResponseCache {
     }
 
     async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
-        if response.outcome != Outcome::Ok || !(200..400).contains(&response.status) {
+        if response.outcome != Outcome::Ok
+            || !(HTTP_CACHEABLE_START..HTTP_CACHEABLE_END).contains(&response.status)
+        {
             return Ok(());
         }
         let Some(bytes) = response.body else {
@@ -399,10 +408,10 @@ impl Plugin for ResponseCache {
 }
 
 fn fnv1a_128(bytes: &[u8]) -> u128 {
-    let mut hash = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
-    for &b in bytes {
-        hash ^= u128::from(b);
-        hash = hash.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    let mut hash = FNV1A_128_OFFSET_BASIS;
+    for &byte in bytes {
+        hash ^= u128::from(byte);
+        hash = hash.wrapping_mul(FNV1A_128_PRIME);
     }
     hash
 }
@@ -416,7 +425,7 @@ fn now_epoch_s() -> u64 {
 #[cfg(unix)]
 fn set_mode_0600(file: &fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    file.set_permissions(fs::Permissions::from_mode(0o600))
+    file.set_permissions(fs::Permissions::from_mode(CACHE_FILE_MODE))
 }
 
 #[cfg(not(unix))]

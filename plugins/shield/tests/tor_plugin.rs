@@ -72,15 +72,31 @@ async fn connect_through(proxy: SocketAddr, host: &str) {
 }
 
 /// What the host does to make a context: `before_context`, the browser makes
-/// it (this takes `pause`), `on_context_created`.
+/// it, `on_context_created`.
 async fn make_context(
     plugins: &PluginSet,
     browser: &RecordingBrowser,
-    pause: Duration,
 ) -> Result<(ContextId, Option<String>)> {
     let mut settings = ContextSettings::new();
     plugins.before_context(&mut settings).await?;
-    tokio::time::sleep(pause).await;
+    let context = browser.new_context(settings.clone()).await?;
+    plugins.on_context_created(&*context).await?;
+    Ok((context.id().clone(), settings.proxy))
+}
+
+/// Same lifecycle as [`make_context`], pausing between `before_context` and
+/// `on_context_created` until `release` fires so tests can prove concurrency
+/// ordering without wall-clock sleeps.
+async fn make_context_gated(
+    plugins: &PluginSet,
+    browser: &RecordingBrowser,
+    in_flight: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+) -> Result<(ContextId, Option<String>)> {
+    let mut settings = ContextSettings::new();
+    plugins.before_context(&mut settings).await?;
+    in_flight.send(()).expect("test waiting for gate");
+    release.await.expect("test releases gate");
     let context = browser.new_context(settings.clone()).await?;
     plugins.on_context_created(&*context).await?;
     Ok((context.id().clone(), settings.proxy))
@@ -367,9 +383,7 @@ fn on_close_stops_every_forwarder() {
         let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
         let proxy = launched(&plugins).await.proxy.expect("a proxy");
         let browser = RecordingBrowser::builder().contexts().build();
-        let (_, context_proxy) = make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .unwrap();
+        let (_, context_proxy) = make_context(&plugins, &browser).await.unwrap();
         assert_eq!(tor.live_forwarders(), 2);
 
         assert!(plugins.on_close().await.is_empty());
@@ -388,12 +402,8 @@ fn per_context_isolation_gives_every_context_forwarder_circuits_of_its_own() {
         let browser_proxy = launched(&plugins).await.proxy.expect("a proxy");
         let browser = RecordingBrowser::builder().contexts().build();
 
-        let (id_a, proxy_a) = make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .unwrap();
-        let (_id_b, proxy_b) = make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .unwrap();
+        let (id_a, proxy_a) = make_context(&plugins, &browser).await.unwrap();
+        let (_id_b, proxy_b) = make_context(&plugins, &browser).await.unwrap();
         let (proxy_a, proxy_b) = (proxy_a.expect("a proxy"), proxy_b.expect("a proxy"));
         assert_ne!(proxy_a, proxy_b);
         assert_ne!(proxy_a, browser_proxy);
@@ -438,24 +448,41 @@ fn contexts_made_at_the_same_time_each_keep_their_own_forwarder() {
         let plugins = Arc::new(PluginSet::strict().with_shared(shared(&tor)).unwrap());
         let browser = Arc::new(RecordingBrowser::builder().contexts().build());
 
-        // A takes long to be made, B is quick: B must not overtake A and take
-        // A's forwarder.
+        // A stays in flight while B starts: B must wait on A's admission gate
+        // rather than overtaking A and taking A's forwarder.
         let local = tokio::task::LocalSet::new();
-        let (a, b) = local
+        let (first_ctx, second_ctx) = local
             .run_until(async {
-                let spawn = |pause: u64| {
+                let (in_flight_tx, in_flight_rx) = tokio::sync::oneshot::channel();
+                let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+                let first_handle = {
                     let (plugins, browser) = (Arc::clone(&plugins), Arc::clone(&browser));
                     tokio::task::spawn_local(async move {
-                        make_context(&plugins, &browser, Duration::from_millis(pause)).await
+                        make_context_gated(&plugins, &browser, in_flight_tx, release_rx).await
                     })
                 };
-                let a = spawn(80);
-                let b = spawn(5);
-                (a.await.unwrap().unwrap(), b.await.unwrap().unwrap())
+                in_flight_rx.await.expect("first context entered gate");
+
+                let second_handle = {
+                    let (plugins, browser) = (Arc::clone(&plugins), Arc::clone(&browser));
+                    tokio::task::spawn_local(async move { make_context(&plugins, &browser).await })
+                };
+                for _ in 0..4 {
+                    tokio::task::yield_now().await;
+                }
+                assert!(
+                    !second_handle.is_finished(),
+                    "second context must wait until first context finishes on_context_created"
+                );
+                release_tx.send(()).expect("release first context");
+                (
+                    first_handle.await.unwrap().unwrap(),
+                    second_handle.await.unwrap().unwrap(),
+                )
             })
             .await;
-        let (id_a, proxy_a) = (a.0, proxy_address(&a.1.expect("a proxy")));
-        let (id_b, proxy_b) = (b.0, proxy_address(&b.1.expect("a proxy")));
+        let (id_a, proxy_a) = (first_ctx.0, proxy_address(&first_ctx.1.expect("a proxy")));
+        let (id_b, proxy_b) = (second_ctx.0, proxy_address(&second_ctx.1.expect("a proxy")));
         assert_ne!(proxy_a, proxy_b);
         assert_eq!(tor.live_forwarders(), 2);
 
@@ -525,9 +552,7 @@ fn with_browser_isolation_contexts_are_left_alone() {
         let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
         let _ = launched(&plugins).await;
         let browser = RecordingBrowser::builder().contexts().build();
-        let (_, proxy) = make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .unwrap();
+        let (_, proxy) = make_context(&plugins, &browser).await.unwrap();
         assert_eq!(proxy, None, "the context uses the browser's proxy");
         assert_eq!(tor.live_forwarders(), 1);
     });
@@ -541,22 +566,15 @@ fn the_number_of_live_contexts_is_bounded() {
         let browser = RecordingBrowser::builder().contexts().build();
         let mut first = None;
         for _ in 0..Tor::MAX_CONTEXT_FORWARDERS {
-            let (id, _) = make_context(&plugins, &browser, Duration::ZERO)
-                .await
-                .unwrap();
+            let (id, _) = make_context(&plugins, &browser).await.unwrap();
             first.get_or_insert(id);
         }
-        let error = make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .unwrap_err();
+        let error = make_context(&plugins, &browser).await.unwrap_err();
         assert!(error.to_string().contains("too many"), "{error}");
         assert_eq!(tor.live_forwarders(), Tor::MAX_CONTEXT_FORWARDERS);
 
-        // A closed context makes room, and the refused one left nothing behind.
         plugins.on_context_closed(&first.unwrap()).await;
-        make_context(&plugins, &browser, Duration::ZERO)
-            .await
-            .expect("room again");
+        make_context(&plugins, &browser).await.expect("room again");
     });
 }
 
@@ -605,8 +623,8 @@ fn a_later_plugin_cannot_change_the_proxy_the_webrtc_policy_or_a_context_proxy()
             let mut launch = LaunchSettings::default();
             let error = plugins.before_launch(&mut launch).await.unwrap_err();
             assert!(
-                matches!(&error, PluginError::Sealed { field: f, a, b }
-                    if *f == field && a == "tor" && b == "meddler"),
+                matches!(&error, PluginError::Sealed { field: sealed_field, a: owner, b: offender }
+                    if *sealed_field == field && owner == "tor" && offender == "meddler"),
                 "{what}: {error:?}"
             );
         }
@@ -618,7 +636,7 @@ fn a_later_plugin_cannot_change_the_proxy_the_webrtc_policy_or_a_context_proxy()
         let mut settings = ContextSettings::new();
         let error = plugins.before_context(&mut settings).await.unwrap_err();
         assert!(
-            matches!(&error, PluginError::Sealed { field, a, .. } if *field == "context.proxy" && a == "tor"),
+            matches!(&error, PluginError::Sealed { field, a: owner, .. } if *field == "context.proxy" && owner == "tor"),
             "{error:?}"
         );
     });

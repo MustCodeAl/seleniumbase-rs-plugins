@@ -73,7 +73,6 @@ fn flatten_json_ld_item(value: Value, out: &mut Vec<Value>) {
             }
         }
         Value::Object(map) => {
-            // Check if this object contains an "@graph" array
             if let Some(Value::Array(graph_items)) = map.get("@graph") {
                 for graph_item in graph_items {
                     out.push(graph_item.clone());
@@ -124,7 +123,6 @@ pub fn extract_json_ld<T: DeserializeOwned>(html_text: &str) -> Result<Vec<T>, E
     let mut typed_items = Vec::with_capacity(raw_items.len());
 
     for item in raw_items {
-        // Attempt to parse into T; if T matches, collect it
         if let Ok(val) = serde_json::from_value::<T>(item) {
             typed_items.push(val);
         }

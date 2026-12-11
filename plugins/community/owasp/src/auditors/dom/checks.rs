@@ -2,11 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use crate::auditors::jwt;
+use crate::auditors::{cwe, jwt};
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity, redact_secret, url_host};
 
 use super::snapshot::DomSnapshot;
 use super::types::DomAuditOptions;
+
+const COMMENT_PREVIEW_MAX_CHARS: usize = 80;
+const AWS_KEY_MIN_LEN: usize = 20;
+const GITHUB_CLASSIC_TOKEN_MIN_LEN: usize = 20;
+const GITHUB_PAT_MIN_LEN: usize = 24;
+const STRIPE_KEY_MIN_LEN: usize = 20;
+const GOOGLE_API_KEY_MIN_LEN: usize = 30;
+const HARDCODED_CREDENTIAL_MIN_LEN: usize = 4;
 
 const SENSITIVE_STORAGE_KEY_HINTS: &[&str] = &[
     "token",
@@ -52,60 +60,85 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
         .starts_with("https://");
     let page_host = url_host(&snapshot.url);
 
-    // 1. Mixed active & passive content on HTTPS pages
     if page_is_https {
-        for script in &snapshot.scripts {
-            if let Some(src) = &script.src
-                && is_plaintext_http_url(src)
-            {
-                findings.push(mixed_active_finding(&snapshot.url, "script", "src", src));
-            }
-        }
-        for sheet in &snapshot.stylesheets {
-            if is_plaintext_http_url(&sheet.href) {
-                findings.push(mixed_active_finding(
-                    &snapshot.url,
-                    "link",
-                    "href",
-                    &sheet.href,
-                ));
-            }
-        }
-        for elem in &snapshot.active_elements {
-            if is_plaintext_http_url(&elem.url) {
-                findings.push(mixed_active_finding(
-                    &snapshot.url,
-                    &elem.tag,
-                    &elem.attr,
-                    &elem.url,
-                ));
-            }
-        }
-        for elem in &snapshot.passive_elements {
-            if is_plaintext_http_url(&elem.url) {
-                findings.push(
-                    Finding::new(
-                        "OWASP-DOM-MIXED-PASSIVE",
-                        format!("Mixed passive `http://` {} resource on HTTPS page", elem.tag),
-                        Severity::Low,
-                        OwaspCategory::A02CryptographicFailures,
-                        AuditorKind::Dom,
-                    )
-                    .cwe(319)
-                    .wstg("WSTG-CRYP-03")
-                    .location(snapshot.url.clone())
-                    .evidence(format!("<{} {}=\"{}\">", elem.tag, elem.attr, elem.url))
-                    .description("Loading passive media over `http://` on an HTTPS page triggers mixed-content degradation.")
-                    .remediation("Serve all subresources over HTTPS."),
-                );
-            }
-        }
+        audit_mixed_content(snapshot, &mut findings);
     }
+    audit_missing_sri(snapshot, page_host.as_deref(), &mut findings);
+    audit_tabnabbing_links(snapshot, &mut findings);
+    audit_password_inputs(snapshot, &mut findings);
+    if options.audit_storage {
+        audit_storage_map(
+            &snapshot.url,
+            "localStorage",
+            &snapshot.local_storage,
+            &mut findings,
+        );
+        audit_storage_map(
+            &snapshot.url,
+            "sessionStorage",
+            &snapshot.session_storage,
+            &mut findings,
+        );
+    }
+    audit_html_comments(snapshot, &mut findings);
+    audit_inline_scripts(snapshot, options.inventory_dom_sinks, &mut findings);
 
-    // 2. Third-party scripts and stylesheets missing SRI `integrity`
+    findings
+}
+
+fn audit_mixed_content(snapshot: &DomSnapshot, findings: &mut Vec<Finding>) {
     for script in &snapshot.scripts {
         if let Some(src) = &script.src
-            && is_third_party_resource(src, page_host.as_deref())
+            && is_plaintext_http_url(src)
+        {
+            findings.push(mixed_active_finding(&snapshot.url, "script", "src", src));
+        }
+    }
+    for sheet in &snapshot.stylesheets {
+        if is_plaintext_http_url(&sheet.href) {
+            findings.push(mixed_active_finding(
+                &snapshot.url,
+                "link",
+                "href",
+                &sheet.href,
+            ));
+        }
+    }
+    for elem in &snapshot.active_elements {
+        if is_plaintext_http_url(&elem.url) {
+            findings.push(mixed_active_finding(
+                &snapshot.url,
+                &elem.tag,
+                &elem.attr,
+                &elem.url,
+            ));
+        }
+    }
+    for elem in &snapshot.passive_elements {
+        if is_plaintext_http_url(&elem.url) {
+            findings.push(
+                Finding::new(
+                    "OWASP-DOM-MIXED-PASSIVE",
+                    format!("Mixed passive `http://` {} resource on HTTPS page", elem.tag),
+                    Severity::Low,
+                    OwaspCategory::A02CryptographicFailures,
+                    AuditorKind::Dom,
+                )
+                .cwe(cwe::CLEARTEXT_TRANSMISSION)
+                .wstg("WSTG-CRYP-03")
+                .location(snapshot.url.clone())
+                .evidence(format!("<{} {}=\"{}\">", elem.tag, elem.attr, elem.url))
+                .description("Loading passive media over `http://` on an HTTPS page triggers mixed-content degradation.")
+                .remediation("Serve all subresources over HTTPS."),
+            );
+        }
+    }
+}
+
+fn audit_missing_sri(snapshot: &DomSnapshot, page_host: Option<&str>, findings: &mut Vec<Finding>) {
+    for script in &snapshot.scripts {
+        if let Some(src) = &script.src
+            && is_third_party_resource(src, page_host)
             && script.integrity.as_deref().is_none_or(str::is_empty)
         {
             findings.push(
@@ -116,7 +149,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A08SoftwareAndDataIntegrityFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(353)
+                .cwe(cwe::MISSING_INTEGRITY_CHECK)
                 .wstg("WSTG-CONF-07")
                 .location(snapshot.url.clone())
                 .evidence(format!("<script src=\"{src}\">"))
@@ -131,7 +164,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
     }
 
     for sheet in &snapshot.stylesheets {
-        if is_third_party_resource(&sheet.href, page_host.as_deref())
+        if is_third_party_resource(&sheet.href, page_host)
             && sheet.integrity.as_deref().is_none_or(str::is_empty)
         {
             findings.push(
@@ -142,7 +175,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A08SoftwareAndDataIntegrityFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(353)
+                .cwe(cwe::MISSING_INTEGRITY_CHECK)
                 .wstg("WSTG-CONF-07")
                 .location(snapshot.url.clone())
                 .evidence(format!("<link rel=\"stylesheet\" href=\"{}\">", sheet.href))
@@ -151,13 +184,14 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             );
         }
     }
+}
 
-    // 3. `target="_blank"` missing `rel="noopener noreferrer"`
+fn audit_tabnabbing_links(snapshot: &DomSnapshot, findings: &mut Vec<Finding>) {
     for link in &snapshot.links {
         if link
             .target
             .as_deref()
-            .is_some_and(|t| t.trim().eq_ignore_ascii_case("_blank"))
+            .is_some_and(|target| target.trim().eq_ignore_ascii_case("_blank"))
         {
             let rel_tokens: Vec<String> = link
                 .rel
@@ -166,8 +200,8 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                 .split_ascii_whitespace()
                 .map(str::to_ascii_lowercase)
                 .collect();
-            let has_noopener = rel_tokens.iter().any(|t| t == "noopener");
-            let has_noreferrer = rel_tokens.iter().any(|t| t == "noreferrer");
+            let has_noopener = rel_tokens.iter().any(|token| token == "noopener");
+            let has_noreferrer = rel_tokens.iter().any(|token| token == "noreferrer");
             if !has_noopener || !has_noreferrer {
                 let sev = if !has_noopener && !has_noreferrer {
                     Severity::Low
@@ -182,7 +216,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Dom,
                     )
-                    .cwe(1022)
+                    .cwe(cwe::WEB_LINK_TO_UNTRUSTED_TARGET)
                     .wstg("WSTG-CLNT-04")
                     .location(snapshot.url.clone())
                     .evidence(format!(
@@ -198,14 +232,15 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             }
         }
     }
+}
 
-    // 4. Password fields on insecure HTTP pages or targeting HTTP actions
+fn audit_password_inputs(snapshot: &DomSnapshot, findings: &mut Vec<Finding>) {
+    let insecure_page = snapshot
+        .url
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("http://");
     for pwd in &snapshot.password_inputs {
-        let insecure_page = snapshot
-            .url
-            .trim()
-            .to_ascii_lowercase()
-            .starts_with("http://");
         let insecure_action = pwd
             .form_action
             .as_deref()
@@ -219,7 +254,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A02CryptographicFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(319)
+                .cwe(cwe::CLEARTEXT_TRANSMISSION)
                 .wstg("WSTG-CRYP-03")
                 .location(snapshot.url.clone())
                 .evidence(format!(
@@ -227,29 +262,18 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     snapshot.url,
                     pwd.form_action.as_deref().unwrap_or("(same-page)")
                 ))
-                .description("Credentials entered into password forms over `http://` can be intercepted in transit.")
-                .remediation("Host authentication pages and form `action` targets strictly over HTTPS."),
+                .description(
+                    "Credentials entered into password forms over `http://` can be intercepted in transit.",
+                )
+                .remediation(
+                    "Host authentication pages and form `action` targets strictly over HTTPS.",
+                ),
             );
         }
     }
+}
 
-    // 5. Storage secret/token/JWT exposure checks
-    if options.audit_storage {
-        audit_storage_map(
-            &snapshot.url,
-            "localStorage",
-            &snapshot.local_storage,
-            &mut findings,
-        );
-        audit_storage_map(
-            &snapshot.url,
-            "sessionStorage",
-            &snapshot.session_storage,
-            &mut findings,
-        );
-    }
-
-    // 6. HTML comments secret/debug leak checks
+fn audit_html_comments(snapshot: &DomSnapshot, findings: &mut Vec<Finding>) {
     for comment in &snapshot.comments {
         if let Some((pattern_name, snippet)) = detect_secret_pattern(comment) {
             findings.push(
@@ -260,7 +284,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A02CryptographicFailures,
                     AuditorKind::Dom,
                 )
-                .cwe(615)
+                .cwe(cwe::SENSITIVE_INFO_IN_COMMENTS)
                 .wstg("WSTG-INFO-05")
                 .location(snapshot.url.clone())
                 .evidence(format!("<!-- {snippet} -->"))
@@ -269,8 +293,15 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             );
         } else {
             let lower = comment.to_ascii_lowercase();
-            if let Some(hint) = DEBUG_COMMENT_HINTS.iter().find(|h| lower.contains(*h)) {
-                let preview: String = comment.trim().chars().take(80).collect();
+            if let Some(hint) = DEBUG_COMMENT_HINTS
+                .iter()
+                .find(|hint| lower.contains(*hint))
+            {
+                let preview: String = comment
+                    .trim()
+                    .chars()
+                    .take(COMMENT_PREVIEW_MAX_CHARS)
+                    .collect();
                 findings.push(
                     Finding::new(
                         "OWASP-DOM-DEBUG-COMMENT",
@@ -279,7 +310,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Dom,
                     )
-                    .cwe(615)
+                    .cwe(cwe::SENSITIVE_INFO_IN_COMMENTS)
                     .wstg("WSTG-INFO-05")
                     .location(snapshot.url.clone())
                     .evidence(format!("matched={hint}, comment=<!-- {preview} -->"))
@@ -289,8 +320,13 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             }
         }
     }
+}
 
-    // 7. Passive `postMessage('*')` and DOM sink inventory in inline scripts
+fn audit_inline_scripts(
+    snapshot: &DomSnapshot,
+    inventory_dom_sinks: bool,
+    findings: &mut Vec<Finding>,
+) {
     for (idx, script) in snapshot.scripts.iter().enumerate() {
         let Some(code) = &script.inline_code else {
             continue;
@@ -304,7 +340,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A01BrokenAccessControl,
                     AuditorKind::Dom,
                 )
-                .cwe(346)
+                .cwe(cwe::ORIGIN_VALIDATION_ERROR)
                 .wstg("WSTG-CLNT-11")
                 .location(format!("{} [inline-script#{idx}]", snapshot.url))
                 .evidence("postMessage(..., '*')")
@@ -326,7 +362,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                     OwaspCategory::A01BrokenAccessControl,
                     AuditorKind::Dom,
                 )
-                .cwe(346)
+                .cwe(cwe::ORIGIN_VALIDATION_ERROR)
                 .wstg("WSTG-CLNT-11")
                 .location(format!("{} [inline-script#{idx}]", snapshot.url))
                 .evidence("message listener without `.origin` reference")
@@ -339,7 +375,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             );
         }
 
-        if options.inventory_dom_sinks {
+        if inventory_dom_sinks {
             let sinks = find_passive_dom_sinks(code);
             if !sinks.is_empty() {
                 findings.push(
@@ -350,7 +386,7 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
                         OwaspCategory::A03Injection,
                         AuditorKind::Dom,
                     )
-                    .cwe(79)
+                    .cwe(cwe::CROSS_SITE_SCRIPTING)
                     .wstg("WSTG-CLNT-01")
                     .location(format!("{} [inline-script#{idx}]", snapshot.url))
                     .evidence(format!("sinks=[{}]", sinks.join(", ")))
@@ -364,8 +400,6 @@ pub fn audit_dom(snapshot: &DomSnapshot, options: &DomAuditOptions) -> Vec<Findi
             }
         }
     }
-
-    findings
 }
 
 fn mixed_active_finding(page_url: &str, tag: &str, attr: &str, resource_url: &str) -> Finding {
@@ -376,7 +410,7 @@ fn mixed_active_finding(page_url: &str, tag: &str, attr: &str, resource_url: &st
         OwaspCategory::A02CryptographicFailures,
         AuditorKind::Dom,
     )
-    .cwe(319)
+    .cwe(cwe::CLEARTEXT_TRANSMISSION)
     .wstg("WSTG-CRYP-03")
     .location(page_url)
     .evidence(format!("<{tag} {attr}=\"{resource_url}\">"))
@@ -392,77 +426,105 @@ fn audit_storage_map(
 ) {
     for (key, value) in entries {
         let loc = format!("{page_url} [{storage_name}:{key}]");
-        // 1. Check JWTs inside storage values
-        let jwts = jwt::find_jwts_in_text(value);
-        for token in &jwts {
-            findings.push(
-                Finding::new(
-                    "OWASP-DOM-JWT-IN-STORAGE",
-                    format!("JWT stored in browser `{storage_name}`"),
-                    Severity::Medium,
-                    OwaspCategory::A04InsecureDesign,
-                    AuditorKind::Dom,
-                )
-                .cwe(922)
-                .wstg("WSTG-CLNT-12")
-                .location(loc.clone())
-                .evidence(format!("{storage_name}[{key}]={}", redact_secret(token)))
-                .description(
-                    "Tokens stored in Web Storage (`localStorage`/`sessionStorage`) are readable by any JavaScript running on the origin.",
-                )
-                .remediation(
-                    "Store sensitive session/bearer tokens in `HttpOnly; Secure; SameSite=Lax` cookies instead of Web Storage.",
-                ),
-            );
-            if let Ok(jwt_res) = jwt::audit_jwt(token, Some(&loc), None) {
-                findings.extend(jwt_res.findings);
-            }
-        }
-
-        // 2. Check known secret token/key prefixes
-        if let Some((pattern_name, masked)) = detect_secret_pattern(value) {
-            findings.push(
-                Finding::new(
-                    "OWASP-DOM-SECRET-IN-STORAGE",
-                    format!("Exposed secret pattern ({pattern_name}) in `{storage_name}`"),
-                    Severity::High,
-                    OwaspCategory::A02CryptographicFailures,
-                    AuditorKind::Dom,
-                )
-                .cwe(922)
-                .wstg("WSTG-CLNT-12")
-                .location(loc)
-                .evidence(format!("{storage_name}[{key}]={masked}"))
-                .description("Sensitive keys or credentials persisted in Web Storage can be exfiltrated via any XSS flaw or third-party script.")
-                .remediation("Remove long-lived API keys/secrets from client storage and keep secrets server-side."),
-            );
+        let found_jwt = audit_storage_jwts(storage_name, key, value, &loc, findings);
+        if audit_storage_secret_pattern(storage_name, key, value, &loc, findings) {
             continue;
         }
-
-        // 3. Check sensitive key names when no JWT/pattern already flagged
-        let lower_key = key.to_ascii_lowercase();
-        if jwts.is_empty()
-            && !value.trim().is_empty()
-            && SENSITIVE_STORAGE_KEY_HINTS
-                .iter()
-                .any(|hint| lower_key.contains(hint))
-        {
-            findings.push(
-                Finding::new(
-                    "OWASP-DOM-SENSITIVE-STORAGE-KEY",
-                    format!("Sensitive credential-named entry `{key}` in `{storage_name}`"),
-                    Severity::Medium,
-                    OwaspCategory::A04InsecureDesign,
-                    AuditorKind::Dom,
-                )
-                .cwe(922)
-                .wstg("WSTG-CLNT-12")
-                .location(loc)
-                .evidence(format!("{storage_name}[{key}]={}", redact_secret(value)))
-                .description("Authentication or session artifacts stored in Web Storage lack `HttpOnly` protection.")
-                .remediation("Move sensitive session/auth tokens into `HttpOnly` server cookies."),
-            );
+        if !found_jwt {
+            audit_sensitive_storage_key(storage_name, key, value, &loc, findings);
         }
+    }
+}
+
+fn audit_storage_jwts(
+    storage_name: &str,
+    key: &str,
+    value: &str,
+    loc: &str,
+    findings: &mut Vec<Finding>,
+) -> bool {
+    let jwts = jwt::find_jwts_in_text(value);
+    for token in &jwts {
+        findings.push(
+            Finding::new(
+                "OWASP-DOM-JWT-IN-STORAGE",
+                format!("JWT stored in browser `{storage_name}`"),
+                Severity::Medium,
+                OwaspCategory::A04InsecureDesign,
+                AuditorKind::Dom,
+            )
+            .cwe(cwe::INSECURE_STORAGE_OF_SENSITIVE_INFO)
+            .wstg("WSTG-CLNT-12")
+            .location(loc)
+            .evidence(format!("{storage_name}[{key}]={}", redact_secret(token)))
+            .description(
+                "Tokens stored in Web Storage (`localStorage`/`sessionStorage`) are readable by any JavaScript running on the origin.",
+            )
+            .remediation(
+                "Store sensitive session/bearer tokens in `HttpOnly; Secure; SameSite=Lax` cookies instead of Web Storage.",
+            ),
+        );
+        jwt::audit_jwt_candidate(token, loc, findings);
+    }
+    !jwts.is_empty()
+}
+
+fn audit_storage_secret_pattern(
+    storage_name: &str,
+    key: &str,
+    value: &str,
+    loc: &str,
+    findings: &mut Vec<Finding>,
+) -> bool {
+    let Some((pattern_name, masked)) = detect_secret_pattern(value) else {
+        return false;
+    };
+    findings.push(
+        Finding::new(
+            "OWASP-DOM-SECRET-IN-STORAGE",
+            format!("Exposed secret pattern ({pattern_name}) in `{storage_name}`"),
+            Severity::High,
+            OwaspCategory::A02CryptographicFailures,
+            AuditorKind::Dom,
+        )
+        .cwe(cwe::INSECURE_STORAGE_OF_SENSITIVE_INFO)
+        .wstg("WSTG-CLNT-12")
+        .location(loc)
+        .evidence(format!("{storage_name}[{key}]={masked}"))
+        .description("Sensitive keys or credentials persisted in Web Storage can be exfiltrated via any XSS flaw or third-party script.")
+        .remediation("Remove long-lived API keys/secrets from client storage and keep secrets server-side."),
+    );
+    true
+}
+
+fn audit_sensitive_storage_key(
+    storage_name: &str,
+    key: &str,
+    value: &str,
+    loc: &str,
+    findings: &mut Vec<Finding>,
+) {
+    let lower_key = key.to_ascii_lowercase();
+    if !value.trim().is_empty()
+        && SENSITIVE_STORAGE_KEY_HINTS
+            .iter()
+            .any(|hint| lower_key.contains(hint))
+    {
+        findings.push(
+            Finding::new(
+                "OWASP-DOM-SENSITIVE-STORAGE-KEY",
+                format!("Sensitive credential-named entry `{key}` in `{storage_name}`"),
+                Severity::Medium,
+                OwaspCategory::A04InsecureDesign,
+                AuditorKind::Dom,
+            )
+            .cwe(cwe::INSECURE_STORAGE_OF_SENSITIVE_INFO)
+            .wstg("WSTG-CLNT-12")
+            .location(loc)
+            .evidence(format!("{storage_name}[{key}]={}", redact_secret(value)))
+            .description("Authentication or session artifacts stored in Web Storage lack `HttpOnly` protection.")
+            .remediation("Move sensitive session/auth tokens into `HttpOnly` server cookies."),
+        );
     }
 }
 
@@ -473,16 +535,24 @@ fn detect_secret_pattern(text: &str) -> Option<(&'static str, String)> {
         return Some(("PEM Private Key", redact_secret(&text[pos..])));
     }
     for (prefix, label, min_len) in [
-        ("AKIA", "AWS Access Key ID", 20),
-        ("ghp_", "GitHub Personal Access Token", 20),
-        ("github_pat_", "GitHub Fine-Grained Token", 24),
-        ("sk_live_", "Stripe Live Secret Key", 20),
-        ("AIza", "Google API Key", 30),
+        ("AKIA", "AWS Access Key ID", AWS_KEY_MIN_LEN),
+        (
+            "ghp_",
+            "GitHub Personal Access Token",
+            GITHUB_CLASSIC_TOKEN_MIN_LEN,
+        ),
+        (
+            "github_pat_",
+            "GitHub Fine-Grained Token",
+            GITHUB_PAT_MIN_LEN,
+        ),
+        ("sk_live_", "Stripe Live Secret Key", STRIPE_KEY_MIN_LEN),
+        ("AIza", "Google API Key", GOOGLE_API_KEY_MIN_LEN),
     ] {
         if let Some(pos) = text.find(prefix) {
             let token: String = text[pos..]
                 .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
                 .collect();
             if token.len() >= min_len {
                 return Some((label, redact_secret(&token)));
@@ -499,12 +569,12 @@ fn detect_secret_pattern(text: &str) -> Option<(&'static str, String)> {
                 .strip_prefix('=')
                 .or_else(|| trimmed.strip_prefix(':'))
             {
-                let val = rest.trim_start().trim_matches(|c| c == '"' || c == '\'');
+                let val = rest.trim_start().trim_matches(|ch| ch == '"' || ch == '\'');
                 let token: String = val
                     .chars()
-                    .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ';')
+                    .take_while(|ch| !ch.is_whitespace() && *ch != '"' && *ch != '\'' && *ch != ';')
                     .collect();
-                if token.len() >= 4 {
+                if token.len() >= HARDCODED_CREDENTIAL_MIN_LEN {
                     return Some((
                         "Hardcoded Credential",
                         format!("{kw}={}", redact_secret(&token)),

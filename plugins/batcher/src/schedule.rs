@@ -5,6 +5,34 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use seleniumbase_rs_plugin::{Clock, PluginError, Result};
 use serde_json::Value;
 
+const EPOCH_SECONDS_THRESHOLD: u64 = 10_000_000_000;
+const MS_PER_SECOND: u64 = 1_000;
+const SECONDS_PER_MINUTE: u64 = 60;
+const MAX_MINUTE_OF_HOUR: u8 = 59;
+const MAX_HOUR_OF_DAY: u8 = 23;
+const MAX_DAY_OF_MONTH: u8 = 31;
+const MAX_MONTH_OF_YEAR: u8 = 12;
+const MAX_WEEKDAY: u8 = 6;
+const SUNDAY_ALIAS_WEEKDAY: u8 = 7;
+const CRON_FIELD_COUNT: usize = 5;
+const MAX_CRON_SEARCH_MINUTES: usize = 527_040;
+const HOURS_PER_DAY: u64 = 24;
+const DAYS_PER_WEEK: i64 = 7;
+const UNIX_EPOCH_WEEKDAY_OFFSET: i64 = 4;
+const CIVIL_EPOCH_DAY_SHIFT: i64 = 719_468;
+const DAYS_PER_ERA: i64 = 146_097;
+const DAYS_PER_FOUR_YEARS: i64 = 1_460;
+const DAYS_PER_CENTURY: i64 = 36_524;
+const DAYS_PER_ERA_MINUS_ONE: i64 = 146_096;
+const DAYS_PER_COMMON_YEAR: i64 = 365;
+const YEARS_PER_LEAP_CYCLE: i64 = 4;
+const YEARS_PER_CENTURY: i64 = 100;
+const FIVE_MONTH_CYCLE_DAYS: i64 = 153;
+const MARCH_CYCLE_MONTHS: i64 = 5;
+const MARCH_BASED_MONTH_CUTOFF: i64 = 10;
+const MARCH_TO_JAN_OFFSET: i64 = 3;
+const JAN_FEB_WRAP_OFFSET: i64 = -9;
+
 /// Parsed schedule target for a batcher job.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunAt {
@@ -23,21 +51,21 @@ impl RunAt {
         if raw.is_null() {
             return Ok(None);
         }
-        if let Some(n) = raw.as_u64() {
-            let ms = if n < 10_000_000_000 {
-                n.saturating_mul(1000)
+        if let Some(timestamp) = raw.as_u64() {
+            let ms = if timestamp < EPOCH_SECONDS_THRESHOLD {
+                timestamp.saturating_mul(MS_PER_SECOND)
             } else {
-                n
+                timestamp
             };
             return Ok(Some(Self::EpochMs(ms)));
         }
-        if let Some(s) = raw.as_str() {
-            let trimmed = s.trim();
-            if let Ok(n) = trimmed.parse::<u64>() {
-                let ms = if n < 10_000_000_000 {
-                    n.saturating_mul(1000)
+        if let Some(raw_str) = raw.as_str() {
+            let trimmed = raw_str.trim();
+            if let Ok(timestamp) = trimmed.parse::<u64>() {
+                let ms = if timestamp < EPOCH_SECONDS_THRESHOLD {
+                    timestamp.saturating_mul(MS_PER_SECOND)
                 } else {
-                    n
+                    timestamp
                 };
                 return Ok(Some(Self::EpochMs(ms)));
             }
@@ -71,7 +99,9 @@ impl MonotonicScheduleAnchor {
     pub(crate) fn now() -> Self {
         let anchor_epoch_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
         Self {
             anchor_epoch_ms,
             anchor_instant: Instant::now(),
@@ -109,26 +139,27 @@ pub(crate) struct CronExpr {
 impl CronExpr {
     pub(crate) fn parse(expr: &str) -> Result<Self> {
         let parts: Vec<&str> = expr.split_whitespace().collect();
-        if parts.len() != 5 {
+        if parts.len() != CRON_FIELD_COUNT {
             return Err(PluginError::Config(format!(
                 "batcher: invalid cron expression `{expr}` (expected 5 fields)"
             )));
         }
         Ok(Self {
-            minutes: parse_field(parts[0], 0, 59)?,
-            hours: parse_field(parts[1], 0, 23)?,
-            days: parse_field(parts[2], 1, 31)?,
-            months: parse_field(parts[3], 1, 12)?,
-            weekdays: parse_field(parts[4], 0, 6)?,
+            minutes: parse_field(parts[0], 0, MAX_MINUTE_OF_HOUR)?,
+            hours: parse_field(parts[1], 0, MAX_HOUR_OF_DAY)?,
+            days: parse_field(parts[2], 1, MAX_DAY_OF_MONTH)?,
+            months: parse_field(parts[3], 1, MAX_MONTH_OF_YEAR)?,
+            weekdays: parse_field(parts[4], 0, MAX_WEEKDAY)?,
         })
     }
 
     /// Next matching UTC minute boundary strictly >= `now_ms`, in epoch milliseconds.
     #[must_use]
     pub(crate) fn next_after_ms(&self, now_ms: u64) -> u64 {
-        let mut secs = (now_ms / 1000).saturating_add(59) / 60 * 60;
-        // Scan up to 1 year + 1 day of minutes (527,040 steps max, fast bit/vec check).
-        for _ in 0..527_040 {
+        let mut secs = (now_ms / MS_PER_SECOND).saturating_add(u64::from(MAX_MINUTE_OF_HOUR))
+            / SECONDS_PER_MINUTE
+            * SECONDS_PER_MINUTE;
+        for _ in 0..MAX_CRON_SEARCH_MINUTES {
             let (month, day, hour, minute, weekday) = decompose_utc_minute(secs);
             if self.months.contains(&month)
                 && self.days.contains(&day)
@@ -136,9 +167,9 @@ impl CronExpr {
                 && self.hours.contains(&hour)
                 && self.minutes.contains(&minute)
             {
-                return secs.saturating_mul(1000);
+                return secs.saturating_mul(MS_PER_SECOND);
             }
-            secs = secs.saturating_add(60);
+            secs = secs.saturating_add(SECONDS_PER_MINUTE);
         }
         now_ms
     }
@@ -148,26 +179,26 @@ fn parse_field(field: &str, min: u8, max: u8) -> Result<Vec<u8>> {
     let mut values = Vec::new();
     for part in field.split(',') {
         let (range_part, step) = match part.split_once('/') {
-            Some((r, s)) => {
-                let step = s.parse::<u8>().map_err(|_| {
-                    PluginError::Config(format!("batcher: invalid cron step `{s}`"))
+            Some((range_expr, step_expr)) => {
+                let step = step_expr.parse::<u8>().map_err(|_| {
+                    PluginError::Config(format!("batcher: invalid cron step `{step_expr}`"))
                 })?;
                 if step == 0 {
                     return Err(PluginError::Config("batcher: cron step cannot be 0".into()));
                 }
-                (r, step)
+                (range_expr, step)
             }
             None => (part, 1),
         };
         let (start, end) = if range_part == "*" {
             (min, max)
-        } else if let Some((a, b)) = range_part.split_once('-') {
-            let start = a
-                .parse::<u8>()
-                .map_err(|_| PluginError::Config(format!("batcher: invalid cron value `{a}`")))?;
-            let end = b
-                .parse::<u8>()
-                .map_err(|_| PluginError::Config(format!("batcher: invalid cron value `{b}`")))?;
+        } else if let Some((start_str, end_str)) = range_part.split_once('-') {
+            let start = start_str.parse::<u8>().map_err(|_| {
+                PluginError::Config(format!("batcher: invalid cron value `{start_str}`"))
+            })?;
+            let end = end_str.parse::<u8>().map_err(|_| {
+                PluginError::Config(format!("batcher: invalid cron value `{end_str}`"))
+            })?;
             if start < min || end > max || start > end {
                 return Err(PluginError::Config(format!(
                     "batcher: cron range `{range_part}` out of bounds ({min}..={max})"
@@ -178,7 +209,11 @@ fn parse_field(field: &str, min: u8, max: u8) -> Result<Vec<u8>> {
             let single = range_part.parse::<u8>().map_err(|_| {
                 PluginError::Config(format!("batcher: invalid cron value `{range_part}`"))
             })?;
-            let normalized = if max == 6 && single == 7 { 0 } else { single };
+            let normalized = if max == MAX_WEEKDAY && single == SUNDAY_ALIAS_WEEKDAY {
+                0
+            } else {
+                single
+            };
             if normalized < min || normalized > max {
                 return Err(PluginError::Config(format!(
                     "batcher: cron value `{single}` out of bounds ({min}..={max})"
@@ -186,12 +221,12 @@ fn parse_field(field: &str, min: u8, max: u8) -> Result<Vec<u8>> {
             }
             (normalized, normalized)
         };
-        let mut v = start;
-        while v <= end {
-            if !values.contains(&v) {
-                values.push(v);
+        let mut current = start;
+        while current <= end {
+            if !values.contains(&current) {
+                values.push(current);
             }
-            v = v.saturating_add(step);
+            current = current.saturating_add(step);
         }
     }
     Ok(values)
@@ -199,24 +234,31 @@ fn parse_field(field: &str, min: u8, max: u8) -> Result<Vec<u8>> {
 
 /// Howard Hinnant civil-from-days algorithm in UTC (`1970-01-01` = Thursday = 4).
 fn decompose_utc_minute(epoch_secs: u64) -> (u8, u8, u8, u8, u8) {
-    let total_mins = epoch_secs / 60;
-    let minute = (total_mins % 60) as u8;
-    let total_hours = total_mins / 60;
-    let hour = (total_hours % 24) as u8;
-    let days = (total_hours / 24) as i64;
-    let weekday = ((days + 4).rem_euclid(7)) as u8;
+    let total_mins = epoch_secs / SECONDS_PER_MINUTE;
+    let minute = (total_mins % SECONDS_PER_MINUTE) as u8;
+    let total_hours = total_mins / SECONDS_PER_MINUTE;
+    let hour = (total_hours % HOURS_PER_DAY) as u8;
+    let days = (total_hours / HOURS_PER_DAY) as i64;
+    let weekday = ((days + UNIX_EPOCH_WEEKDAY_OFFSET).rem_euclid(DAYS_PER_WEEK)) as u8;
 
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let _year = y + i64::from(m <= 2);
-    (m as u8, d as u8, hour, minute, weekday)
+    let shifted_days = days + CIVIL_EPOCH_DAY_SHIFT;
+    let day_of_era = shifted_days.rem_euclid(DAYS_PER_ERA);
+    let year_of_era = (day_of_era - day_of_era / DAYS_PER_FOUR_YEARS
+        + day_of_era / DAYS_PER_CENTURY
+        - day_of_era / DAYS_PER_ERA_MINUS_ONE)
+        / DAYS_PER_COMMON_YEAR;
+    let day_of_year = day_of_era
+        - (DAYS_PER_COMMON_YEAR * year_of_era + year_of_era / YEARS_PER_LEAP_CYCLE
+            - year_of_era / YEARS_PER_CENTURY);
+    let march_month = (MARCH_CYCLE_MONTHS * day_of_year + 2) / FIVE_MONTH_CYCLE_DAYS;
+    let day = day_of_year - (FIVE_MONTH_CYCLE_DAYS * march_month + 2) / MARCH_CYCLE_MONTHS + 1;
+    let month = march_month
+        + if march_month < MARCH_BASED_MONTH_CUTOFF {
+            MARCH_TO_JAN_OFFSET
+        } else {
+            JAN_FEB_WRAP_OFFSET
+        };
+    (month as u8, day as u8, hour, minute, weekday)
 }
 
 #[cfg(test)]

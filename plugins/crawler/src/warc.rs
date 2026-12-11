@@ -168,23 +168,38 @@ impl<W: Write> WarcWriter<W> {
     }
 }
 
+const SECONDS_PER_DAY: u64 = 86_400;
+const SECONDS_PER_HOUR: u64 = 3_600;
+const SECONDS_PER_MINUTE: u64 = 60;
+const UNIX_EPOCH_YEAR: u64 = 1_970;
+const APPROX_DAYS_PER_YEAR: u64 = 365;
+const APPROX_DAYS_PER_MONTH: u64 = 30;
+const UUID_LOW_MASK: u128 = 0xFFFF_FFFF;
+const UUID_MID_SHIFT: u32 = 32;
+const UUID_MID_MASK: u128 = 0xFFFF;
+const UUID_VERSION_SHIFT: u32 = 48;
+const UUID_VARIANT_SHIFT: u32 = 60;
+const UUID_NIBBLE_MASK: u128 = 0x0FFF;
+const UUID_NODE_SHIFT: u32 = 72;
+const UUID_NODE_MASK: u128 = 0xFFFF_FFFF_FFFF;
+
 fn now_iso8601() -> String {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = now.as_secs();
-    let days = secs / 86400;
-    let rem_secs = secs % 86400;
-    let hours = rem_secs / 3600;
-    let mins = (rem_secs % 3600) / 60;
-    let s = rem_secs % 60;
+    let days = secs / SECONDS_PER_DAY;
+    let rem_secs = secs % SECONDS_PER_DAY;
+    let hours = rem_secs / SECONDS_PER_HOUR;
+    let mins = (rem_secs % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE;
+    let seconds = rem_secs % SECONDS_PER_MINUTE;
 
-    let year = 1970 + days / 365;
-    let day_of_year = days % 365;
-    let month = (day_of_year / 30) + 1;
-    let day = (day_of_year % 30) + 1;
+    let year = UNIX_EPOCH_YEAR + days / APPROX_DAYS_PER_YEAR;
+    let day_of_year = days % APPROX_DAYS_PER_YEAR;
+    let month = (day_of_year / APPROX_DAYS_PER_MONTH) + 1;
+    let day = (day_of_year % APPROX_DAYS_PER_MONTH) + 1;
 
-    format!("{year:04}-{month:02}-{day:02}T{hours:02}:{mins:02}:{s:02}Z")
+    format!("{year:04}-{month:02}-{day:02}T{hours:02}:{mins:02}:{seconds:02}Z")
 }
 
 fn uuid_v4_like() -> String {
@@ -194,11 +209,11 @@ fn uuid_v4_like() -> String {
         .as_nanos();
     format!(
         "{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}",
-        (seed & 0xFFFF_FFFF) as u32,
-        ((seed >> 32) & 0xFFFF) as u16,
-        ((seed >> 48) & 0x0FFF) as u16,
-        ((seed >> 60) & 0x0FFF) as u16,
-        ((seed >> 72) & 0xFFFF_FFFF_FFFF) as u64
+        (seed & UUID_LOW_MASK) as u32,
+        ((seed >> UUID_MID_SHIFT) & UUID_MID_MASK) as u16,
+        ((seed >> UUID_VERSION_SHIFT) & UUID_NIBBLE_MASK) as u16,
+        ((seed >> UUID_VARIANT_SHIFT) & UUID_NIBBLE_MASK) as u16,
+        ((seed >> UUID_NODE_SHIFT) & UUID_NODE_MASK) as u64
     )
 }
 

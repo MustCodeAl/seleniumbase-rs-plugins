@@ -409,6 +409,10 @@ async fn upload_artifact(
 }
 
 fn build_http_client() -> Result<Client> {
+    #[expect(
+        deprecated,
+        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+    )]
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
