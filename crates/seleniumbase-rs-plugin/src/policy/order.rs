@@ -23,11 +23,11 @@ pub(crate) fn resolve(nodes: &[Node]) -> Result<Vec<usize>> {
     let index: HashMap<&str, usize> = nodes
         .iter()
         .enumerate()
-        .map(|(i, n)| (n.name.as_str(), i))
+        .map(|(idx, node)| (node.name.as_str(), idx))
         .collect();
-    // edges[a] holds every b that must run after a.
+    // edges[first] holds every dependent index that must run after `first`.
     let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes.len()];
-    for (i, node) in nodes.iter().enumerate() {
+    for (idx, node) in nodes.iter().enumerate() {
         for required in &node.requires {
             let Some(&dep) = index.get(required.as_str()) else {
                 return Err(PluginError::MissingDependency {
@@ -35,7 +35,7 @@ pub(crate) fn resolve(nodes: &[Node]) -> Result<Vec<usize>> {
                     missing: required.clone(),
                 });
             };
-            edges[dep].insert(i);
+            edges[dep].insert(idx);
         }
         for other in &node.conflicts {
             if index.contains_key(other.as_str()) {
@@ -47,40 +47,40 @@ pub(crate) fn resolve(nodes: &[Node]) -> Result<Vec<usize>> {
         }
         for name in &node.after {
             if let Some(&dep) = index.get(name.as_str()) {
-                edges[dep].insert(i);
+                edges[dep].insert(idx);
             }
         }
         for name in &node.before {
             if let Some(&later) = index.get(name.as_str()) {
-                edges[i].insert(later);
+                edges[idx].insert(later);
             }
         }
     }
     let mut indegree = vec![0usize; nodes.len()];
     for targets in &edges {
-        for &t in targets {
-            indegree[t] += 1;
+        for &target in targets {
+            indegree[target] += 1;
         }
     }
     let mut ready: BTreeSet<(Phase, usize)> = (0..nodes.len())
-        .filter(|&i| indegree[i] == 0)
-        .map(|i| (nodes[i].phase, i))
+        .filter(|&idx| indegree[idx] == 0)
+        .map(|idx| (nodes[idx].phase, idx))
         .collect();
     let mut order = Vec::with_capacity(nodes.len());
-    while let Some(&(phase, i)) = ready.iter().next() {
-        ready.remove(&(phase, i));
-        order.push(i);
-        for &t in &edges[i] {
-            indegree[t] -= 1;
-            if indegree[t] == 0 {
-                ready.insert((nodes[t].phase, t));
+    while let Some(&(phase, idx)) = ready.iter().next() {
+        ready.remove(&(phase, idx));
+        order.push(idx);
+        for &target in &edges[idx] {
+            indegree[target] -= 1;
+            if indegree[target] == 0 {
+                ready.insert((nodes[target].phase, target));
             }
         }
     }
     if order.len() < nodes.len() {
         let stuck = (0..nodes.len())
-            .filter(|i| !order.contains(i))
-            .map(|i| nodes[i].name.clone())
+            .filter(|idx| !order.contains(idx))
+            .map(|idx| nodes[idx].name.clone())
             .collect();
         return Err(PluginError::Cycle(stuck));
     }

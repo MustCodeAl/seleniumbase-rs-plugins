@@ -186,7 +186,7 @@ pub(crate) fn parse_task_input(value: &Value) -> PluginResult<AuditTaskInput> {
 
 pub(crate) fn to_plugin_error(err: OwaspError) -> PluginError {
     match err {
-        OwaspError::Plugin(p) => p,
+        OwaspError::Plugin(plugin_err) => plugin_err,
         OwaspError::Config(msg) => PluginError::Config(msg),
         other => PluginError::with_source("owasp", other),
     }
@@ -216,16 +216,16 @@ pub(crate) fn extract_cdp_header_pairs(headers_val: &Value) -> Vec<(String, Stri
         return Vec::new();
     };
     let mut pairs = Vec::new();
-    for (k, v) in obj {
-        if let Some(s) = v.as_str() {
-            if k.eq_ignore_ascii_case("set-cookie") && s.contains('\n') {
-                for line in s.lines() {
+    for (name, val) in obj {
+        if let Some(raw) = val.as_str() {
+            if name.eq_ignore_ascii_case("set-cookie") && raw.contains('\n') {
+                for line in raw.lines() {
                     if !line.trim().is_empty() {
-                        pairs.push((k.clone(), line.trim().to_owned()));
+                        pairs.push((name.clone(), line.trim().to_owned()));
                     }
                 }
             } else {
-                pairs.push((k.clone(), s.to_owned()));
+                pairs.push((name.clone(), raw.to_owned()));
             }
         }
     }

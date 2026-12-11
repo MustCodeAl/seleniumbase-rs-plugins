@@ -86,19 +86,32 @@ pub struct BatcherConfig {
     pub resume_file: Option<PathBuf>,
 }
 
+const DEFAULT_CONCURRENCY: usize = 2;
+const DEFAULT_CHUNK_SIZE: usize = 25;
+const DEFAULT_JOB_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_RETRIES: u8 = 1;
+const DEFAULT_BACKOFF_MS: u64 = 500;
+const DEFAULT_MAX_JOBS: usize = 10_000;
+const SPLITMIX64_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+const SPLITMIX64_MIX1: u64 = 0xbf58_476d_1ce4_e5b9;
+const SPLITMIX64_MIX2: u64 = 0x94d0_49bb_1331_11eb;
+const SPLITMIX64_SHIFT1: u32 = 30;
+const SPLITMIX64_SHIFT2: u32 = 27;
+const SPLITMIX64_SHIFT3: u32 = 31;
+
 impl Default for BatcherConfig {
     fn default() -> Self {
         Self {
-            concurrency: 2,
-            chunk_size: 25,
-            job_timeout_secs: 60,
-            retries: 1,
-            backoff_ms: 500,
+            concurrency: DEFAULT_CONCURRENCY,
+            chunk_size: DEFAULT_CHUNK_SIZE,
+            job_timeout_secs: DEFAULT_JOB_TIMEOUT_SECS,
+            retries: DEFAULT_RETRIES,
+            backoff_ms: DEFAULT_BACKOFF_MS,
             jitter_ms: 0,
             rate_limit_per_sec: None,
             qps_per_host: None,
             runner: OPEN_RUNNER.to_owned(),
-            max_jobs: 10_000,
+            max_jobs: DEFAULT_MAX_JOBS,
             ordered: false,
             warm_up: None,
             resume_file: None,
@@ -198,10 +211,10 @@ impl BatcherConfig {
             0
         } else {
             // SplitMix64 mixing so sequential jobs get well-spread jitter.
-            let mut z = entropy.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            (z ^ (z >> 31)) % (self.jitter_ms + 1)
+            let mut mixed = entropy.wrapping_add(SPLITMIX64_GAMMA);
+            mixed = (mixed ^ (mixed >> SPLITMIX64_SHIFT1)).wrapping_mul(SPLITMIX64_MIX1);
+            mixed = (mixed ^ (mixed >> SPLITMIX64_SHIFT2)).wrapping_mul(SPLITMIX64_MIX2);
+            (mixed ^ (mixed >> SPLITMIX64_SHIFT3)) % (self.jitter_ms + 1)
         };
         Duration::from_millis(base_ms.saturating_add(jitter).min(MAX_BACKOFF_MS))
     }

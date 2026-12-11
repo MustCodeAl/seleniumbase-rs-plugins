@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::auditors::jwt;
+use crate::auditors::{cwe, jwt};
 use crate::error::{OwaspError, Result};
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity, url_host};
 
@@ -313,7 +313,7 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
 
     let mut findings = Vec::new();
     let parsed = match SetCookie::parse(trimmed) {
-        Ok(c) => c,
+        Ok(cookie) => cookie,
         Err(err) => {
             findings.push(
                 Finding::new(
@@ -323,7 +323,7 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Cookies,
                 )
-                .cwe(16)
+                .cwe(cwe::CONFIGURATION)
                 .wstg("WSTG-SESS-02")
                 .location(ctx.url.as_deref().unwrap_or("Set-Cookie"))
                 .evidence(err.to_string())
@@ -346,7 +346,23 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
     let is_session = is_session_cookie_name(&parsed.name);
     let is_csrf = is_csrf_cookie_name(&parsed.name.to_ascii_lowercase());
 
-    // 1. Cookie prefix rules (RFC 6265bis)
+    check_cookie_prefixes(&parsed, ctx, &loc, &evidence, &mut findings);
+    check_cookie_httponly(&parsed, is_session, is_csrf, &loc, &evidence, &mut findings);
+    check_cookie_secure(&parsed, ctx, is_session, &loc, &evidence, &mut findings);
+    check_cookie_samesite(&parsed, is_session, &loc, &evidence, &mut findings);
+    check_cookie_scope(&parsed, ctx, is_session, &loc, &evidence, &mut findings);
+    check_cookie_jwt_value(&parsed.value, &loc, &mut findings);
+
+    findings
+}
+
+fn check_cookie_prefixes(
+    parsed: &SetCookie,
+    ctx: &CookieAuditContext,
+    loc: &str,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
     if parsed.name.starts_with("__Host-") {
         let mut violations = Vec::new();
         if !parsed.secure {
@@ -370,9 +386,9 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Cookies,
                 )
-                .cwe(565)
+                .cwe(cwe::RELIANCE_ON_COOKIES_WITHOUT_VALIDATION)
                 .wstg("WSTG-SESS-02")
-                .location(loc.clone())
+                .location(loc)
                 .evidence(format!("{evidence} ({})", violations.join(", ")))
                 .description(
                     "`__Host-` cookies are ignored by compliant browsers unless `Secure` is set, `Domain` is omitted, `Path=/` is specified, and the origin is HTTPS.",
@@ -393,18 +409,27 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Cookies,
             )
-            .cwe(614)
+            .cwe(cwe::SENSITIVE_COOKIE_WITHOUT_SECURE)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
-            .evidence(evidence.clone())
+            .location(loc)
+            .evidence(evidence)
             .description(
                 "`__Secure-` prefixed cookies require the `Secure` flag and an HTTPS origin.",
             )
             .remediation("Add the `Secure` attribute and set `__Secure-` cookies over HTTPS only."),
         );
     }
+}
 
-    // 2. HttpOnly check (double-submit CSRF cookies legitimately omit HttpOnly for SPA access)
+fn check_cookie_httponly(
+    parsed: &SetCookie,
+    is_session: bool,
+    is_csrf: bool,
+    loc: &str,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
+    // Double-submit CSRF cookies legitimately omit HttpOnly so SPA code can echo them.
     if !parsed.http_only && !is_csrf {
         let severity = if is_session {
             Severity::High
@@ -419,18 +444,28 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Cookies,
             )
-            .cwe(1004)
+            .cwe(cwe::SENSITIVE_COOKIE_WITHOUT_HTTPONLY)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
-            .evidence(evidence.clone())
+            .location(loc)
+            .evidence(evidence)
             .description(
                 "Cookies without `HttpOnly` are readable via `document.cookie` if any script executes on the origin.",
             )
-            .remediation("Add the `HttpOnly` flag to session, authentication, and sensitive cookies."),
+            .remediation(
+                "Add the `HttpOnly` flag to session, authentication, and sensitive cookies.",
+            ),
         );
     }
+}
 
-    // 3. Secure flag check
+fn check_cookie_secure(
+    parsed: &SetCookie,
+    ctx: &CookieAuditContext,
+    is_session: bool,
+    loc: &str,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
     if !parsed.secure {
         let severity = if is_session || ctx.is_https {
             Severity::High
@@ -445,18 +480,25 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                 OwaspCategory::A02CryptographicFailures,
                 AuditorKind::Cookies,
             )
-            .cwe(614)
+            .cwe(cwe::SENSITIVE_COOKIE_WITHOUT_SECURE)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
-            .evidence(evidence.clone())
+            .location(loc)
+            .evidence(evidence)
             .description(
                 "Cookies without `Secure` may be transmitted over unencrypted HTTP requests on downgrade or mixed-scheme paths.",
             )
             .remediation("Always add the `Secure` attribute and serve cookies strictly over HTTPS."),
         );
     }
+}
 
-    // 4. SameSite checks
+fn check_cookie_samesite(
+    parsed: &SetCookie,
+    is_session: bool,
+    loc: &str,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
     if let Some(bad) = &parsed.invalid_same_site {
         findings.push(
             Finding::new(
@@ -466,12 +508,16 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Cookies,
             )
-            .cwe(1275)
+            .cwe(cwe::SENSITIVE_COOKIE_IMPROPER_SAMESITE)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
+            .location(loc)
             .evidence(format!("{evidence}; invalid SameSite={bad}"))
-            .description("Unrecognized `SameSite` values fall back inconsistently across browsers.")
-            .remediation("Set `SameSite=Strict` or `SameSite=Lax` (or `SameSite=None; Secure` when required)."),
+            .description(
+                "Unrecognized `SameSite` values fall back inconsistently across browsers.",
+            )
+            .remediation(
+                "Set `SameSite=Strict` or `SameSite=Lax` (or `SameSite=None; Secure` when required).",
+            ),
         );
     } else {
         match parsed.same_site {
@@ -480,18 +526,24 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                     Finding::new(
                         "OWASP-COOKIE-NO-SAMESITE",
                         "Cookie set without explicit `SameSite` attribute",
-                        if is_session { Severity::Medium } else { Severity::Low },
+                        if is_session {
+                            Severity::Medium
+                        } else {
+                            Severity::Low
+                        },
                         OwaspCategory::A01BrokenAccessControl,
                         AuditorKind::Cookies,
                     )
-                    .cwe(1275)
+                    .cwe(cwe::SENSITIVE_COOKIE_IMPROPER_SAMESITE)
                     .wstg("WSTG-SESS-02")
-                    .location(loc.clone())
-                    .evidence(evidence.clone())
+                    .location(loc)
+                    .evidence(evidence)
                     .description(
                         "Omitting `SameSite` leaves CSRF cookie transmission behavior dependent on browser defaults.",
                     )
-                    .remediation("Explicitly specify `SameSite=Lax` or `SameSite=Strict` on session cookies."),
+                    .remediation(
+                        "Explicitly specify `SameSite=Lax` or `SameSite=Strict` on session cookies.",
+                    ),
                 );
             }
             Some(SameSite::None) if !parsed.secure => {
@@ -503,12 +555,16 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Cookies,
                     )
-                    .cwe(614)
+                    .cwe(cwe::SENSITIVE_COOKIE_WITHOUT_SECURE)
                     .wstg("WSTG-SESS-02")
-                    .location(loc.clone())
-                    .evidence(evidence.clone())
-                    .description("Modern browsers reject `SameSite=None` cookies that omit `Secure`.")
-                    .remediation("Add `Secure` when `SameSite=None` is necessary, or switch to `SameSite=Lax`/`Strict`."),
+                    .location(loc)
+                    .evidence(evidence)
+                    .description(
+                        "Modern browsers reject `SameSite=None` cookies that omit `Secure`.",
+                    )
+                    .remediation(
+                        "Add `Secure` when `SameSite=None` is necessary, or switch to `SameSite=Lax`/`Strict`.",
+                    ),
                 );
             }
             Some(SameSite::None) if is_session => {
@@ -520,19 +576,31 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                         OwaspCategory::A01BrokenAccessControl,
                         AuditorKind::Cookies,
                     )
-                    .cwe(1275)
+                    .cwe(cwe::SENSITIVE_COOKIE_IMPROPER_SAMESITE)
                     .wstg("WSTG-SESS-02")
-                    .location(loc.clone())
-                    .evidence(evidence.clone())
-                    .description("`SameSite=None` permits the cookie on cross-site requests, increasing CSRF exposure.")
-                    .remediation("Prefer `SameSite=Lax` or `SameSite=Strict` for session cookies unless cross-site SSO/embed requires `None`."),
+                    .location(loc)
+                    .evidence(evidence)
+                    .description(
+                        "`SameSite=None` permits the cookie on cross-site requests, increasing CSRF exposure.",
+                    )
+                    .remediation(
+                        "Prefer `SameSite=Lax` or `SameSite=Strict` for session cookies unless cross-site SSO/embed requires `None`.",
+                    ),
                 );
             }
             Some(_) => {}
         }
     }
+}
 
-    // 5. Over-broad Domain / Path checks
+fn check_cookie_scope(
+    parsed: &SetCookie,
+    ctx: &CookieAuditContext,
+    is_session: bool,
+    loc: &str,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
     if let Some(domain) = &parsed.domain
         && is_overly_broad_domain(domain, ctx.host.as_deref())
     {
@@ -540,18 +608,24 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
             Finding::new(
                 "OWASP-COOKIE-BROAD-DOMAIN",
                 "Cookie sets overly broad `Domain` scope",
-                if is_session { Severity::Medium } else { Severity::Low },
+                if is_session {
+                    Severity::Medium
+                } else {
+                    Severity::Low
+                },
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Cookies,
             )
-            .cwe(200)
+            .cwe(cwe::INFORMATION_EXPOSURE)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
+            .location(loc)
             .evidence(format!("Domain={domain}"))
             .description(
                 "Setting `Domain` shares the cookie with all subdomains, expanding blast radius if any subdomain is compromised.",
             )
-            .remediation("Omit the `Domain` attribute (host-only cookie) unless cross-subdomain sharing is explicitly required."),
+            .remediation(
+                "Omit the `Domain` attribute (host-only cookie) unless cross-subdomain sharing is explicitly required.",
+            ),
         );
     }
 
@@ -564,24 +638,22 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Cookies,
             )
-            .cwe(16)
+            .cwe(cwe::CONFIGURATION)
             .wstg("WSTG-SESS-02")
-            .location(loc.clone())
-            .evidence(evidence.clone())
-            .description("Session cookies without an explicit `Path` inherit the directory path of the request URL.")
+            .location(loc)
+            .evidence(evidence)
+            .description(
+                "Session cookies without an explicit `Path` inherit the directory path of the request URL.",
+            )
             .remediation("Set `Path=/` (or the narrowest application base path) explicitly."),
         );
     }
+}
 
-    // 6. Inspect cookie value passively if it looks like a JWT
-    if parsed.value.starts_with("eyJ")
-        && parsed.value.matches('.').count() == 2
-        && let Ok(jwt_res) = jwt::audit_jwt(&parsed.value, Some(&loc), None)
-    {
-        findings.extend(jwt_res.findings);
+fn check_cookie_jwt_value(value: &str, loc: &str, findings: &mut Vec<Finding>) {
+    if value.starts_with("eyJ") && value.matches('.').count() == 2 {
+        jwt::audit_jwt_candidate(value, loc, findings);
     }
-
-    findings
 }
 
 /// Audits runtime-observed cookies (e.g. from `document.cookie`).
@@ -608,23 +680,23 @@ pub fn audit_cookies(cookies: &[CookieInput], ctx: &CookieAuditContext) -> Vec<F
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Cookies,
                 )
-                .cwe(1004)
+                .cwe(cwe::SENSITIVE_COOKIE_WITHOUT_HTTPONLY)
                 .wstg("WSTG-SESS-02")
                 .location(loc.clone())
-                .evidence(format!("{}=[redacted] (visible in document.cookie)", cookie.name))
+                .evidence(format!(
+                    "{}=[redacted] (visible in document.cookie)",
+                    cookie.name
+                ))
                 .description(
                     "Any cookie readable in `document.cookie` does not carry `HttpOnly` and can be read by client scripts.",
                 )
-                .remediation("Set `HttpOnly` on session and authentication cookies via `Set-Cookie`."),
+                .remediation(
+                    "Set `HttpOnly` on session and authentication cookies via `Set-Cookie`.",
+                ),
             );
         }
 
-        if cookie.value.starts_with("eyJ")
-            && cookie.value.matches('.').count() == 2
-            && let Ok(jwt_res) = jwt::audit_jwt(&cookie.value, Some(&loc), None)
-        {
-            findings.extend(jwt_res.findings);
-        }
+        check_cookie_jwt_value(&cookie.value, &loc, &mut findings);
     }
     findings
 }

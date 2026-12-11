@@ -424,26 +424,28 @@ impl ProtocolEvent {
 pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    let (mut p, mut t) = (0, 0);
+    let (mut pat_idx, mut text_idx) = (0, 0);
     let mut star: Option<usize> = None;
     let mut mark = 0;
-    while t < text.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
-            p += 1;
-            t += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some(p);
-            mark = t;
-            p += 1;
-        } else if let Some(s) = star {
-            p = s + 1;
+    while text_idx < text.len() {
+        if pat_idx < pattern.len()
+            && (pattern[pat_idx] == '?' || pattern[pat_idx] == text[text_idx])
+        {
+            pat_idx += 1;
+            text_idx += 1;
+        } else if pat_idx < pattern.len() && pattern[pat_idx] == '*' {
+            star = Some(pat_idx);
+            mark = text_idx;
+            pat_idx += 1;
+        } else if let Some(star_idx) = star {
+            pat_idx = star_idx + 1;
             mark += 1;
-            t = mark;
+            text_idx = mark;
         } else {
             return false;
         }
     }
-    pattern[p..].iter().all(|c| *c == '*')
+    pattern[pat_idx..].iter().all(|ch| *ch == '*')
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::auditors::cwe;
 use crate::auditors::dom::DomSnapshot;
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity};
 
@@ -105,7 +106,18 @@ pub fn audit_sca(snapshot: &DomSnapshot, headers: &[(String, String)]) -> ScaRes
     let mut detected: Vec<DetectedComponent> = Vec::new();
     let mut findings = Vec::new();
 
-    // 1. Inspect runtime JS globals & DOM markers
+    collect_global_components(snapshot, &mut detected);
+    collect_asset_components(snapshot, &mut detected);
+    collect_header_components(headers, &mut detected);
+    evaluate_component_advisories(&snapshot.url, &mut detected, &mut findings);
+
+    ScaResult {
+        components: detected,
+        findings,
+    }
+}
+
+fn collect_global_components(snapshot: &DomSnapshot, detected: &mut Vec<DetectedComponent>) {
     let global_candidates = [
         (
             "jquery",
@@ -145,32 +157,39 @@ pub fn audit_sca(snapshot: &DomSnapshot, headers: &[(String, String)]) -> ScaRes
     ];
     for (name, ver_opt, src) in global_candidates {
         if let Some(ver) = ver_opt {
-            push_component(&mut detected, name, ver, src);
+            push_component(detected, name, ver, src);
         }
     }
+}
 
-    // 2. Inspect script & stylesheet URLs
+fn collect_asset_components(snapshot: &DomSnapshot, detected: &mut Vec<DetectedComponent>) {
     for script in &snapshot.scripts {
         if let Some(src) = &script.src {
-            detect_from_asset_url(src, &mut detected);
+            detect_from_asset_url(src, detected);
         }
     }
     for sheet in &snapshot.stylesheets {
-        detect_from_asset_url(&sheet.href, &mut detected);
+        detect_from_asset_url(&sheet.href, detected);
     }
+}
 
-    // 3. Inspect informative response headers (e.g., X-Powered-By / X-Generator)
+fn collect_header_components(headers: &[(String, String)], detected: &mut Vec<DetectedComponent>) {
     for (name, value) in headers {
         if name.eq_ignore_ascii_case("x-powered-by")
             || name.eq_ignore_ascii_case("x-generator")
             || name.eq_ignore_ascii_case("x-framework")
         {
-            detect_from_header(name, value, &mut detected);
+            detect_from_header(name, value, detected);
         }
     }
+}
 
-    // 4. Evaluate passive advisory table for each detected component
-    for comp in &mut detected {
+fn evaluate_component_advisories(
+    page_url: &str,
+    detected: &mut [DetectedComponent],
+    findings: &mut Vec<Finding>,
+) {
+    for comp in detected {
         if let Some((sev, summary, remediation)) = evaluate_advisory(&comp.name, comp.semver) {
             comp.status = if sev >= Severity::Medium {
                 ComponentStatus::VulnerableOrEol
@@ -194,9 +213,9 @@ pub fn audit_sca(snapshot: &DomSnapshot, headers: &[(String, String)]) -> ScaRes
                     OwaspCategory::A06VulnerableAndOutdatedComponents,
                     AuditorKind::Sca,
                 )
-                .cwe(1104)
+                .cwe(cwe::UNMAINTAINED_THIRD_PARTY_COMPONENT)
                 .wstg("WSTG-CONF-04")
-                .location(snapshot.url.clone())
+                .location(page_url)
                 .evidence(format!(
                     "component={}@{}, source={}: {}",
                     comp.name, comp.version, comp.source, summary
@@ -205,11 +224,6 @@ pub fn audit_sca(snapshot: &DomSnapshot, headers: &[(String, String)]) -> ScaRes
                 .remediation(remediation),
             );
         }
-    }
-
-    ScaResult {
-        components: detected,
-        findings,
     }
 }
 
@@ -317,11 +331,25 @@ fn extract_version_after(lower_url: &str, marker: &str) -> Option<String> {
     take_leading_semver(&lower_url[pos + marker.len()..])
 }
 
-fn take_leading_semver(s: &str) -> Option<String> {
-    let trimmed = s.trim_start_matches('v');
+const JQUERY_EOL_THRESHOLD: SemVer = SemVer::new(3, 0, 0);
+const JQUERY_XSS_THRESHOLD: SemVer = SemVer::new(3, 5, 0);
+const JQUERY_MAINTENANCE_THRESHOLD: SemVer = SemVer::new(3, 7, 1);
+const ANGULAR_EOL_THRESHOLD: SemVer = SemVer::new(16, 0, 0);
+const ANGULAR_LEGACY_THRESHOLD: SemVer = SemVer::new(17, 0, 0);
+const REACT_LEGACY_THRESHOLD: SemVer = SemVer::new(17, 0, 0);
+const REACT_MAINTENANCE_THRESHOLD: SemVer = SemVer::new(18, 0, 0);
+const LODASH_SAFE_THRESHOLD: SemVer = SemVer::new(4, 17, 21);
+const BOOTSTRAP_XSS_THRESHOLD: SemVer = SemVer::new(4, 0, 0);
+const BOOTSTRAP_EOL_THRESHOLD: SemVer = SemVer::new(5, 0, 0);
+const BOOTSTRAP_MAINTENANCE_THRESHOLD: SemVer = SemVer::new(5, 3, 0);
+const VUE_EOL_THRESHOLD: SemVer = SemVer::new(3, 0, 0);
+const VUE_HIGH_RISK_THRESHOLD: SemVer = SemVer::new(2, 7, 0);
+
+fn take_leading_semver(text: &str) -> Option<String> {
+    let trimmed = text.trim_start_matches('v');
     let candidate: String = trimmed
         .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
         .collect();
     let clean = candidate.trim_end_matches('.');
     if clean.contains('.') && SemVer::parse(clean).is_some() {
@@ -331,45 +359,45 @@ fn take_leading_semver(s: &str) -> Option<String> {
     }
 }
 
-fn extract_first_semver(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_digit()
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-            && let Some(ver) = take_leading_semver(&s[i..])
+fn extract_first_semver(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx].is_ascii_digit()
+            && (idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric())
+            && let Some(ver) = take_leading_semver(&text[idx..])
         {
             return Some(ver);
         }
-        i += 1;
+        idx += 1;
     }
     None
 }
 
 fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, String, String)> {
-    let v = semver?;
+    let ver = semver?;
     match name {
         "jquery" => {
-            if v < SemVer::new(3, 0, 0) {
+            if ver < JQUERY_EOL_THRESHOLD {
                 Some((
                     Severity::High,
                     format!(
-                        "jQuery {v} is End-of-Life (< 3.0.0) and affected by known HTML prefilter XSS vulnerabilities (CVE-2020-11022, CVE-2020-11023, CVE-2019-11358)."
+                        "jQuery {ver} is End-of-Life (< 3.0.0) and affected by known HTML prefilter XSS vulnerabilities (CVE-2020-11022, CVE-2020-11023, CVE-2019-11358)."
                     ),
                     "Upgrade jQuery to >= 3.7.1.".to_owned(),
                 ))
-            } else if v < SemVer::new(3, 5, 0) {
+            } else if ver < JQUERY_XSS_THRESHOLD {
                 Some((
                     Severity::Medium,
                     format!(
-                        "jQuery {v} (< 3.5.0) is affected by HTML prefilter XSS issues (CVE-2020-11022, CVE-2020-11023)."
+                        "jQuery {ver} (< 3.5.0) is affected by HTML prefilter XSS issues (CVE-2020-11022, CVE-2020-11023)."
                     ),
                     "Upgrade jQuery to >= 3.7.1.".to_owned(),
                 ))
-            } else if v < SemVer::new(3, 7, 1) {
+            } else if ver < JQUERY_MAINTENANCE_THRESHOLD {
                 Some((
                     Severity::Low,
-                    format!("jQuery {v} is behind the current 3.7.x maintenance release."),
+                    format!("jQuery {ver} is behind the current 3.7.x maintenance release."),
                     "Update jQuery to >= 3.7.1.".to_owned(),
                 ))
             } else {
@@ -377,11 +405,11 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "angularjs" => {
-            if v.major == 1 {
+            if ver.major == 1 {
                 Some((
                     Severity::High,
                     format!(
-                        "AngularJS {v} (1.x) reached End-of-Life in December 2021 with unpatched XSS/ReDoS vulnerabilities."
+                        "AngularJS {ver} (1.x) reached End-of-Life in December 2021 with unpatched XSS/ReDoS vulnerabilities."
                     ),
                     "Migrate from AngularJS 1.x to a supported Angular release or modern maintained framework.".to_owned(),
                 ))
@@ -390,17 +418,17 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "angular" => {
-            if v < SemVer::new(16, 0, 0) {
+            if ver < ANGULAR_EOL_THRESHOLD {
                 Some((
                     Severity::Medium,
-                    format!("Angular {v} (< 16.0.0) is no longer receiving LTS security fixes."),
+                    format!("Angular {ver} (< 16.0.0) is no longer receiving LTS security fixes."),
                     "Upgrade Angular to a currently supported LTS major version (>= 17.x)."
                         .to_owned(),
                 ))
-            } else if v < SemVer::new(17, 0, 0) {
+            } else if ver < ANGULAR_LEGACY_THRESHOLD {
                 Some((
                     Severity::Low,
-                    format!("Angular {v} is an older major release."),
+                    format!("Angular {ver} is an older major release."),
                     "Plan upgrade to Angular >= 18.x.".to_owned(),
                 ))
             } else {
@@ -408,16 +436,16 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "react" => {
-            if v < SemVer::new(17, 0, 0) {
+            if ver < REACT_LEGACY_THRESHOLD {
                 Some((
                     Severity::Medium,
-                    format!("React {v} (< 17.0.0) is an outdated legacy major branch."),
+                    format!("React {ver} (< 17.0.0) is an outdated legacy major branch."),
                     "Upgrade React to >= 18.2.0.".to_owned(),
                 ))
-            } else if v < SemVer::new(18, 0, 0) {
+            } else if ver < REACT_MAINTENANCE_THRESHOLD {
                 Some((
                     Severity::Low,
-                    format!("React {v} (17.x) is behind current maintained React 18.x+."),
+                    format!("React {ver} (17.x) is behind current maintained React 18.x+."),
                     "Upgrade React to >= 18.2.0.".to_owned(),
                 ))
             } else {
@@ -425,11 +453,11 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "lodash" => {
-            if v < SemVer::new(4, 17, 21) {
+            if ver < LODASH_SAFE_THRESHOLD {
                 Some((
                     Severity::High,
                     format!(
-                        "Lodash {v} (< 4.17.21) is affected by known prototype pollution and ReDoS/template injection advisories (CVE-2021-23337, CVE-2020-8203)."
+                        "Lodash {ver} (< 4.17.21) is affected by known prototype pollution and ReDoS/template injection advisories (CVE-2021-23337, CVE-2020-8203)."
                     ),
                     "Upgrade Lodash to >= 4.17.21.".to_owned(),
                 ))
@@ -438,24 +466,24 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "bootstrap" => {
-            if v < SemVer::new(4, 0, 0) {
+            if ver < BOOTSTRAP_XSS_THRESHOLD {
                 Some((
                     Severity::High,
                     format!(
-                        "Bootstrap {v} (3.x) is End-of-Life and affected by tooltip/popover XSS advisories (CVE-2019-8331)."
+                        "Bootstrap {ver} (3.x) is End-of-Life and affected by tooltip/popover XSS advisories (CVE-2019-8331)."
                     ),
                     "Upgrade Bootstrap to >= 5.3.3.".to_owned(),
                 ))
-            } else if v < SemVer::new(5, 0, 0) {
+            } else if ver < BOOTSTRAP_EOL_THRESHOLD {
                 Some((
                     Severity::Medium,
-                    format!("Bootstrap {v} (4.x) reached End-of-Life in January 2023."),
+                    format!("Bootstrap {ver} (4.x) reached End-of-Life in January 2023."),
                     "Upgrade Bootstrap to >= 5.3.3.".to_owned(),
                 ))
-            } else if v < SemVer::new(5, 3, 0) {
+            } else if ver < BOOTSTRAP_MAINTENANCE_THRESHOLD {
                 Some((
                     Severity::Low,
-                    format!("Bootstrap {v} is behind the 5.3.x release line."),
+                    format!("Bootstrap {ver} is behind the 5.3.x release line."),
                     "Update Bootstrap to >= 5.3.3.".to_owned(),
                 ))
             } else {
@@ -463,21 +491,21 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
             }
         }
         "vue" => {
-            if v < SemVer::new(3, 0, 0) {
-                let sev = if v < SemVer::new(2, 7, 0) {
+            if ver < VUE_EOL_THRESHOLD {
+                let sev = if ver < VUE_HIGH_RISK_THRESHOLD {
                     Severity::High
                 } else {
                     Severity::Medium
                 };
                 Some((
                     sev,
-                    format!("Vue {v} (2.x) reached End-of-Life in December 2023."),
+                    format!("Vue {ver} (2.x) reached End-of-Life in December 2023."),
                     "Migrate from Vue 2.x to Vue 3.4+.".to_owned(),
                 ))
-            } else if v < SemVer::new(3, 4, 0) {
+            } else if ver < SemVer::new(3, 4, 0) {
                 Some((
                     Severity::Low,
-                    format!("Vue {v} is behind current Vue 3.4+ maintenance releases."),
+                    format!("Vue {ver} is behind current Vue 3.4+ maintenance releases."),
                     "Update Vue to >= 3.4.0.".to_owned(),
                 ))
             } else {

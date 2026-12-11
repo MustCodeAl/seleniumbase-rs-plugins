@@ -143,6 +143,8 @@ pub struct DetectionSignal {
     pub confidence: u8,
 }
 
+const MAX_CONFIDENCE: u8 = 100;
+
 impl DetectionSignal {
     /// Creates a new detection signal.
     pub fn new(
@@ -155,7 +157,7 @@ impl DetectionSignal {
             kind,
             name: name.into(),
             matched_value: matched_value.into(),
-            confidence: confidence.min(100),
+            confidence: confidence.min(MAX_CONFIDENCE),
         }
     }
 }
@@ -345,9 +347,9 @@ impl Page {
     ) -> Result<Self, DetectionError> {
         let html_expr = "document.documentElement ? document.documentElement.outerHTML : ''";
         let html = match handle.evaluate(html_expr).await {
-            Ok(serde_json::Value::String(s)) => s,
+            Ok(serde_json::Value::String(text)) => text,
             Ok(other) => other.to_string(),
-            Err(e) => return Err(DetectionError::ContentExtraction(e.to_string())),
+            Err(err) => return Err(DetectionError::ContentExtraction(err.to_string())),
         };
 
         let url = handle.url().await.ok();
@@ -357,8 +359,8 @@ impl Page {
         {
             for pair in cookie_str.split(';') {
                 let trimmed = pair.trim();
-                if let Some((k, v)) = trimmed.split_once('=') {
-                    cookies.push(Cookie::new(k.trim(), v.trim()));
+                if let Some((name, val)) = trimmed.split_once('=') {
+                    cookies.push(Cookie::new(name.trim(), val.trim()));
                 }
             }
         }

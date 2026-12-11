@@ -46,6 +46,8 @@ pub use profile_set::{BucketSignature, ProfileEntry, ProfileSet};
 pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
 
 const NAME: &str = "browser";
+pub(crate) const MS_PER_SECOND: u64 = 1_000;
+const MAX_RECORDED_TABS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProxyTarget {
@@ -115,7 +117,7 @@ impl BrowserSession {
         config.normalize_and_check()?;
         let store = session::Store::from_config(&config)?;
         let loaded_identity = match &store {
-            Some(s) => s.peek_identity(config.ttl_secs)?,
+            Some(store) => store.peek_identity(config.ttl_secs)?,
             None => None,
         };
         let identity = Self::merge_identity(&config, loaded_identity.as_ref());
@@ -337,7 +339,7 @@ impl BrowserSession {
         let expires_at_ms = self
             .config
             .ttl_secs
-            .map(|ttl| now_ms.saturating_add(ttl.saturating_mul(1_000)));
+            .map(|ttl| now_ms.saturating_add(ttl.saturating_mul(MS_PER_SECOND)));
         let (storage, tabs, identity) = {
             let live = self.live();
             (
@@ -369,7 +371,8 @@ impl BrowserSession {
             return;
         }
         let mut live = self.live();
-        if !live.tabs.iter().any(|existing| existing == url) && live.tabs.len() < 32 {
+        if !live.tabs.iter().any(|existing| existing == url) && live.tabs.len() < MAX_RECORDED_TABS
+        {
             live.tabs.push(url.to_owned());
         }
     }
@@ -447,7 +450,7 @@ impl Task for BrowserSession {
             if let Ok(current) = page.url().await {
                 self.record_tab(&current);
             }
-            if let Ok(Some((origin, st))) = flow::snapshot_page_storage(&*page).await {
+            if let Some((origin, st)) = flow::snapshot_page_storage(&*page).await? {
                 self.record_storage(origin, st);
             }
             let summary = self.save_container(&browser).await?;
@@ -695,7 +698,7 @@ impl Plugin for BrowserSession {
 
     async fn after_navigate(&self, page: &dyn PageHandle, outcome: &NavOutcome) -> Result<()> {
         self.record_tab(&outcome.url);
-        if let Ok(Some((origin, st))) = flow::snapshot_page_storage(page).await {
+        if let Some((origin, st)) = flow::snapshot_page_storage(page).await? {
             self.record_storage(origin, st);
         }
         Ok(())

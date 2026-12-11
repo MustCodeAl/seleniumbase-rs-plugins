@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -29,6 +30,10 @@ pub const NAME: &str = "visual-cloud";
 
 const DEFAULT_PERCY_URL: &str = "https://percy.io/api/v1";
 const DEFAULT_APPLITOOLS_URL: &str = "https://eyesapi.applitools.com/api/sessions";
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_PERCY_WIDTHS: [u32; 2] = [1280, 375];
+const HTTP_SUCCESS_START: u16 = 200;
+const HTTP_SUCCESS_END: u16 = 300;
 
 /// Errors produced by [`VisualCloudPlugin`], [`PercyUploader`], and [`ApplitoolsUploader`].
 #[derive(Debug, Error)]
@@ -183,7 +188,7 @@ impl PercyUploader {
         widths: &[u32],
     ) -> Value {
         let resolved_widths = if widths.is_empty() {
-            vec![1280, 375]
+            DEFAULT_PERCY_WIDTHS.to_vec()
         } else {
             widths.to_vec()
         };
@@ -358,14 +363,21 @@ impl ApplitoolsUploader {
 fn required_env(name: &'static str) -> Result<String> {
     std::env::var(name)
         .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
+        .map(|val| val.trim().to_owned())
+        .filter(|val| !val.is_empty())
         .ok_or(VisualCloudError::MissingEnv(name))
 }
 
 fn build_http_client() -> Result<Client> {
+    #[expect(
+        deprecated,
+        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+    )]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(Client::builder().no_proxy().build()?)
+    Ok(Client::builder()
+        .no_proxy()
+        .timeout(HTTP_REQUEST_TIMEOUT)
+        .build()?)
 }
 
 async fn parse_upload_response(
@@ -374,12 +386,13 @@ async fn parse_upload_response(
 ) -> Result<UploadResult> {
     let status = resp.status().as_u16();
     let text = resp.text().await?;
-    if !(200..300).contains(&status) {
+    if !(HTTP_SUCCESS_START..HTTP_SUCCESS_END).contains(&status) {
         return Err(VisualCloudError::Upload { status, body: text });
     }
-    let snapshot_id = serde_json::from_str::<Value>(&text).ok().and_then(|v| {
-        v.pointer("/data/id")
-            .or_else(|| v.get("id"))
+    let snapshot_id = serde_json::from_str::<Value>(&text).ok().and_then(|value| {
+        value
+            .pointer("/data/id")
+            .or_else(|| value.get("id"))
             .and_then(Value::as_str)
             .map(str::to_owned)
     });

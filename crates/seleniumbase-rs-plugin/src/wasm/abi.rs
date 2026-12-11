@@ -126,8 +126,6 @@ fn has_control_character(text: &str) -> bool {
     text.chars().any(char::is_control)
 }
 
-// ---- sbrs_name ------------------------------------------------------------
-
 fn name(bytes: &[u8]) -> Result<String, WasmError> {
     let name: String = parse(EXPORT_NAME, bytes)?;
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
@@ -148,8 +146,6 @@ fn name(bytes: &[u8]) -> Result<String, WasmError> {
         ))
     }
 }
-
-// ---- sbrs_launch_args -----------------------------------------------------
 
 fn launch_args(bytes: &[u8]) -> Result<Vec<String>, WasmError> {
     let args: Vec<String> = parse(EXPORT_LAUNCH_ARGS, bytes)?;
@@ -220,8 +216,6 @@ fn check_switch(arg: &str) -> Result<(), WasmError> {
     }
     Ok(())
 }
-
-// ---- sbrs_scripts ---------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -305,8 +299,6 @@ fn is_host(host: &str) -> bool {
     };
     !host.is_empty() && host.len() <= MAX_HOST_BYTES && host.split('.').all(label)
 }
-
-// ---- sbrs_blocked_urls ----------------------------------------------------
 
 fn blocked_urls(bytes: &[u8]) -> Result<Vec<String>, WasmError> {
     let patterns: Vec<String> = parse(EXPORT_BLOCKED_URLS, bytes)?;

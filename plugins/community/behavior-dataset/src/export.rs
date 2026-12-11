@@ -10,6 +10,9 @@ use crate::event::EventKind;
 use crate::persona::PersonaKind;
 use crate::scenario::ScenarioKind;
 
+const CSV_METRIC_DECIMALS: usize = 4;
+const CSV_CURVATURE_DECIMALS: usize = 6;
+
 impl DatasetBatch {
     /// Exports the batch in the requested [`ExportFormat`].
     ///
@@ -188,20 +191,20 @@ fn export_csv_events(samples: &[DatasetSample]) -> Result<String> {
                 ev.dt_ms,
                 ev.kind.as_str()
             )?;
-            push_opt_f64(&mut out, ev.x, 4)?;
-            push_opt_f64(&mut out, ev.y, 4)?;
-            push_opt_f64(&mut out, ev.dx, 4)?;
-            push_opt_f64(&mut out, ev.dy, 4)?;
-            push_opt_f64(&mut out, ev.velocity_px_s, 4)?;
-            push_opt_f64(&mut out, ev.acceleration_px_s2, 4)?;
-            push_opt_f64(&mut out, ev.jerk_px_s3, 4)?;
-            push_opt_f64(&mut out, ev.curvature_rad, 6)?;
+            push_opt_f64(&mut out, ev.x, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.y, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.dx, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.dy, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.velocity_px_s, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.acceleration_px_s2, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.jerk_px_s3, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.curvature_rad, CSV_CURVATURE_DECIMALS)?;
             out.push(',');
             if let Some(key) = ev.key.as_deref() {
                 push_csv_field(&mut out, key);
             }
-            push_opt_f64(&mut out, ev.dwell_ms, 4)?;
-            push_opt_f64(&mut out, ev.scroll_dy, 4)?;
+            push_opt_f64(&mut out, ev.dwell_ms, CSV_METRIC_DECIMALS)?;
+            push_opt_f64(&mut out, ev.scroll_dy, CSV_METRIC_DECIMALS)?;
         }
     }
     Ok(out)
@@ -210,45 +213,45 @@ fn export_csv_events(samples: &[DatasetSample]) -> Result<String> {
 fn export_csv_features(samples: &[DatasetSample]) -> Result<String> {
     let mut out = String::from(CSV_FEATURES_HEADER);
     for sample in samples {
-        let f = &sample.features;
-        let persona = f.persona.map_or("", PersonaKind::as_str);
+        let feat = &sample.features;
+        let persona = feat.persona.map_or("", PersonaKind::as_str);
         out.push('\n');
         push_csv_field(&mut out, &sample.id);
         write!(
             out,
             ",{},{},{},{},{},{:.4},{},{},{},{},{},{:.4},{:.4},{:.6},{:.6},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.6},{:.6},{:.6},{:.4},{:.4},{:.4},{},{:.6},{:.4},{:.4}",
-            f.is_human,
-            f.label,
+            feat.is_human,
+            feat.label,
             persona,
-            f.scenario.as_str(),
-            f.seed,
-            f.total_duration_ms,
-            f.event_count,
-            f.pointer_event_count,
-            f.stroke_count,
-            f.key_event_count,
-            f.scroll_event_count,
-            f.euclidean_distance_px,
-            f.arc_length_px,
-            f.straightness_index,
-            f.fitts_index_of_difficulty,
-            f.overshoot_count,
-            f.peak_velocity_px_s,
-            f.mean_velocity_px_s,
-            f.std_velocity_px_s,
-            f.mean_acceleration_px_s2,
-            f.std_acceleration_px_s2,
-            f.peak_jerk_px_s3,
-            f.mean_abs_curvature_rad,
-            f.std_curvature_rad,
-            f.tremor_high_freq_energy,
-            f.inter_key_mean_ms,
-            f.inter_key_std_ms,
-            f.mean_key_dwell_ms,
-            f.backspace_count,
-            f.typo_correction_rate,
-            f.mean_click_dwell_ms,
-            f.total_scroll_dy,
+            feat.scenario.as_str(),
+            feat.seed,
+            feat.total_duration_ms,
+            feat.event_count,
+            feat.pointer_event_count,
+            feat.stroke_count,
+            feat.key_event_count,
+            feat.scroll_event_count,
+            feat.euclidean_distance_px,
+            feat.arc_length_px,
+            feat.straightness_index,
+            feat.fitts_index_of_difficulty,
+            feat.overshoot_count,
+            feat.peak_velocity_px_s,
+            feat.mean_velocity_px_s,
+            feat.std_velocity_px_s,
+            feat.mean_acceleration_px_s2,
+            feat.std_acceleration_px_s2,
+            feat.peak_jerk_px_s3,
+            feat.mean_abs_curvature_rad,
+            feat.std_curvature_rad,
+            feat.tremor_high_freq_energy,
+            feat.inter_key_mean_ms,
+            feat.inter_key_std_ms,
+            feat.mean_key_dwell_ms,
+            feat.backspace_count,
+            feat.typo_correction_rate,
+            feat.mean_click_dwell_ms,
+            feat.total_scroll_dy,
         )?;
     }
     Ok(out)
@@ -256,10 +259,10 @@ fn export_csv_features(samples: &[DatasetSample]) -> Result<String> {
 
 fn push_opt_f64(out: &mut String, value: Option<f64>, decimals: usize) -> fmt::Result {
     out.push(',');
-    if let Some(v) = value
-        && v.is_finite()
+    if let Some(val) = value
+        && val.is_finite()
     {
-        write!(out, "{v:.decimals$}")?;
+        write!(out, "{val:.decimals$}")?;
     }
     Ok(())
 }

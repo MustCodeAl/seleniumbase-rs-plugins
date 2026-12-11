@@ -1,5 +1,6 @@
 //! Specialized HTTP header checks: HSTS, CSP, Permissions-Policy, CORS, and helpers.
 
+use crate::auditors::cwe;
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity};
 
 use super::HeaderAuditContext;
@@ -35,7 +36,7 @@ pub(crate) fn audit_hsts(url: &str, raw: &str, findings: &mut Vec<Finding>) {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(523)
+                .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
                 .wstg("WSTG-CONF-07")
                 .location(url)
                 .evidence(format!("Strict-Transport-Security: {raw}"))
@@ -54,7 +55,7 @@ pub(crate) fn audit_hsts(url: &str, raw: &str, findings: &mut Vec<Finding>) {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(523)
+                .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
                 .wstg("WSTG-CONF-07")
                 .location(url)
                 .evidence(format!("Strict-Transport-Security: {raw}"))
@@ -73,7 +74,7 @@ pub(crate) fn audit_hsts(url: &str, raw: &str, findings: &mut Vec<Finding>) {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(523)
+                .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
                 .wstg("WSTG-CONF-07")
                 .location(url)
                 .evidence(format!("Strict-Transport-Security: {raw}"))
@@ -93,7 +94,7 @@ pub(crate) fn audit_hsts(url: &str, raw: &str, findings: &mut Vec<Finding>) {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(523)
+            .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
             .wstg("WSTG-CONF-07")
             .location(url)
             .evidence(format!("Strict-Transport-Security: {raw}"))
@@ -113,7 +114,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(693)
+            .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
             .wstg("WSTG-CONF-12")
             .location(url)
             .evidence(format!(
@@ -142,7 +143,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(693)
+                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
                 .wstg("WSTG-CLNT-03")
                 .location(url)
                 .description("Without `script-src` or `default-src`, inline and external scripts run unrestricted.")
@@ -176,7 +177,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                         OwaspCategory::A03Injection,
                         AuditorKind::Headers,
                     )
-                    .cwe(79)
+                    .cwe(cwe::CROSS_SITE_SCRIPTING)
                     .wstg("WSTG-CLNT-03")
                     .location(url)
                     .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
@@ -194,7 +195,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                         OwaspCategory::A03Injection,
                         AuditorKind::Headers,
                     )
-                    .cwe(95)
+                    .cwe(cwe::EVAL_INJECTION)
                     .wstg("WSTG-CLNT-03")
                     .location(url)
                     .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
@@ -212,7 +213,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Headers,
                     )
-                    .cwe(693)
+                    .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
                     .wstg("WSTG-CLNT-03")
                     .location(url)
                     .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
@@ -230,7 +231,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                         OwaspCategory::A03Injection,
                         AuditorKind::Headers,
                     )
-                    .cwe(79)
+                    .cwe(cwe::CROSS_SITE_SCRIPTING)
                     .wstg("WSTG-CLNT-03")
                     .location(url)
                     .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
@@ -248,7 +249,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                         OwaspCategory::A02CryptographicFailures,
                         AuditorKind::Headers,
                     )
-                    .cwe(345)
+                    .cwe(cwe::INSUFFICIENT_VERIFICATION_OF_DATA_AUTHENTICITY)
                     .wstg("WSTG-CRYP-03")
                     .location(url)
                     .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
@@ -278,7 +279,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(693)
+                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
                 .wstg("WSTG-CONF-12")
                 .location(url)
                 .evidence(format!("{check_dir} {}", dir.raw_tokens.join(" ")))
@@ -304,7 +305,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(693)
+            .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
             .wstg("WSTG-CONF-12")
             .location(url)
             .description("Without `object-src 'none'`, legacy `<object>` / `<embed>` plugin contexts may bypass script restrictions.")
@@ -321,7 +322,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(693)
+            .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
             .wstg("WSTG-CONF-12")
             .location(url)
             .description("`base-uri` does not inherit from `default-src`; omitting it can permit `<base>` tag injection hijacking relative script URLs.")
@@ -338,7 +339,7 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(1021)
+            .cwe(cwe::IMPROPER_RESTRICTION_OF_RENDERED_UI)
             .wstg("WSTG-CLNT-09")
             .location(url)
             .description("`frame-ancestors` supersedes `X-Frame-Options` and does not fall back to `default-src`.")
@@ -361,7 +362,7 @@ pub(crate) fn audit_permissions_policy(url: &str, raw: &str, findings: &mut Vec<
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(16)
+                .cwe(cwe::CONFIGURATION)
                 .wstg("WSTG-CONF-07")
                 .location(url)
                 .evidence(format!("Permissions-Policy: {raw}"))
@@ -389,7 +390,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
                 OwaspCategory::A01BrokenAccessControl,
                 AuditorKind::Headers,
             )
-            .cwe(942)
+            .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
             .wstg("WSTG-CLNT-07")
             .location(ctx.url)
             .evidence("Access-Control-Allow-Origin: *, Access-Control-Allow-Credentials: true")
@@ -414,7 +415,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
                 OwaspCategory::A01BrokenAccessControl,
                 AuditorKind::Headers,
             )
-            .cwe(942)
+            .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
             .wstg("WSTG-CLNT-07")
             .location(ctx.url)
             .evidence(format!(
@@ -434,7 +435,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(942)
+            .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
             .wstg("WSTG-CLNT-07")
             .location(ctx.url)
             .evidence("Access-Control-Allow-Origin: *")
@@ -458,7 +459,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
                     OwaspCategory::A01BrokenAccessControl,
                     AuditorKind::Headers,
                 )
-                .cwe(942)
+                .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
                 .wstg("WSTG-CLNT-07")
                 .location(ctx.url)
                 .evidence(format!(
@@ -486,7 +487,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(942)
+                .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
                 .wstg("WSTG-CLNT-07")
                 .location(ctx.url)
                 .evidence(format!("Access-Control-Allow-Origin: {acao_trimmed}"))

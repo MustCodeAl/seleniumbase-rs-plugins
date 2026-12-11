@@ -18,6 +18,9 @@ const MAX_STEPS: usize = 100;
 /// Default selector wait timeout in milliseconds.
 const DEFAULT_WAIT_MS: u64 = 10_000;
 
+/// Interval between DOM polls while waiting for a selector.
+const SELECTOR_POLL_INTERVAL_MS: u64 = 150;
+
 /// Input payload for `sbrs plugin run browser` when `interactive` is false.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -99,7 +102,11 @@ pub(crate) async fn snapshot_page_storage(
             return null;
         }
     })()"#;
-    let value = page.evaluate(js).await?;
+    let value = match page.evaluate(js).await {
+        Ok(value) => value,
+        Err(PluginError::NotSupported(_) | PluginError::Capability { .. }) => return Ok(None),
+        Err(err) => return Err(err),
+    };
     if value.is_null() {
         return Ok(None);
     }
@@ -111,11 +118,11 @@ pub(crate) async fn snapshot_page_storage(
     };
     let local_storage = obj
         .get("local_storage")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
         .unwrap_or_default();
     let session_storage = obj
         .get("session_storage")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
         .unwrap_or_default();
     Ok(Some((
         origin.to_owned(),
@@ -135,13 +142,15 @@ async fn wait_for_selector(
     let sel = serde_json::to_string(selector)
         .map_err(|_| PluginError::other("browser: invalid selector"))?;
     let expr = format!("Boolean(document.querySelector({sel}))");
-    let attempts = (timeout_ms / 150).max(1);
+    let attempts = (timeout_ms / SELECTOR_POLL_INTERVAL_MS).max(1);
     for _ in 0..attempts {
         if page.evaluate(&expr).await? == Value::Bool(true) {
             return Ok(());
         }
         if let Some(clock) = browser.clock() {
-            clock.sleep(Duration::from_millis(150)).await;
+            clock
+                .sleep(Duration::from_millis(SELECTOR_POLL_INTERVAL_MS))
+                .await;
         } else {
             break;
         }
@@ -204,8 +213,8 @@ pub(crate) async fn execute(
             "browser: flow exceeds {MAX_STEPS} steps"
         )));
     }
-    if let Some(ref u) = flow.url {
-        validate_url(u)?;
+    if let Some(ref start_url) = flow.url {
+        validate_url(start_url)?;
     }
 
     let mut page = browser.new_page(flow.url.as_deref()).await?;
@@ -213,8 +222,8 @@ pub(crate) async fn execute(
     let mut captured_storage: Vec<(String, OriginStorage)> = Vec::new();
     let mut extracted = serde_json::Map::new();
 
-    if let Some(ref u) = flow.url {
-        visited_urls.push(u.clone());
+    if let Some(ref start_url) = flow.url {
+        visited_urls.push(start_url.clone());
     }
 
     for step in &flow.steps {
@@ -225,15 +234,15 @@ pub(crate) async fn execute(
                 visited_urls.push(url.clone());
             }
             FlowStep::NewTab { url } => {
-                if let Some(u) = url {
-                    validate_url(u)?;
+                if let Some(tab_url) = url {
+                    validate_url(tab_url)?;
                 }
-                if let Ok(Some(pair)) = snapshot_page_storage(&*page).await {
+                if let Some(pair) = snapshot_page_storage(&*page).await? {
                     captured_storage.push(pair);
                 }
                 page = browser.new_page(url.as_deref()).await?;
-                if let Some(u) = url {
-                    visited_urls.push(u.clone());
+                if let Some(tab_url) = url {
+                    visited_urls.push(tab_url.clone());
                 }
             }
             FlowStep::WaitFor {
@@ -304,7 +313,7 @@ pub(crate) async fn execute(
         extracted.insert(name.clone(), val);
     }
 
-    if let Ok(Some(pair)) = snapshot_page_storage(&*page).await {
+    if let Some(pair) = snapshot_page_storage(&*page).await? {
         captured_storage.push(pair);
     }
     if let Ok(current) = page.url().await

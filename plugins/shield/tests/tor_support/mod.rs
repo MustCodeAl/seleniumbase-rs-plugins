@@ -106,20 +106,24 @@ async fn read_vec(stream: &mut TcpStream, length: usize) -> io::Result<Vec<u8>> 
     Ok(bytes)
 }
 
-async fn serve(mut s: TcpStream, answer: Answer, log: Arc<Mutex<Vec<Seen>>>) {
-    if serve_inner(&mut s, answer, &log).await.is_err() {
+async fn serve(mut stream: TcpStream, answer: Answer, log: Arc<Mutex<Vec<Seen>>>) {
+    if serve_inner(&mut stream, answer, &log).await.is_err() {
         // Test peers intentionally send malformed/truncated handshakes and disconnect early.
     }
 }
 
-async fn serve_inner(s: &mut TcpStream, answer: Answer, log: &Mutex<Vec<Seen>>) -> io::Result<()> {
+async fn serve_inner(
+    stream: &mut TcpStream,
+    answer: Answer,
+    log: &Mutex<Vec<Seen>>,
+) -> io::Result<()> {
     let push = |entry: Seen| {
         log.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(entry)
     };
-    let mut greeting = read_vec(s, 2).await?;
-    let methods = read_vec(s, usize::from(greeting[1])).await?;
+    let mut greeting = read_vec(stream, 2).await?;
+    let methods = read_vec(stream, usize::from(greeting[1])).await?;
     greeting.extend_from_slice(&methods);
     let mut entry = Seen {
         greeting,
@@ -127,51 +131,50 @@ async fn serve_inner(s: &mut TcpStream, answer: Answer, log: &Mutex<Vec<Seen>>) 
     };
     if matches!(answer, Answer::NoAcceptableMethod) {
         push(entry);
-        return s.write_all(&[5, 0xff]).await;
+        return stream.write_all(&[5, 0xff]).await;
     }
     if !methods.contains(&2) {
-        // A probe: no authentication, and nothing more is sent.
         push(entry);
-        s.write_all(&[5, 0]).await?;
+        stream.write_all(&[5, 0]).await?;
         let mut rest = [0u8; 64];
-        while s.read(&mut rest).await? != 0 {}
+        while stream.read(&mut rest).await? != 0 {}
         return Ok(());
     }
-    s.write_all(&[5, 2]).await?;
-    let mut auth = read_vec(s, 2).await?;
-    auth.extend(read_vec(s, usize::from(auth[1])).await?);
-    let password_length = read_vec(s, 1).await?;
+    stream.write_all(&[5, 2]).await?;
+    let mut auth = read_vec(stream, 2).await?;
+    auth.extend(read_vec(stream, usize::from(auth[1])).await?);
+    let password_length = read_vec(stream, 1).await?;
     auth.extend_from_slice(&password_length);
-    auth.extend(read_vec(s, usize::from(password_length[0])).await?);
+    auth.extend(read_vec(stream, usize::from(password_length[0])).await?);
     entry.auth = auth;
     if matches!(answer, Answer::RefuseAuth) {
         push(entry);
-        return s.write_all(&[1, 1]).await;
+        return stream.write_all(&[1, 1]).await;
     }
-    s.write_all(&[1, 0]).await?;
-    let mut request = read_vec(s, 4).await?;
+    stream.write_all(&[1, 0]).await?;
+    let mut request = read_vec(stream, 4).await?;
     match request[3] {
-        1 => request.extend(read_vec(s, 4 + 2).await?),
-        4 => request.extend(read_vec(s, 16 + 2).await?),
+        1 => request.extend(read_vec(stream, 4 + 2).await?),
+        4 => request.extend(read_vec(stream, 16 + 2).await?),
         _ => {
-            let length = read_vec(s, 1).await?;
+            let length = read_vec(stream, 1).await?;
             request.extend_from_slice(&length);
-            request.extend(read_vec(s, usize::from(length[0]) + 2).await?);
+            request.extend(read_vec(stream, usize::from(length[0]) + 2).await?);
         }
     }
     entry.request = request;
     push(entry);
     match answer {
-        Answer::Reply(code) => s.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await,
+        Answer::Reply(code) => stream.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await,
         _ => {
-            s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+            stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
             let mut buffer = [0u8; 1024];
             loop {
-                let n = s.read(&mut buffer).await?;
-                if n == 0 {
+                let bytes_read = stream.read(&mut buffer).await?;
+                if bytes_read == 0 {
                     return Ok(());
                 }
-                s.write_all(&buffer[..n]).await?;
+                stream.write_all(&buffer[..bytes_read]).await?;
             }
         }
     }
@@ -206,6 +209,20 @@ impl CountingListener {
 
     pub fn accepted(&self) -> usize {
         self.count.load(Ordering::SeqCst)
+    }
+
+    /// Connects a sentinel client and waits for the listener loop to accept it
+    /// so any connection queued earlier has already been counted, then returns
+    /// the number of non-sentinel connections accepted.
+    pub async fn sync_accepted(self) -> usize {
+        let before = self.accepted();
+        let probe = TcpStream::connect(self.addr).await.expect("sync probe");
+        wait_for("sentinel connection to be accepted", || {
+            self.accepted() > before
+        })
+        .await;
+        drop(probe);
+        self.accepted() - 1
     }
 }
 

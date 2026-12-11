@@ -233,7 +233,6 @@ fn render_table(table: &ElementRef, out: &mut String) {
     out.push('\n');
     let mut has_header = false;
 
-    // Search for <th> in the table
     let th_sel = scraper::Selector::parse("th").ok();
     let tr_sel = scraper::Selector::parse("tr").ok();
     let td_sel = scraper::Selector::parse("td").ok();
@@ -247,9 +246,9 @@ fn render_table(table: &ElementRef, out: &mut String) {
         if !headers.is_empty() {
             has_header = true;
             out.push('|');
-            for h in &headers {
+            for header in &headers {
                 out.push(' ');
-                out.push_str(h);
+                out.push_str(header);
                 out.push_str(" |");
             }
             out.push('\n');
@@ -269,10 +268,10 @@ fn render_table(table: &ElementRef, out: &mut String) {
 
             if !cells.is_empty() {
                 if !has_header {
-                    // Generate dummy header for valid markdown table
+                    // Markdown tables require a header row even when the HTML table omits `<th>`.
                     out.push('|');
-                    for (i, _) in cells.iter().enumerate() {
-                        out.push_str(&format!(" Col {} |", i + 1));
+                    for (idx, _) in cells.iter().enumerate() {
+                        out.push_str(&format!(" Col {} |", idx + 1));
                     }
                     out.push_str("\n|");
                     for _ in &cells {
@@ -283,9 +282,9 @@ fn render_table(table: &ElementRef, out: &mut String) {
                 }
 
                 out.push('|');
-                for c in &cells {
+                for cell in &cells {
                     out.push(' ');
-                    out.push_str(c);
+                    out.push_str(cell);
                     out.push_str(" |");
                 }
                 out.push('\n');

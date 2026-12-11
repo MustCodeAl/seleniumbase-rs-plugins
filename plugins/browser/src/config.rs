@@ -15,9 +15,14 @@ use crate::geo;
 #[error("{0}")]
 pub(crate) struct NameError(String);
 
+const MAX_SESSION_NAME_LEN: usize = 64;
+const MAX_REFERRER_VALUE_BYTES: usize = 8_192;
+const MAX_LATITUDE_DEG: f64 = 90.0;
+const MAX_LONGITUDE_DEG: f64 = 180.0;
+
 /// Validates a container/session name (`1..=64` ASCII alnum/`.`/`_`/`-`, starting with alnum).
 pub(crate) fn check_name(name: &str) -> std::result::Result<(), NameError> {
-    if name.is_empty() || name.len() > 64 {
+    if name.is_empty() || name.len() > MAX_SESSION_NAME_LEN {
         return Err(NameError("`session` must be 1 to 64 characters".to_owned()));
     }
     let mut bytes = name.bytes();
@@ -110,7 +115,8 @@ impl ProfileReferrerRule {
             )));
         }
         if let Some(ref val) = self.replace_with
-            && (val.len() > 8192 || val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0))
+            && (val.len() > MAX_REFERRER_VALUE_BYTES
+                || val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0))
         {
             return Err(bad(
                 "`referrer_rules.replace_with` contains control characters or exceeds 8 KiB",
@@ -614,8 +620,8 @@ impl SessionConfig {
         if let Some([lat, lon]) = self.geolocation
             && (!lat.is_finite()
                 || !lon.is_finite()
-                || !(-90.0..=90.0).contains(&lat)
-                || !(-180.0..=180.0).contains(&lon))
+                || !(-MAX_LATITUDE_DEG..=MAX_LATITUDE_DEG).contains(&lat)
+                || !(-MAX_LONGITUDE_DEG..=MAX_LONGITUDE_DEG).contains(&lon))
         {
             return Err(bad(
                 "`geolocation` must be finite [latitude, longitude] within [-90, 90] and [-180, 180]",

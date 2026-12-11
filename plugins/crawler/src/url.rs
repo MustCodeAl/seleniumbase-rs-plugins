@@ -9,6 +9,11 @@ use std::net::Ipv4Addr;
 
 /// The longest address the crawler accepts; longer links are ignored.
 pub(crate) const MAX_URL_LEN: usize = 4096;
+const HTTP_DEFAULT_PORT: u16 = 80;
+const HTTPS_DEFAULT_PORT: u16 = 443;
+const PERCENT_ESCAPE_LEN: usize = 3;
+const COUNTRY_SLD_MAX_LEN: usize = 3;
+const COUNTRY_SITE_LABELS: usize = 3;
 
 /// A parsed `http` or `https` address, in normal form.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +46,14 @@ impl WebUrl {
         if authority.is_empty() || authority.contains('@') {
             return None;
         }
-        let (host, port) = split_host_port(authority, if https { 443 } else { 80 })?;
+        let (host, port) = split_host_port(
+            authority,
+            if https {
+                HTTPS_DEFAULT_PORT
+            } else {
+                HTTP_DEFAULT_PORT
+            },
+        )?;
         let tail = tail.split('#').next().unwrap_or_default();
         let (path, query) = match tail.split_once('?') {
             Some((path, query)) => (path, Some(query)),
@@ -57,7 +69,11 @@ impl WebUrl {
     }
 
     fn default_port(&self) -> u16 {
-        if self.https { 443 } else { 80 }
+        if self.https {
+            HTTPS_DEFAULT_PORT
+        } else {
+            HTTP_DEFAULT_PORT
+        }
     }
 
     /// `scheme://host[:port]`, without a trailing slash.
@@ -173,7 +189,7 @@ fn upper_escapes(text: &str) -> String {
         {
             bytes[index + 1] = bytes[index + 1].to_ascii_uppercase();
             bytes[index + 2] = bytes[index + 2].to_ascii_uppercase();
-            index += 3;
+            index += PERCENT_ESCAPE_LEN;
         } else {
             index += 1;
         }
@@ -195,8 +211,8 @@ fn site(host: &str) -> String {
     if count <= 2 {
         return host.to_owned();
     }
-    let take = if labels[count - 1].len() == 2 && labels[count - 2].len() <= 3 {
-        3
+    let take = if labels[count - 1].len() == 2 && labels[count - 2].len() <= COUNTRY_SLD_MAX_LEN {
+        COUNTRY_SITE_LABELS
     } else {
         2
     };
@@ -208,26 +224,28 @@ fn site(host: &str) -> String {
 pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    let (mut p, mut t) = (0, 0);
+    let (mut pat_idx, mut text_idx) = (0, 0);
     let mut star: Option<usize> = None;
     let mut mark = 0;
-    while t < text.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
-            p += 1;
-            t += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some(p);
-            mark = t;
-            p += 1;
-        } else if let Some(s) = star {
-            p = s + 1;
+    while text_idx < text.len() {
+        if pat_idx < pattern.len()
+            && (pattern[pat_idx] == '?' || pattern[pat_idx] == text[text_idx])
+        {
+            pat_idx += 1;
+            text_idx += 1;
+        } else if pat_idx < pattern.len() && pattern[pat_idx] == '*' {
+            star = Some(pat_idx);
+            mark = text_idx;
+            pat_idx += 1;
+        } else if let Some(star_idx) = star {
+            pat_idx = star_idx + 1;
             mark += 1;
-            t = mark;
+            text_idx = mark;
         } else {
             return false;
         }
     }
-    pattern[p..].iter().all(|c| *c == '*')
+    pattern[pat_idx..].iter().all(|c| *c == '*')
 }
 
 #[cfg(test)]

@@ -206,14 +206,15 @@ impl Capability {
         match (self, wanted) {
             (C::PageScript(HostScope::Everywhere), C::PageScript(_)) => true,
             (C::PageScript(HostScope::Hosts(have)), C::PageScript(HostScope::Hosts(want))) => {
-                want.iter().all(|h| have.contains(h))
+                want.iter().all(|host| have.contains(host))
             }
             (C::HostNet(NetScope::Any), C::HostNet(_)) => true,
             (C::Raw(RawKind::Cdp), C::Cdp(_)) => true,
-            (C::HostFsRead(a), C::HostFsRead(b)) | (C::HostFsWrite(a), C::HostFsWrite(b)) => {
-                a == b
-                    || matches!((a, b), (PathScope::Declared(have), PathScope::Declared(want))
-                        if want.iter().all(|p| have.contains(p)))
+            (C::HostFsRead(have_scope), C::HostFsRead(want_scope))
+            | (C::HostFsWrite(have_scope), C::HostFsWrite(want_scope)) => {
+                have_scope == want_scope
+                    || matches!((have_scope, want_scope), (PathScope::Declared(have), PathScope::Declared(want))
+                        if want.iter().all(|path| have.contains(path)))
             }
             _ => self == wanted,
         }
@@ -232,10 +233,12 @@ impl fmt::Display for Capability {
             C::LaunchExtensions => f.write_str("launch.extensions"),
             C::LaunchProfile => f.write_str("launch.profile"),
             C::PageScript(HostScope::Everywhere) => f.write_str("page.script:*"),
-            C::PageScript(HostScope::Hosts(h)) => write!(f, "page.script:{}", h.join(",")),
+            C::PageScript(HostScope::Hosts(hosts)) => {
+                write!(f, "page.script:{}", hosts.join(","))
+            }
             C::PageEvaluate => f.write_str("page.evaluate"),
             C::PageNavigate => f.write_str("page.navigate"),
-            C::Cdp(d) => write!(f, "cdp:{d}"),
+            C::Cdp(domain) => write!(f, "cdp:{domain}"),
             C::NetObserve => f.write_str("net.observe"),
             C::NetSensitive => f.write_str("net.sensitive"),
             C::NetBodies => f.write_str("net.bodies"),
@@ -251,8 +254,8 @@ impl fmt::Display for Capability {
             C::ArtifactsWrite => f.write_str("artifacts.write"),
             C::HostNet(NetScope::Loopback) => f.write_str("host.net:loopback"),
             C::HostNet(NetScope::Any) => f.write_str("host.net:any"),
-            C::HostFsRead(s) => write!(f, "host.fs.read:{}", path_scope(s)),
-            C::HostFsWrite(s) => write!(f, "host.fs.write:{}", path_scope(s)),
+            C::HostFsRead(scope) => write!(f, "host.fs.read:{}", path_scope(scope)),
+            C::HostFsWrite(scope) => write!(f, "host.fs.write:{}", path_scope(scope)),
             C::HostProcess => f.write_str("host.process"),
             C::Clock => f.write_str("clock"),
             C::Random => f.write_str("random"),
@@ -270,7 +273,7 @@ fn path_scope(scope: &PathScope) -> String {
         PathScope::RunOutput => "run-output".to_owned(),
         PathScope::Declared(paths) => paths
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|path| path.display().to_string())
             .collect::<Vec<_>>()
             .join(","),
     }
@@ -286,19 +289,19 @@ impl FromStr for Capability {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         use Capability as C;
-        let list = |v: &str| -> Vec<String> {
-            v.split(',')
-                .filter(|s| !s.is_empty())
+        let list = |raw: &str| -> Vec<String> {
+            raw.split(',')
+                .filter(|item| !item.is_empty())
                 .map(str::to_owned)
                 .collect()
         };
-        let scope = |v: &str| match v {
+        let scope = |raw: &str| match raw {
             "temp" => PathScope::Temp,
             "run-output" => PathScope::RunOutput,
             other => PathScope::Declared(list(other).into_iter().map(PathBuf::from).collect()),
         };
         let (head, arg) = match text.split_once(':') {
-            Some((h, a)) => (h, Some(a)),
+            Some((prefix, value)) => (prefix, Some(value)),
             None => (text, None),
         };
         Ok(match (head, arg) {
@@ -315,7 +318,7 @@ impl FromStr for Capability {
             }
             ("page.evaluate", None) => C::PageEvaluate,
             ("page.navigate", None) => C::PageNavigate,
-            ("cdp", Some(d)) if !d.is_empty() => C::Cdp(Cow::Owned(d.to_owned())),
+            ("cdp", Some(domain)) if !domain.is_empty() => C::Cdp(Cow::Owned(domain.to_owned())),
             ("net.observe", None) => C::NetObserve,
             ("net.sensitive", None) => C::NetSensitive,
             ("net.bodies", None) => C::NetBodies,
@@ -331,8 +334,8 @@ impl FromStr for Capability {
             ("artifacts.write", None) => C::ArtifactsWrite,
             ("host.net", Some("loopback")) => C::HostNet(NetScope::Loopback),
             ("host.net", Some("any")) => C::HostNet(NetScope::Any),
-            ("host.fs.read", Some(s)) if !s.is_empty() => C::HostFsRead(scope(s)),
-            ("host.fs.write", Some(s)) if !s.is_empty() => C::HostFsWrite(scope(s)),
+            ("host.fs.read", Some(raw)) if !raw.is_empty() => C::HostFsRead(scope(raw)),
+            ("host.fs.write", Some(raw)) if !raw.is_empty() => C::HostFsWrite(scope(raw)),
             ("host.process", None) => C::HostProcess,
             ("clock", None) => C::Clock,
             ("random", None) => C::Random,
@@ -408,7 +411,7 @@ impl CapabilitySet {
         Self(
             self.0
                 .iter()
-                .filter(|c| c.risk() != Risk::Critical)
+                .filter(|cap| cap.risk() != Risk::Critical)
                 .cloned()
                 .collect(),
         )

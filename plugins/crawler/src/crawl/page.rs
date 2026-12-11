@@ -3,12 +3,18 @@
 use seleniumbase_rs_plugin::{PageHandle, PluginError, Result};
 use serde_json::{Value, json};
 
-use crate::config::CrawlerConfig;
+use crate::config::{CrawlerConfig, HTTP_STATUS_MAX, HTTP_STATUS_MIN};
 use crate::nav::robots::{AGENT, Robots};
 use crate::nav::scope::Matcher;
 use crate::url::normalise;
 
 use super::types::{Crawl, Item, Landed, Visit, VisitOptions, shown};
+
+const MAX_TITLE_CHARS: usize = 500;
+const HTTP_CLIENT_ERROR_MIN: u64 = 400;
+const HTTP_CLIENT_ERROR_MAX: u64 = 499;
+const HTTP_SERVER_ERROR_MIN: u64 = 500;
+const HTTP_SERVER_ERROR_MAX: u64 = 599;
 
 /// The page script: reads the title, the status and the links of the page.
 const PAGE_JS: &str = include_str!("../page.js");
@@ -25,13 +31,13 @@ pub(crate) fn read_landed(reply: &Value) -> Option<Landed> {
         .unwrap_or_default()
         .trim()
         .chars()
-        .take(500)
+        .take(MAX_TITLE_CHARS)
         .collect();
     let status = object
         .get("status")
         .and_then(Value::as_u64)
         .and_then(|s| u16::try_from(s).ok())
-        .filter(|s| (100..=599).contains(s));
+        .filter(|s| (HTTP_STATUS_MIN..=HTTP_STATUS_MAX).contains(s));
     let links = object
         .get("links")
         .and_then(Value::as_array)
@@ -215,8 +221,8 @@ pub(crate) async fn fetch_robots_page(page: &dyn PageHandle, origin: &str) -> Re
         .and_then(Value::as_str)
         .unwrap_or_default();
     Ok(match status {
-        Some(500..=599) => Robots::disallow_all(),
-        Some(400..=499) => Robots::allow_all(),
+        Some(HTTP_SERVER_ERROR_MIN..=HTTP_SERVER_ERROR_MAX) => Robots::disallow_all(),
+        Some(HTTP_CLIENT_ERROR_MIN..=HTTP_CLIENT_ERROR_MAX) => Robots::allow_all(),
         _ => Robots::parse(text, AGENT),
     })
 }

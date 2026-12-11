@@ -116,12 +116,10 @@ impl TableData {
         let mut headers = Vec::new();
         let mut rows = Vec::new();
 
-        // 1. Try finding <th> in <thead> or first <tr>
         for th in table_elem.select(&TH_SEL) {
             headers.push(element_text(&th));
         }
 
-        // 2. Extract rows
         for tr in table_elem.select(&TR_SEL) {
             let mut row = Vec::new();
             for td in tr.select(&TD_SEL) {

@@ -5,6 +5,15 @@ use std::path::Path;
 
 /// Unpacked archives above this size are refused, as a guard against zip bombs.
 pub(crate) const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
+const CRX_MAGIC: &[u8] = b"Cr24";
+const CRX_WORD_BYTES: usize = 4;
+const CRX_VERSION_OFFSET: usize = 4;
+const CRX_HEADER_LEN_OFFSET: usize = 8;
+const CRX_LEGACY_SIG_LEN_OFFSET: usize = 12;
+const CRX_PROTOBUF_VERSION: usize = 3;
+const CRX_PROTOBUF_FIXED_HEADER_BYTES: usize = 12;
+const CRX_LEGACY_VERSION: usize = 2;
+const CRX_LEGACY_FIXED_HEADER_BYTES: usize = 16;
 
 /// Why a file could not be unpacked.
 #[derive(Debug)]
@@ -34,18 +43,20 @@ impl std::error::Error for CrxError {}
 /// [`CrxError::NotCrx`] when the bytes are not a CRX file.
 pub fn archive(crx: &[u8]) -> std::result::Result<&[u8], CrxError> {
     let word = |at: usize| -> std::result::Result<usize, CrxError> {
-        crx.get(at..at + 4)
+        crx.get(at..at + CRX_WORD_BYTES)
             .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
             .ok_or_else(|| CrxError::NotCrx("the header is cut short".into()))
     };
-    if crx.get(..4) != Some(b"Cr24") {
+    if crx.get(..CRX_MAGIC.len()) != Some(CRX_MAGIC) {
         return Err(CrxError::NotCrx("it does not start with `Cr24`".into()));
     }
-    let start = match word(4)? {
-        3 => 12usize.checked_add(word(8)?),
-        2 => 16usize
-            .checked_add(word(8)?)
-            .and_then(|n| n.checked_add(word(12).ok()?)),
+    let start = match word(CRX_VERSION_OFFSET)? {
+        CRX_PROTOBUF_VERSION => {
+            CRX_PROTOBUF_FIXED_HEADER_BYTES.checked_add(word(CRX_HEADER_LEN_OFFSET)?)
+        }
+        CRX_LEGACY_VERSION => CRX_LEGACY_FIXED_HEADER_BYTES
+            .checked_add(word(CRX_HEADER_LEN_OFFSET)?)
+            .and_then(|offset| offset.checked_add(word(CRX_LEGACY_SIG_LEN_OFFSET).ok()?)),
         version => return Err(CrxError::NotCrx(format!("unknown version {version}"))),
     }
     .ok_or_else(|| CrxError::NotCrx("the header lengths overflow".into()))?;

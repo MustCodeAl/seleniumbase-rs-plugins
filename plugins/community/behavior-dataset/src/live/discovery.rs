@@ -4,7 +4,12 @@ use std::str::FromStr;
 
 use serde_json::Value;
 
+use crate::event::MIN_TARGET_WIDTH_PX;
+
 use super::types::{DiscoveredElement, ElementRole, ParsedPageDiscovery};
+
+const DEFAULT_VIEWPORT_WIDTH_PX: f64 = 1366.0;
+const DEFAULT_VIEWPORT_HEIGHT_PX: f64 = 820.0;
 
 /// Read-only DOM element discovery script evaluated on live pages via `PageHandle::evaluate`.
 ///
@@ -213,13 +218,13 @@ pub(crate) fn parse_page_discovery(fallback_url: &str, value: &Value) -> ParsedP
         .or_else(|| value.get("viewport_width"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(1366.0);
+        .unwrap_or(DEFAULT_VIEWPORT_WIDTH_PX);
     let viewport_height = value
         .get("viewportHeight")
         .or_else(|| value.get("viewport_height"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(820.0);
+        .unwrap_or(DEFAULT_VIEWPORT_HEIGHT_PX);
     let scroll_height = value
         .get("scrollHeight")
         .or_else(|| value.get("scroll_height"))
@@ -290,7 +295,11 @@ fn parse_single_element(item: &Value) -> Option<DiscoveredElement> {
     let y = item.get("y").and_then(Value::as_f64).unwrap_or(0.0);
     let width = item.get("width").and_then(Value::as_f64).unwrap_or(0.0);
     let height = item.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-    if !x.is_finite() || !y.is_finite() || width < 4.0 || height < 4.0 {
+    if !x.is_finite()
+        || !y.is_finite()
+        || width < MIN_TARGET_WIDTH_PX
+        || height < MIN_TARGET_WIDTH_PX
+    {
         return None;
     }
 

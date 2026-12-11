@@ -13,6 +13,12 @@ use super::types::string_array;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+const REQUIRED_MANIFEST_VERSION: u64 = 3;
+const CRX_MIN_HEADER_BYTES: usize = 12;
+const CRX_VERSION_OFFSET: usize = 4;
+const CRX_VERSION_END: usize = 8;
+const CRX_LEGACY_VERSION: u32 = 2;
+const CRX_PROTOBUF_VERSION: u32 = 3;
 
 /// Known relative paths where PTK places `modules.json` inside an unpacked extension.
 const PTK_MODULE_CANDIDATES: &[&str] = &[
@@ -326,7 +332,7 @@ fn validate_mv3_manifest(dir: &Path) -> Result<PtkManifestInfo> {
             path: manifest_path.clone(),
             reason: "manifest.json is missing numeric manifest_version".to_owned(),
         })?;
-    if mv != 3 {
+    if mv != REQUIRED_MANIFEST_VERSION {
         return Err(OwaspError::InvalidExtension {
             path: manifest_path,
             reason: format!("manifest_version is {mv}; only Manifest V3 (3) is supported"),
@@ -401,16 +407,29 @@ fn validate_packed_archive(path: &Path) -> Result<PackedArchiveFormat> {
         source,
     })?;
     if header.starts_with(b"Cr24") {
-        if header.len() < 12 {
+        let Some(version_slice) = header.get(CRX_VERSION_OFFSET..CRX_VERSION_END) else {
+            return Err(OwaspError::InvalidExtension {
+                path: path.to_path_buf(),
+                reason: "truncated CRX header".to_owned(),
+            });
+        };
+        if header.len() < CRX_MIN_HEADER_BYTES {
             return Err(OwaspError::InvalidExtension {
                 path: path.to_path_buf(),
                 reason: "truncated CRX header".to_owned(),
             });
         }
-        let version = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+        let version_bytes: [u8; 4] =
+            version_slice
+                .try_into()
+                .map_err(|_| OwaspError::InvalidExtension {
+                    path: path.to_path_buf(),
+                    reason: "truncated CRX header".to_owned(),
+                })?;
+        let version = u32::from_le_bytes(version_bytes);
         return match version {
-            2 => Ok(PackedArchiveFormat::Crx2),
-            3 => Ok(PackedArchiveFormat::Crx3),
+            CRX_LEGACY_VERSION => Ok(PackedArchiveFormat::Crx2),
+            CRX_PROTOBUF_VERSION => Ok(PackedArchiveFormat::Crx3),
             other => Err(OwaspError::InvalidExtension {
                 path: path.to_path_buf(),
                 reason: format!("unsupported CRX format version {other}"),

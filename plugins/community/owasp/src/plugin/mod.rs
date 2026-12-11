@@ -34,6 +34,8 @@ use helpers::{
     parse_document_cookie_str, parse_task_input, to_plugin_error,
 };
 
+const HTTP_STATUS_OK: u16 = 200;
+
 /// Defensive OWASP passive security auditing and OWASP PTK integration plugin.
 #[derive(Debug)]
 pub struct OwaspPlugin {
@@ -192,7 +194,6 @@ impl OwaspPlugin {
         let mut findings = self.session.findings();
         let mut components = self.session.components_lock().clone();
 
-        // Collect headers associated with this URL from passive network observation + optional input.
         let mut combined_headers: Vec<(String, String)> = Vec::new();
         for resp in self.session.observed_responses() {
             if resp.url == resolved_url {
@@ -200,16 +201,16 @@ impl OwaspPlugin {
             }
         }
         if let Some(extra_headers) = &input.headers {
-            for (k, v) in extra_headers {
-                combined_headers.push((k.clone(), v.clone()));
+            for (name, val) in extra_headers {
+                combined_headers.push((name.clone(), val.clone()));
             }
             let pairs: Vec<(String, String)> = extra_headers
                 .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
+                .map(|(name, val)| (name.clone(), val.clone()))
                 .collect();
             self.run_header_pipeline(
                 &resolved_url,
-                200,
+                HTTP_STATUS_OK,
                 "text/html",
                 ResponseKind::Document,
                 &pairs,
@@ -223,7 +224,6 @@ impl OwaspPlugin {
             }
         }
 
-        // Cookies from `document.cookie`
         if self.config.cookies
             && let Some(cookie_str) = eval_reply.get("documentCookie").and_then(Value::as_str)
             && !cookie_str.trim().is_empty()
@@ -233,7 +233,6 @@ impl OwaspPlugin {
             findings.extend(audit_cookies(&parsed_cookies, &ctx));
         }
 
-        // Passive DOM, storage, SRI, mixed-content, tabnabbing, postMessage audit
         if self.config.dom {
             let dom_opts = DomAuditOptions {
                 inventory_dom_sinks: self.config.inventory_dom_sinks,
@@ -242,7 +241,6 @@ impl OwaspPlugin {
             findings.extend(audit_dom(&snapshot, &dom_opts));
         }
 
-        // Passive `<form>` and `<input>` posture audit
         if self.config.forms {
             let forms = parse_forms_from_value(&eval_reply);
             if !forms.is_empty() {
@@ -250,32 +248,30 @@ impl OwaspPlugin {
             }
         }
 
-        // Passive SCA library/version & EOL advisory audit
         if self.config.sca {
             let sca_res = audit_sca(&snapshot, &combined_headers);
             findings.extend(sca_res.findings);
             for comp in sca_res.components {
                 if !components
                     .iter()
-                    .any(|c| c.name == comp.name && c.version == comp.version)
+                    .any(|existing| existing.name == comp.name && existing.version == comp.version)
                 {
                     components.push(comp);
                 }
             }
         }
 
-        // Optional passive PTK page bridge (`window.PTK_AGENT`) findings
-        let ptk_agent = if let Some(agent_val) = eval_reply.get("ptkAgent").filter(|v| !v.is_null())
-        {
-            let parsed = PtkAgentSnapshot::from_value(agent_val)?;
-            findings.extend(parsed.to_findings());
-            Some(parsed)
-        } else {
-            None
-        };
+        let ptk_agent =
+            if let Some(agent_val) = eval_reply.get("ptkAgent").filter(|val| !val.is_null()) {
+                let parsed = PtkAgentSnapshot::from_value(agent_val)?;
+                findings.extend(parsed.to_findings());
+                Some(parsed)
+            } else {
+                None
+            };
 
         if !self.config.jwt {
-            findings.retain(|f| f.auditor != AuditorKind::Jwt);
+            findings.retain(|finding| finding.auditor != AuditorKind::Jwt);
         }
 
         Ok(OwaspAuditReport::from_parts(
@@ -301,8 +297,8 @@ impl OwaspPlugin {
         if self.config.headers {
             let req_origin = headers
                 .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case("origin"))
-                .map(|(_, v)| v.as_str());
+                .find(|(name, _)| name.eq_ignore_ascii_case("origin"))
+                .map(|(_, val)| val.as_str());
             let mut hdr_findings = audit_headers(&HeaderAuditContext {
                 url,
                 status,
@@ -312,17 +308,17 @@ impl OwaspPlugin {
                 request_origin: req_origin,
             });
             if !self.config.cookies {
-                hdr_findings.retain(|f| f.auditor != AuditorKind::Cookies);
+                hdr_findings.retain(|finding| finding.auditor != AuditorKind::Cookies);
             }
             if !self.config.jwt {
-                hdr_findings.retain(|f| f.auditor != AuditorKind::Jwt);
+                hdr_findings.retain(|finding| finding.auditor != AuditorKind::Jwt);
             }
             out.extend(hdr_findings);
         } else if self.config.cookies {
             let cookie_ctx = CookieAuditContext::from_url(Some(url));
-            for (k, v) in headers {
-                if k.eq_ignore_ascii_case("set-cookie") {
-                    out.extend(audit_set_cookie(v, &cookie_ctx));
+            for (name, val) in headers {
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    out.extend(audit_set_cookie(val, &cookie_ctx));
                 }
             }
         }

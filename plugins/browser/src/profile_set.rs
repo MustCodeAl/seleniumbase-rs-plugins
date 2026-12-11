@@ -70,6 +70,19 @@ const WEBGL_PROFILES: [(&str, &str); 8] = [
 ];
 
 const CANVAS_BUCKET_COUNT: usize = 32;
+const MAX_BUCKET_ATTEMPTS: u64 = 128;
+const STRICT_SPREAD_ATTEMPT_LIMIT: u64 = 64;
+const PROFILE_INDEX_MIX_STEP: u64 = 0x9e37;
+const CANVAS_SHIFT_BITS: u32 = 7;
+const WEBGL_SHIFT_BITS: u32 = 13;
+const GEO_SHIFT_BITS: u32 = 19;
+const SCREEN_SHIFT_BITS: u32 = 25;
+const SPLITMIX_INCREMENT: u64 = 0x9e37_79b9_7f4a_7c15;
+const SPLITMIX_SHIFT_FIRST: u32 = 30;
+const SPLITMIX_MULT_FIRST: u64 = 0xbf58_476d_1ce4_e5b9;
+const SPLITMIX_SHIFT_SECOND: u32 = 27;
+const SPLITMIX_MULT_SECOND: u64 = 0x94d0_49bb_1331_11eb;
+const SPLITMIX_SHIFT_FINAL: u32 = 31;
 
 /// Explicit anti-collision bucket signature over `(user_agent, canvas, webgl,
 /// timezone, screen)`.
@@ -156,22 +169,24 @@ impl ProfileSet {
             check_name(&name).map_err(|msg| PluginError::config_source("browser", msg))?;
 
             let mut chosen = None;
-            for attempt in 0_u64..128 {
-                let mix =
-                    splitmix64(base_seed.wrapping_add((idx as u64).wrapping_mul(0x9e37) + attempt));
+            for attempt in 0_u64..MAX_BUCKET_ATTEMPTS {
+                let mix = splitmix64(
+                    base_seed
+                        .wrapping_add((idx as u64).wrapping_mul(PROFILE_INDEX_MIX_STEP) + attempt),
+                );
                 let ua_idx = (mix as usize) % USER_AGENTS.len();
-                let canvas_idx = ((mix >> 7) as usize) % CANVAS_BUCKET_COUNT;
-                let webgl_idx = ((mix >> 13) as usize) % WEBGL_PROFILES.len();
-                let geo_idx = ((mix >> 19) as usize) % geos.len();
-                let screen_idx = ((mix >> 25) as usize) % SCREENS.len();
+                let canvas_idx = ((mix >> CANVAS_SHIFT_BITS) as usize) % CANVAS_BUCKET_COUNT;
+                let webgl_idx = ((mix >> WEBGL_SHIFT_BITS) as usize) % WEBGL_PROFILES.len();
+                let geo_idx = ((mix >> GEO_SHIFT_BITS) as usize) % geos.len();
+                let screen_idx = ((mix >> SCREEN_SHIFT_BITS) as usize) % SCREENS.len();
 
                 let ua = USER_AGENTS[ua_idx];
                 let canvas_bucket = format!("canvas-{canvas_idx:02}");
                 let (vendor, renderer) = WEBGL_PROFILES[webgl_idx];
                 let webgl_bucket = format!("{vendor}|{renderer}");
                 let geo_prof = geos[geo_idx];
-                let (w, h, dpr) = SCREENS[screen_idx];
-                let screen_bucket = format!("{w}x{h}@{dpr}");
+                let (width, height, dpr) = SCREENS[screen_idx];
+                let screen_bucket = format!("{width}x{height}@{dpr}");
 
                 let buckets = BucketSignature {
                     user_agent: ua.to_owned(),
@@ -183,7 +198,8 @@ impl ProfileSet {
 
                 // Prefer distinct individual canvas + (ua, tz) buckets for small batches,
                 // falling back to strict full 5-tuple uniqueness for large batches.
-                let strict_spread = count <= CANVAS_BUCKET_COUNT && attempt < 64;
+                let strict_spread =
+                    count <= CANVAS_BUCKET_COUNT && attempt < STRICT_SPREAD_ATTEMPT_LIMIT;
                 if strict_spread
                     && (seen_canvas.contains(&canvas_bucket)
                         || seen_ua_tz.contains(&(ua_idx, geo_idx)))
@@ -205,8 +221,8 @@ impl ProfileSet {
                             "longitude": geo_prof.longitude,
                         },
                         "screen": {
-                            "width": w,
-                            "height": h,
+                            "width": width,
+                            "height": height,
                             "pixel_ratio": dpr,
                         },
                         "canvas": {
@@ -275,8 +291,8 @@ impl ProfileSet {
     {
         let list: Vec<String> = proxies
             .into_iter()
-            .map(|p| {
-                let raw = p.as_ref().trim().to_owned();
+            .map(|proxy| {
+                let raw = proxy.as_ref().trim().to_owned();
                 geo::validate_proxy_url(&raw)?;
                 Ok(raw)
             })
@@ -426,7 +442,7 @@ impl ProfileSet {
             let expires_at_ms = entry
                 .config
                 .ttl_secs
-                .map(|ttl| now_ms.saturating_add(ttl.saturating_mul(1_000)));
+                .map(|ttl| now_ms.saturating_add(ttl.saturating_mul(crate::MS_PER_SECOND)));
             let identity = ContainerIdentity {
                 country: entry.config.country.clone(),
                 locale: entry.config.effective_locale().map(str::to_owned),
@@ -461,9 +477,9 @@ impl ProfileSet {
     }
 }
 
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
+fn splitmix64(mut state: u64) -> u64 {
+    state = state.wrapping_add(SPLITMIX_INCREMENT);
+    state = (state ^ (state >> SPLITMIX_SHIFT_FIRST)).wrapping_mul(SPLITMIX_MULT_FIRST);
+    state = (state ^ (state >> SPLITMIX_SHIFT_SECOND)).wrapping_mul(SPLITMIX_MULT_SECOND);
+    state ^ (state >> SPLITMIX_SHIFT_FINAL)
 }

@@ -6,7 +6,7 @@ mod csp;
 use std::collections::BTreeMap;
 
 use crate::auditors::cookies::{CookieAuditContext, audit_set_cookie};
-use crate::auditors::jwt;
+use crate::auditors::{cwe, jwt};
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity, redact_secret};
 
 use checks::{
@@ -78,7 +78,7 @@ pub fn audit_headers_map(
 ) -> Vec<Finding> {
     let pairs: Vec<(String, String)> = headers
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     let request_origin = find_first_header(&pairs, "origin").map(str::to_owned);
     audit_headers(&HeaderAuditContext {
@@ -104,8 +104,29 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
         return findings;
     }
 
-    // 1. Plaintext HTTP transport check
-    if is_http && !is_loopback_http(&url_lower) {
+    audit_cleartext_transport(ctx, &url_lower, is_http, &mut findings);
+    audit_hsts_headers(ctx, is_https, is_http, &mut findings);
+    let csp_has_frame_ancestors = audit_csp_headers(ctx, is_html, &mut findings);
+    audit_clickjacking_headers(ctx, is_html, csp_has_frame_ancestors, &mut findings);
+    audit_content_type_options(ctx, &mut findings);
+    audit_referrer_policy(ctx, &mut findings);
+    audit_permissions_policy_header(ctx, is_html, &mut findings);
+    audit_cross_origin_isolation(ctx, is_html, &mut findings);
+    audit_banner_leaks(ctx, &mut findings);
+    audit_cors(ctx, &mut findings);
+    audit_set_cookie_headers(ctx, &mut findings);
+    audit_authorization_header(ctx, is_https, &mut findings);
+
+    findings
+}
+
+fn audit_cleartext_transport(
+    ctx: &HeaderAuditContext<'_>,
+    url_lower: &str,
+    is_http: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if is_http && !is_loopback_http(url_lower) {
         findings.push(
             Finding::new(
                 "OWASP-HDR-CLEARTEXT-HTTP",
@@ -114,7 +135,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                 OwaspCategory::A02CryptographicFailures,
                 AuditorKind::Headers,
             )
-            .cwe(319)
+            .cwe(cwe::CLEARTEXT_TRANSMISSION)
             .wstg("WSTG-CRYP-03")
             .location(ctx.url)
             .evidence(format!("scheme=http, status={}", ctx.status))
@@ -122,8 +143,14 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
             .remediation("Serve all endpoints over HTTPS and redirect HTTP requests with 301/308 to HTTPS."),
         );
     }
+}
 
-    // 2. HSTS (Strict-Transport-Security)
+fn audit_hsts_headers(
+    ctx: &HeaderAuditContext<'_>,
+    is_https: bool,
+    is_http: bool,
+    findings: &mut Vec<Finding>,
+) {
     let hsts_values = find_all_headers(ctx.headers, "strict-transport-security");
     if is_https {
         if hsts_values.is_empty() {
@@ -136,7 +163,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Headers,
                     )
-                    .cwe(523)
+                    .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
                     .wstg("WSTG-CONF-07")
                     .location(ctx.url)
                     .description("HTTPS response omits HSTS, leaving users vulnerable to initial HTTP downgrade attacks.")
@@ -145,7 +172,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
             }
         } else {
             for val in &hsts_values {
-                audit_hsts(ctx.url, val, &mut findings);
+                audit_hsts(ctx.url, val, findings);
             }
         }
     } else if is_http && !hsts_values.is_empty() {
@@ -157,7 +184,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                 OwaspCategory::A05SecurityMisconfiguration,
                 AuditorKind::Headers,
             )
-            .cwe(523)
+            .cwe(cwe::UNPROTECTED_TRANSPORT_OF_CREDENTIALS)
             .wstg("WSTG-CONF-07")
             .location(ctx.url)
             .evidence(hsts_values[0].clone())
@@ -167,101 +194,117 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
             .remediation("Emit HSTS exclusively on HTTPS responses."),
         );
     }
+}
 
-    // 3. Content-Security-Policy (AST parser)
+fn audit_csp_headers(
+    ctx: &HeaderAuditContext<'_>,
+    is_html: bool,
+    findings: &mut Vec<Finding>,
+) -> bool {
     let csp_headers = find_all_headers(ctx.headers, "content-security-policy");
     let csp_ro_headers = find_all_headers(ctx.headers, "content-security-policy-report-only");
     let mut csp_has_frame_ancestors = false;
 
-    if is_html {
-        if csp_headers.is_empty() {
-            if !csp_ro_headers.is_empty() {
+    if !is_html {
+        return false;
+    }
+
+    if csp_headers.is_empty() {
+        if !csp_ro_headers.is_empty() {
+            findings.push(
+                Finding::new(
+                    "OWASP-CSP-REPORT-ONLY-WITHOUT-ENFORCING",
+                    "Only `Content-Security-Policy-Report-Only` is configured",
+                    Severity::Low,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Headers,
+                )
+                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
+                .wstg("WSTG-CONF-12")
+                .location(ctx.url)
+                .description("A report-only CSP observes violations without enforcing script or framing restrictions.")
+                .remediation("Promote the validated policy to an enforcing `Content-Security-Policy` header."),
+            );
+        } else {
+            findings.push(
+                Finding::new(
+                    "OWASP-CSP-MISSING",
+                    "Missing `Content-Security-Policy` header",
+                    Severity::Medium,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Headers,
+                )
+                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
+                .wstg("WSTG-CONF-12")
+                .location(ctx.url)
+                .description("Document lacks a Content-Security-Policy to mitigate XSS and unauthorized script injection.")
+                .remediation("Define a restrictive `Content-Security-Policy` with `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and `frame-ancestors`."),
+            );
+        }
+    } else {
+        for raw_csp in &csp_headers {
+            let policy = CspPolicy::parse(raw_csp);
+            if policy.has_directive("frame-ancestors") {
+                csp_has_frame_ancestors = true;
+            }
+            audit_csp_policy(ctx.url, &policy, findings);
+        }
+    }
+    csp_has_frame_ancestors
+}
+
+fn audit_clickjacking_headers(
+    ctx: &HeaderAuditContext<'_>,
+    is_html: bool,
+    csp_has_frame_ancestors: bool,
+    findings: &mut Vec<Finding>,
+) {
+    let xfo = find_first_header(ctx.headers, "x-frame-options");
+    if !is_html {
+        return;
+    }
+    match xfo {
+        None if !csp_has_frame_ancestors => {
+            findings.push(
+                Finding::new(
+                    "OWASP-HDR-CLICKJACKING-MISSING",
+                    "Missing clickjacking protection (`X-Frame-Options` / CSP `frame-ancestors`)",
+                    Severity::Medium,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Headers,
+                )
+                .cwe(cwe::IMPROPER_RESTRICTION_OF_RENDERED_UI)
+                .wstg("WSTG-CLNT-09")
+                .location(ctx.url)
+                .description("Neither `X-Frame-Options` nor CSP `frame-ancestors` prevents cross-origin framing.")
+                .remediation("Set `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`) and `X-Frame-Options: DENY` / `SAMEORIGIN`."),
+            );
+        }
+        Some(val) => {
+            let upper = val.trim().to_ascii_uppercase();
+            if upper != "DENY" && upper != "SAMEORIGIN" {
                 findings.push(
                     Finding::new(
-                        "OWASP-CSP-REPORT-ONLY-WITHOUT-ENFORCING",
-                        "Only `Content-Security-Policy-Report-Only` is configured",
+                        "OWASP-HDR-XFO-WEAK",
+                        "Weak or deprecated `X-Frame-Options` value",
                         Severity::Low,
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Headers,
                     )
-                    .cwe(693)
-                    .wstg("WSTG-CONF-12")
-                    .location(ctx.url)
-                    .description("A report-only CSP observes violations without enforcing script or framing restrictions.")
-                    .remediation("Promote the validated policy to an enforcing `Content-Security-Policy` header."),
-                );
-            } else {
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-MISSING",
-                        "Missing `Content-Security-Policy` header",
-                        Severity::Medium,
-                        OwaspCategory::A05SecurityMisconfiguration,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(693)
-                    .wstg("WSTG-CONF-12")
-                    .location(ctx.url)
-                    .description("Document lacks a Content-Security-Policy to mitigate XSS and unauthorized script injection.")
-                    .remediation("Define a restrictive `Content-Security-Policy` with `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and `frame-ancestors`."),
-                );
-            }
-        } else {
-            for raw_csp in &csp_headers {
-                let policy = CspPolicy::parse(raw_csp);
-                if policy.has_directive("frame-ancestors") {
-                    csp_has_frame_ancestors = true;
-                }
-                audit_csp_policy(ctx.url, &policy, &mut findings);
-            }
-        }
-    }
-
-    // 4. Clickjacking (`X-Frame-Options` & `frame-ancestors`)
-    let xfo = find_first_header(ctx.headers, "x-frame-options");
-    if is_html {
-        match xfo {
-            None if !csp_has_frame_ancestors => {
-                findings.push(
-                    Finding::new(
-                        "OWASP-HDR-CLICKJACKING-MISSING",
-                        "Missing clickjacking protection (`X-Frame-Options` / CSP `frame-ancestors`)",
-                        Severity::Medium,
-                        OwaspCategory::A05SecurityMisconfiguration,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(1021)
+                    .cwe(cwe::IMPROPER_RESTRICTION_OF_RENDERED_UI)
                     .wstg("WSTG-CLNT-09")
                     .location(ctx.url)
-                    .description("Neither `X-Frame-Options` nor CSP `frame-ancestors` prevents cross-origin framing.")
-                    .remediation("Set `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`) and `X-Frame-Options: DENY` / `SAMEORIGIN`."),
+                    .evidence(format!("X-Frame-Options: {val}"))
+                    .description("Modern browsers ignore `ALLOW-FROM` or malformed `X-Frame-Options` values.")
+                    .remediation("Use `X-Frame-Options: DENY` or `SAMEORIGIN` alongside CSP `frame-ancestors`."),
                 );
             }
-            Some(val) => {
-                let upper = val.trim().to_ascii_uppercase();
-                if upper != "DENY" && upper != "SAMEORIGIN" {
-                    findings.push(
-                        Finding::new(
-                            "OWASP-HDR-XFO-WEAK",
-                            "Weak or deprecated `X-Frame-Options` value",
-                            Severity::Low,
-                            OwaspCategory::A05SecurityMisconfiguration,
-                            AuditorKind::Headers,
-                        )
-                        .cwe(1021)
-                        .wstg("WSTG-CLNT-09")
-                        .location(ctx.url)
-                        .evidence(format!("X-Frame-Options: {val}"))
-                        .description("Modern browsers ignore `ALLOW-FROM` or malformed `X-Frame-Options` values.")
-                        .remediation("Use `X-Frame-Options: DENY` or `SAMEORIGIN` alongside CSP `frame-ancestors`."),
-                    );
-                }
-            }
-            _ => {}
         }
+        _ => {}
     }
+}
 
-    // 5. X-Content-Type-Options
+fn audit_content_type_options(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Finding>) {
     match find_first_header(ctx.headers, "x-content-type-options") {
         None if ctx.is_document => {
             findings.push(
@@ -272,7 +315,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(16)
+                .cwe(cwe::CONFIGURATION)
                 .wstg("WSTG-CONF-07")
                 .location(ctx.url)
                 .description("Without `nosniff`, browsers may MIME-sniff non-script responses into executable types.")
@@ -288,7 +331,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(16)
+                .cwe(cwe::CONFIGURATION)
                 .wstg("WSTG-CONF-07")
                 .location(ctx.url)
                 .evidence(format!("X-Content-Type-Options: {val}"))
@@ -300,133 +343,145 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
         }
         _ => {}
     }
+}
 
-    // 6. Referrer-Policy
-    if ctx.is_document {
-        match find_first_header(ctx.headers, "referrer-policy") {
-            None => {
+fn audit_referrer_policy(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Finding>) {
+    if !ctx.is_document {
+        return;
+    }
+    match find_first_header(ctx.headers, "referrer-policy") {
+        None => {
+            findings.push(
+                Finding::new(
+                    "OWASP-HDR-REFERRER-POLICY-MISSING",
+                    "Missing `Referrer-Policy` header",
+                    Severity::Low,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Headers,
+                )
+                .cwe(cwe::INFORMATION_EXPOSURE)
+                .wstg("WSTG-CONF-07")
+                .location(ctx.url)
+                .description("No `Referrer-Policy` header was observed; full path/query URLs may leak to third parties depending on defaults.")
+                .remediation("Set `Referrer-Policy: strict-origin-when-cross-origin` or `no-referrer`."),
+            );
+        }
+        Some(val) => {
+            let lower = val.trim().to_ascii_lowercase();
+            if lower == "unsafe-url" || lower == "no-referrer-when-downgrade" || lower == "origin" {
+                let sev = if lower == "unsafe-url" {
+                    Severity::Medium
+                } else {
+                    Severity::Low
+                };
                 findings.push(
                     Finding::new(
-                        "OWASP-HDR-REFERRER-POLICY-MISSING",
-                        "Missing `Referrer-Policy` header",
-                        Severity::Low,
+                        "OWASP-HDR-REFERRER-POLICY-WEAK",
+                        "Permissive `Referrer-Policy` may leak URL paths or query parameters",
+                        sev,
                         OwaspCategory::A05SecurityMisconfiguration,
                         AuditorKind::Headers,
                     )
-                    .cwe(200)
+                    .cwe(cwe::INFORMATION_EXPOSURE)
                     .wstg("WSTG-CONF-07")
                     .location(ctx.url)
-                    .description("No `Referrer-Policy` header was observed; full path/query URLs may leak to third parties depending on defaults.")
-                    .remediation("Set `Referrer-Policy: strict-origin-when-cross-origin` or `no-referrer`."),
+                    .evidence(format!("Referrer-Policy: {val}"))
+                    .description("Permissive referrer policies can expose sensitive query parameters or paths cross-origin.")
+                    .remediation("Use `strict-origin-when-cross-origin`, `same-origin`, or `no-referrer`."),
                 );
             }
-            Some(val) => {
-                let lower = val.trim().to_ascii_lowercase();
-                if lower == "unsafe-url"
-                    || lower == "no-referrer-when-downgrade"
-                    || lower == "origin"
-                {
-                    let sev = if lower == "unsafe-url" {
-                        Severity::Medium
-                    } else {
-                        Severity::Low
-                    };
-                    findings.push(
-                        Finding::new(
-                            "OWASP-HDR-REFERRER-POLICY-WEAK",
-                            "Permissive `Referrer-Policy` may leak URL paths or query parameters",
-                            sev,
-                            OwaspCategory::A05SecurityMisconfiguration,
-                            AuditorKind::Headers,
-                        )
-                        .cwe(200)
-                        .wstg("WSTG-CONF-07")
-                        .location(ctx.url)
-                        .evidence(format!("Referrer-Policy: {val}"))
-                        .description("Permissive referrer policies can expose sensitive query parameters or paths cross-origin.")
-                        .remediation("Use `strict-origin-when-cross-origin`, `same-origin`, or `no-referrer`."),
-                    );
-                }
-            }
         }
     }
+}
 
-    // 7. Permissions-Policy
-    if is_html {
-        match find_first_header(ctx.headers, "permissions-policy") {
-            None => {
-                findings.push(
-                    Finding::new(
-                        "OWASP-HDR-PERMISSIONS-POLICY-MISSING",
-                        "Missing `Permissions-Policy` header",
-                        Severity::Info,
-                        OwaspCategory::A05SecurityMisconfiguration,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(16)
-                    .wstg("WSTG-CONF-07")
-                    .location(ctx.url)
-                    .description("Document does not explicitly restrict powerful browser APIs (camera, microphone, geolocation).")
-                    .remediation("Send `Permissions-Policy: camera=(), microphone=(), geolocation=()`."),
-                );
-            }
-            Some(val) => audit_permissions_policy(ctx.url, val, &mut findings),
-        }
+fn audit_permissions_policy_header(
+    ctx: &HeaderAuditContext<'_>,
+    is_html: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if !is_html {
+        return;
     }
-
-    // 8. Cross-Origin Isolation headers (COOP / COEP / CORP)
-    if is_html {
-        if find_first_header(ctx.headers, "cross-origin-opener-policy").is_none() {
+    match find_first_header(ctx.headers, "permissions-policy") {
+        None => {
             findings.push(
                 Finding::new(
-                    "OWASP-HDR-COOP-MISSING",
-                    "Missing `Cross-Origin-Opener-Policy` (COOP) header",
+                    "OWASP-HDR-PERMISSIONS-POLICY-MISSING",
+                    "Missing `Permissions-Policy` header",
                     Severity::Info,
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(346)
+                .cwe(cwe::CONFIGURATION)
                 .wstg("WSTG-CONF-07")
                 .location(ctx.url)
-                .description("Without COOP (`same-origin`), cross-origin popups may share a browsing context group.")
-                .remediation("Set `Cross-Origin-Opener-Policy: same-origin` when cross-origin popup communication is unnecessary."),
+                .description("Document does not explicitly restrict powerful browser APIs (camera, microphone, geolocation).")
+                .remediation("Send `Permissions-Policy: camera=(), microphone=(), geolocation=()`."),
             );
         }
-        if find_first_header(ctx.headers, "cross-origin-embedder-policy").is_none() {
-            findings.push(
-                Finding::new(
-                    "OWASP-HDR-COEP-MISSING",
-                    "Missing `Cross-Origin-Embedder-Policy` (COEP) header",
-                    Severity::Info,
-                    OwaspCategory::A05SecurityMisconfiguration,
-                    AuditorKind::Headers,
-                )
-                .cwe(346)
-                .wstg("WSTG-CONF-07")
-                .location(ctx.url)
-                .description("COEP prevents documents from loading non-CORP/CORS cross-origin resources.")
-                .remediation("Consider `Cross-Origin-Embedder-Policy: require-corp` or `credentialless` for cross-origin isolation."),
-            );
-        }
-        if find_first_header(ctx.headers, "cross-origin-resource-policy").is_none() {
-            findings.push(
-                Finding::new(
-                    "OWASP-HDR-CORP-MISSING",
-                    "Missing `Cross-Origin-Resource-Policy` (CORP) header",
-                    Severity::Info,
-                    OwaspCategory::A05SecurityMisconfiguration,
-                    AuditorKind::Headers,
-                )
-                .cwe(346)
-                .wstg("WSTG-CONF-07")
-                .location(ctx.url)
-                .description("Without CORP, cross-origin embeds may attempt speculative/no-cors reads of resources.")
-                .remediation("Set `Cross-Origin-Resource-Policy: same-origin` (or `same-site`)."),
-            );
-        }
+        Some(val) => audit_permissions_policy(ctx.url, val, findings),
     }
+}
 
-    // 9. Server / stack banner leaks
+fn audit_cross_origin_isolation(
+    ctx: &HeaderAuditContext<'_>,
+    is_html: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if !is_html {
+        return;
+    }
+    if find_first_header(ctx.headers, "cross-origin-opener-policy").is_none() {
+        findings.push(
+            Finding::new(
+                "OWASP-HDR-COOP-MISSING",
+                "Missing `Cross-Origin-Opener-Policy` (COOP) header",
+                Severity::Info,
+                OwaspCategory::A05SecurityMisconfiguration,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::ORIGIN_VALIDATION_ERROR)
+            .wstg("WSTG-CONF-07")
+            .location(ctx.url)
+            .description("Without COOP (`same-origin`), cross-origin popups may share a browsing context group.")
+            .remediation("Set `Cross-Origin-Opener-Policy: same-origin` when cross-origin popup communication is unnecessary."),
+        );
+    }
+    if find_first_header(ctx.headers, "cross-origin-embedder-policy").is_none() {
+        findings.push(
+            Finding::new(
+                "OWASP-HDR-COEP-MISSING",
+                "Missing `Cross-Origin-Embedder-Policy` (COEP) header",
+                Severity::Info,
+                OwaspCategory::A05SecurityMisconfiguration,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::ORIGIN_VALIDATION_ERROR)
+            .wstg("WSTG-CONF-07")
+            .location(ctx.url)
+            .description("COEP prevents documents from loading non-CORP/CORS cross-origin resources.")
+            .remediation("Consider `Cross-Origin-Embedder-Policy: require-corp` or `credentialless` for cross-origin isolation."),
+        );
+    }
+    if find_first_header(ctx.headers, "cross-origin-resource-policy").is_none() {
+        findings.push(
+            Finding::new(
+                "OWASP-HDR-CORP-MISSING",
+                "Missing `Cross-Origin-Resource-Policy` (CORP) header",
+                Severity::Info,
+                OwaspCategory::A05SecurityMisconfiguration,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::ORIGIN_VALIDATION_ERROR)
+            .wstg("WSTG-CONF-07")
+            .location(ctx.url)
+            .description("Without CORP, cross-origin embeds may attempt speculative/no-cors reads of resources.")
+            .remediation("Set `Cross-Origin-Resource-Policy: same-origin` (or `same-site`)."),
+        );
+    }
+}
+
+fn audit_banner_leaks(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Finding>) {
     for banner_header in [
         "server",
         "x-powered-by",
@@ -445,7 +500,7 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
                     OwaspCategory::A05SecurityMisconfiguration,
                     AuditorKind::Headers,
                 )
-                .cwe(200)
+                .cwe(cwe::INFORMATION_EXPOSURE)
                 .wstg("WSTG-INFO-02")
                 .location(ctx.url)
                 .evidence(format!("{banner_header}: {val}"))
@@ -454,37 +509,41 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
             );
         }
     }
+}
 
-    // 10. CORS posture checks
-    audit_cors(ctx, &mut findings);
-
-    // 11. Set-Cookie headers
+fn audit_set_cookie_headers(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Finding>) {
     let cookie_ctx = CookieAuditContext::from_url(Some(ctx.url));
     for set_cookie in find_all_headers(ctx.headers, "set-cookie") {
         findings.extend(audit_set_cookie(&set_cookie, &cookie_ctx));
     }
+}
 
-    // 12. Passive JWT detection in Authorization header (when unredacted)
+fn audit_authorization_header(
+    ctx: &HeaderAuditContext<'_>,
+    is_https: bool,
+    findings: &mut Vec<Finding>,
+) {
     if let Some(auth) = find_first_header(ctx.headers, "authorization")
         && auth != "[redacted]"
     {
+        let auth_loc = format!("{} [Authorization]", ctx.url);
         for token in jwt::find_jwts_in_text(auth) {
-            if let Ok(res) =
-                jwt::audit_jwt(&token, Some(&format!("{} [Authorization]", ctx.url)), None)
-            {
-                findings.extend(res.findings);
-            }
+            jwt::audit_jwt_candidate(&token, &auth_loc, findings);
         }
         if auth.to_ascii_lowercase().starts_with("basic ") {
             findings.push(
                 Finding::new(
                     "OWASP-HDR-BASIC-AUTH-EXPOSED",
                     "HTTP Basic authentication credential observed in request header",
-                    if is_https { Severity::Info } else { Severity::High },
+                    if is_https {
+                        Severity::Info
+                    } else {
+                        Severity::High
+                    },
                     OwaspCategory::A07IdentificationAndAuthenticationFailures,
                     AuditorKind::Headers,
                 )
-                .cwe(522)
+                .cwe(cwe::INSUFFICIENTLY_PROTECTED_CREDENTIALS)
                 .wstg("WSTG-ATHN-01")
                 .location(ctx.url)
                 .evidence(format!("Authorization: Basic {}", redact_secret(auth)))
@@ -493,6 +552,4 @@ pub fn audit_headers(ctx: &HeaderAuditContext<'_>) -> Vec<Finding> {
             );
         }
     }
-
-    findings
 }

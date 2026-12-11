@@ -1,6 +1,7 @@
 //! Passive security auditors for HTTP headers, cookies, JWTs, DOM/storage, and client-side SCA.
 
 pub mod cookies;
+pub(crate) mod cwe;
 pub mod dom;
 pub mod forms;
 pub mod headers;

@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn same_origin_scope_table() {
-        let m = matcher(
+        let scope = matcher(
             serde_json::json!({}),
             &["https://a.test/", "http://b.test:8080/x"],
         );
@@ -102,13 +102,13 @@ mod tests {
             ("javascript:void(0)", false),
             ("ftp://a.test/", false),
         ] {
-            assert_eq!(m.host_allows(url), want, "{url}");
+            assert_eq!(scope.host_allows(url), want, "{url}");
         }
     }
 
     #[test]
     fn same_site_scope_table() {
-        let m = matcher(
+        let scope = matcher(
             serde_json::json!({ "scope": "same-site" }),
             &["https://www.example.com/"],
         );
@@ -120,13 +120,13 @@ mod tests {
             ("https://notexample.com/", false),
             ("https://example.com.evil.test/", false),
         ] {
-            assert_eq!(m.host_allows(url), want, "{url}");
+            assert_eq!(scope.host_allows(url), want, "{url}");
         }
     }
 
     #[test]
     fn hosts_scope_matches_the_host_and_its_subdomains_only() {
-        let m = matcher(
+        let scope = matcher(
             serde_json::json!({ "scope": { "hosts": ["Example.com", "docs.test"] } }),
             &["https://example.com/"],
         );
@@ -139,13 +139,13 @@ mod tests {
             ("https://badexample.com/", false),
             ("https://example.com.evil.test/", false),
         ] {
-            assert_eq!(m.host_allows(url), want, "{url}");
+            assert_eq!(scope.host_allows(url), want, "{url}");
         }
     }
 
     #[test]
     fn include_and_exclude_globs_apply_to_the_path_or_the_whole_address() {
-        let m = matcher(
+        let scope = matcher(
             serde_json::json!({
                 "include": ["/docs/*", "https://a.test/blog/*"],
                 "exclude": ["*?print=1", "/docs/old/*"],
@@ -160,18 +160,18 @@ mod tests {
             ("https://a.test/docs/intro?print=1", false),
             ("https://a.test/docs/intro?lang=de", true),
         ] {
-            assert_eq!(m.path_allows(url), want, "{url}");
+            assert_eq!(scope.path_allows(url), want, "{url}");
         }
     }
 
     #[test]
     fn no_include_patterns_means_everything_is_followed() {
-        let m = matcher(
+        let scope = matcher(
             serde_json::json!({ "exclude": ["/logout*"] }),
             &["https://a.test/"],
         );
-        assert!(m.path_allows("https://a.test/anything"));
-        assert!(!m.path_allows("https://a.test/logout"));
-        assert!(!m.path_allows("https://a.test/logout?next=/"));
+        assert!(scope.path_allows("https://a.test/anything"));
+        assert!(!scope.path_allows("https://a.test/logout"));
+        assert!(!scope.path_allows("https://a.test/logout?next=/"));
     }
 }

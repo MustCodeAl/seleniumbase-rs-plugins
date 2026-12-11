@@ -2,13 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::{BehaviorEvent, EventKind};
+use crate::event::{
+    BehaviorEvent, EventKind, GEOMETRY_EPSILON, MIN_DT_EPSILON, MIN_TARGET_WIDTH_PX,
+};
 use crate::persona::{PersonaKind, PersonaProfile};
 use crate::scenario::ScenarioKind;
 
 const DEFAULT_TARGET_WIDTH_PX: f64 = 48.0;
 const OVERSHOOT_MIN_DISTANCE_PX: f64 = 50.0;
 const OVERSHOOT_THRESHOLD_PX: f64 = 2.0;
+const TREMOR_WINDOW_LEN: usize = 3;
 
 /// Extracted ML feature vector and ground-truth labels for one behavioral session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,7 +216,9 @@ impl FeatureAccumulator {
                 if let (Some(x), Some(y)) = (event.x, event.y) {
                     let dx = event.dx.unwrap_or(0.0);
                     let dy = event.dy.unwrap_or(0.0);
-                    if self.current_stroke.is_empty() && (dx.abs() > 1e-9 || dy.abs() > 1e-9) {
+                    if self.current_stroke.is_empty()
+                        && (dx.abs() > GEOMETRY_EPSILON || dy.abs() > GEOMETRY_EPSILON)
+                    {
                         self.current_stroke.push(StrokePoint {
                             x: x - dx,
                             y: y - dy,
@@ -227,17 +232,17 @@ impl FeatureAccumulator {
                     });
                 }
                 if event.dt_ms > 0.0 {
-                    if let Some(v) = event.velocity_px_s {
-                        self.velocities.push(v);
+                    if let Some(velocity) = event.velocity_px_s {
+                        self.velocities.push(velocity);
                     }
-                    if let Some(a) = event.acceleration_px_s2 {
-                        self.accelerations.push(a);
+                    if let Some(accel) = event.acceleration_px_s2 {
+                        self.accelerations.push(accel);
                     }
-                    if let Some(j) = event.jerk_px_s3 {
-                        self.jerks.push(j.abs());
+                    if let Some(jerk) = event.jerk_px_s3 {
+                        self.jerks.push(jerk.abs());
                     }
-                    if let Some(c) = event.curvature_rad {
-                        self.abs_curvatures.push(c.abs());
+                    if let Some(curvature) = event.curvature_rad {
+                        self.abs_curvatures.push(curvature.abs());
                     }
                 }
             }
@@ -277,7 +282,7 @@ impl FeatureAccumulator {
         if self.current_stroke.len() >= 2 {
             let stroke = std::mem::take(&mut self.current_stroke);
             let arc = stroke_arc_length(&stroke);
-            if arc > 1e-9 {
+            if arc > GEOMETRY_EPSILON {
                 self.strokes.push(stroke);
             }
         } else {
@@ -309,7 +314,7 @@ impl FeatureAccumulator {
                 .get(idx)
                 .copied()
                 .unwrap_or(DEFAULT_TARGET_WIDTH_PX)
-                .max(4.0);
+                .max(MIN_TARGET_WIDTH_PX);
             fitts_sum += (euclid / width + 1.0).log2();
 
             if stroke_overshoots(stroke, euclid) {
@@ -322,7 +327,7 @@ impl FeatureAccumulator {
         }
 
         let stroke_count = self.strokes.len();
-        let straightness_index = if arc_sum > 1e-9 {
+        let straightness_index = if arc_sum > GEOMETRY_EPSILON {
             (euclidean_sum / arc_sum).clamp(0.0, 1.0)
         } else {
             1.0
@@ -433,11 +438,11 @@ fn stroke_overshoots(stroke: &[StrokePoint], euclidean: f64) -> bool {
 fn stroke_tremor_energy(stroke: &[StrokePoint]) -> (f64, usize) {
     let mut sum = 0.0;
     let mut count = 0usize;
-    for win in stroke.windows(3) {
+    for win in stroke.windows(TREMOR_WINDOW_LEN) {
         let dt1 = (win[1].t_ms - win[0].t_ms).max(0.0);
         let dt2 = (win[2].t_ms - win[1].t_ms).max(0.0);
         let span = dt1 + dt2;
-        if span <= 1e-6 {
+        if span <= MIN_DT_EPSILON {
             continue;
         }
         let alpha = dt1 / span;

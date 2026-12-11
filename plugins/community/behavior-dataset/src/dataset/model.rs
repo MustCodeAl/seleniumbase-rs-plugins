@@ -56,18 +56,23 @@ pub struct DatasetConfig {
     pub typing_samples: Vec<String>,
 }
 
+const DEFAULT_SAMPLE_COUNT: usize = 20;
+const DEFAULT_BASE_SEED: u64 = 42;
+const DEFAULT_MAX_STEPS: usize = 12;
+const DEFAULT_MAX_PAGES: usize = 3;
+
 impl Default for DatasetConfig {
     fn default() -> Self {
         Self {
-            sample_count: 20,
-            base_seed: 42,
+            sample_count: DEFAULT_SAMPLE_COUNT,
+            base_seed: DEFAULT_BASE_SEED,
             personas: Vec::new(),
             scenarios: Vec::new(),
             include_baseline_negatives: false,
             export_format: ExportFormat::JsonlSamples,
             url: None,
-            max_steps: 12,
-            max_pages: 3,
+            max_steps: DEFAULT_MAX_STEPS,
+            max_pages: DEFAULT_MAX_PAGES,
             same_origin_only: true,
             dispatch_live_inputs: true,
             typing_samples: DEFAULT_TYPING_SAMPLES

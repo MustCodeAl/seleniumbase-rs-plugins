@@ -5,6 +5,11 @@ use std::fmt;
 use seleniumbase_rs::sb_cdp::Point;
 use serde::{Deserialize, Serialize};
 
+pub(crate) const MS_PER_SECOND: f64 = 1000.0;
+pub(crate) const MIN_DT_EPSILON: f64 = 1e-6;
+pub(crate) const GEOMETRY_EPSILON: f64 = 1e-9;
+pub(crate) const MIN_TARGET_WIDTH_PX: f64 = 4.0;
+
 /// Discrete interaction event types recorded in a behavioral timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -156,34 +161,39 @@ impl TimelineBuilder {
         let dx = to.x - prev.x;
         let dy = to.y - prev.y;
         let ds = dx.hypot(dy);
-        let dt_s = dt_ms / 1000.0;
+        let dt_s = dt_ms / MS_PER_SECOND;
 
-        let velocity = if dt_s > 1e-6 { ds / dt_s } else { 0.0 };
-
-        let (accel, jerk, curvature) = if dt_s > 1e-6 && self.stroke_state.samples_in_stroke > 0 {
-            let accel = self
-                .stroke_state
-                .prev_velocity
-                .map_or(0.0, |v0| (velocity - v0) / dt_s);
-            let jerk = self
-                .stroke_state
-                .prev_accel
-                .map_or(0.0, |a0| (accel - a0) / dt_s);
-            let curvature = self
-                .stroke_state
-                .prev_vec
-                .map_or(0.0, |v0| turning_angle(v0, (dx, dy)));
-
-            self.stroke_state.prev_accel = Some(accel);
-            (accel, jerk, curvature)
+        let velocity = if dt_s > MIN_DT_EPSILON {
+            ds / dt_s
         } else {
-            (0.0, 0.0, 0.0)
+            0.0
         };
 
-        if dt_s > 1e-6 {
+        let (accel, jerk, curvature) =
+            if dt_s > MIN_DT_EPSILON && self.stroke_state.samples_in_stroke > 0 {
+                let accel = self
+                    .stroke_state
+                    .prev_velocity
+                    .map_or(0.0, |v0| (velocity - v0) / dt_s);
+                let jerk = self
+                    .stroke_state
+                    .prev_accel
+                    .map_or(0.0, |a0| (accel - a0) / dt_s);
+                let curvature = self
+                    .stroke_state
+                    .prev_vec
+                    .map_or(0.0, |v0| turning_angle(v0, (dx, dy)));
+
+                self.stroke_state.prev_accel = Some(accel);
+                (accel, jerk, curvature)
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+
+        if dt_s > MIN_DT_EPSILON {
             self.stroke_state.samples_in_stroke += 1;
             self.stroke_state.prev_velocity = Some(velocity);
-            if ds > 1e-9 {
+            if ds > GEOMETRY_EPSILON {
                 self.stroke_state.prev_vec = Some((dx, dy));
             }
         }
@@ -331,15 +341,15 @@ fn finite_non_neg(value: f64) -> f64 {
     }
 }
 
-/// Signed turning angle in `[-pi, pi]` between vectors `a` and `b`.
-fn turning_angle(a: (f64, f64), b: (f64, f64)) -> f64 {
-    let mag_a = a.0.hypot(a.1);
-    let mag_b = b.0.hypot(b.1);
-    if mag_a <= 1e-9 || mag_b <= 1e-9 {
+/// Signed turning angle in `[-pi, pi]` between vectors `prev` and `next`.
+fn turning_angle(prev: (f64, f64), next: (f64, f64)) -> f64 {
+    let mag_prev = prev.0.hypot(prev.1);
+    let mag_next = next.0.hypot(next.1);
+    if mag_prev <= GEOMETRY_EPSILON || mag_next <= GEOMETRY_EPSILON {
         return 0.0;
     }
-    let cross = a.0 * b.1 - a.1 * b.0;
-    let dot = a.0 * b.0 + a.1 * b.1;
+    let cross = prev.0 * next.1 - prev.1 * next.0;
+    let dot = prev.0 * next.0 + prev.1 * next.1;
     cross.atan2(dot)
 }
 

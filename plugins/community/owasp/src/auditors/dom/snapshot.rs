@@ -167,9 +167,11 @@ impl DomSnapshot {
                     .filter(|s| !s.trim().is_empty())
                     .map(str::to_owned);
                 if src.is_some() || inline_code.is_some() {
-                    let exists = src
-                        .as_ref()
-                        .is_some_and(|s| snap.scripts.iter().any(|e| e.src.as_deref() == Some(s)));
+                    let exists = src.as_ref().is_some_and(|src_url| {
+                        snap.scripts
+                            .iter()
+                            .any(|existing| existing.src.as_deref() == Some(src_url))
+                    });
                     if !exists {
                         snap.scripts.push(ScriptElement {
                             src,
@@ -187,20 +189,20 @@ impl DomSnapshot {
                 if let Some(href) = item
                     .get("href")
                     .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    && !snap.stylesheets.iter().any(|s| s.href == href)
+                    .filter(|raw| !raw.is_empty())
+                    && !snap.stylesheets.iter().any(|sheet| sheet.href == href)
                 {
                     snap.stylesheets.push(StylesheetElement {
                         href: href.to_owned(),
                         integrity: item
                             .get("integrity")
                             .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
+                            .filter(|raw| !raw.is_empty())
                             .map(str::to_owned),
                         crossorigin: item
                             .get("crossorigin")
                             .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
+                            .filter(|raw| !raw.is_empty())
                             .map(str::to_owned),
                     });
                 }
@@ -213,17 +215,17 @@ impl DomSnapshot {
                     let target = item
                         .get("target")
                         .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
+                        .filter(|raw| !raw.is_empty())
                         .map(str::to_owned);
                     let rel = item
                         .get("rel")
                         .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
+                        .filter(|raw| !raw.is_empty())
                         .map(str::to_owned);
                     if !snap
                         .links
                         .iter()
-                        .any(|l| l.href == href && l.target == target && l.rel == rel)
+                        .any(|link| link.href == href && link.target == target && link.rel == rel)
                     {
                         snap.links.push(AnchorElement {
                             href: href.to_owned(),
@@ -268,38 +270,39 @@ impl DomSnapshot {
         }
 
         if let Some(obj) = value.get("localStorage").and_then(Value::as_object) {
-            for (k, v) in obj {
-                if let Some(s) = v.as_str() {
-                    snap.local_storage.insert(k.clone(), s.to_owned());
-                } else if !v.is_null() {
-                    snap.local_storage.insert(k.clone(), v.to_string());
+            for (key, val) in obj {
+                if let Some(raw) = val.as_str() {
+                    snap.local_storage.insert(key.clone(), raw.to_owned());
+                } else if !val.is_null() {
+                    snap.local_storage.insert(key.clone(), val.to_string());
                 }
             }
         }
 
         if let Some(obj) = value.get("sessionStorage").and_then(Value::as_object) {
-            for (k, v) in obj {
-                if let Some(s) = v.as_str() {
-                    snap.session_storage.insert(k.clone(), s.to_owned());
-                } else if !v.is_null() {
-                    snap.session_storage.insert(k.clone(), v.to_string());
+            for (key, val) in obj {
+                if let Some(raw) = val.as_str() {
+                    snap.session_storage.insert(key.clone(), raw.to_owned());
+                } else if !val.is_null() {
+                    snap.session_storage.insert(key.clone(), val.to_string());
                 }
             }
         }
 
         if let Some(arr) = value.get("comments").and_then(Value::as_array) {
             for item in arr {
-                if let Some(c) = item.as_str()
-                    && !snap.comments.iter().any(|existing| existing == c)
+                if let Some(comment) = item.as_str()
+                    && !snap.comments.iter().any(|existing| existing == comment)
                 {
-                    snap.comments.push(c.to_owned());
+                    snap.comments.push(comment.to_owned());
                 }
             }
         }
 
-        if let Some(g) = value.get("globals").and_then(Value::as_object) {
-            let pick = |k: &str| {
-                g.get(k)
+        if let Some(globals_obj) = value.get("globals").and_then(Value::as_object) {
+            let pick = |key: &str| {
+                globals_obj
+                    .get(key)
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())

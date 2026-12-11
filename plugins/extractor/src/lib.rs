@@ -101,15 +101,32 @@ pub struct ExtractorConfig {
     pub max_links: usize,
 }
 
+const DEFAULT_MIN_REPEATS: u32 = 3;
+const DEFAULT_MAX_NODES: u32 = 20_000;
+const DEFAULT_MAX_FIELDS: usize = 64;
+const DEFAULT_MAX_RECORDS: usize = 1_000;
+const DEFAULT_MAX_TEXT_CHARS: usize = 100_000;
+const DEFAULT_MAX_LINKS: usize = 1_000;
+
+const MIN_REPEATS_MIN: u32 = 2;
+const MIN_REPEATS_MAX: u32 = 1_000;
+const MAX_NODES_MIN: u32 = 100;
+const MAX_NODES_MAX: u32 = 1_000_000;
+const MAX_FIELDS_LIMIT: usize = 256;
+const MAX_RECORDS_LIMIT: usize = 100_000;
+const MAX_TEXT_CHARS_LIMIT: usize = 10_000_000;
+const MAX_LINKS_LIMIT: usize = 100_000;
+const UNEXPECTED_REPLY_SNIPPET_CHARS: usize = 200;
+
 impl Default for ExtractorConfig {
     fn default() -> Self {
         Self {
-            min_repeats: 3,
-            max_nodes: 20_000,
-            max_fields: 64,
-            max_records: 1000,
-            max_text_chars: 100_000,
-            max_links: 1000,
+            min_repeats: DEFAULT_MIN_REPEATS,
+            max_nodes: DEFAULT_MAX_NODES,
+            max_fields: DEFAULT_MAX_FIELDS,
+            max_records: DEFAULT_MAX_RECORDS,
+            max_text_chars: DEFAULT_MAX_TEXT_CHARS,
+            max_links: DEFAULT_MAX_LINKS,
         }
     }
 }
@@ -127,30 +144,34 @@ impl ExtractorConfig {
         };
         range(
             "min_repeats",
-            (2..=1000).contains(&self.min_repeats),
+            (MIN_REPEATS_MIN..=MIN_REPEATS_MAX).contains(&self.min_repeats),
             "2 to 1000",
         )?;
         range(
             "max_nodes",
-            (100..=1_000_000).contains(&self.max_nodes),
+            (MAX_NODES_MIN..=MAX_NODES_MAX).contains(&self.max_nodes),
             "100 to 1000000",
         )?;
         range(
             "max_fields",
-            (1..=256).contains(&self.max_fields),
+            (1..=MAX_FIELDS_LIMIT).contains(&self.max_fields),
             "1 to 256",
         )?;
         range(
             "max_records",
-            (1..=100_000).contains(&self.max_records),
+            (1..=MAX_RECORDS_LIMIT).contains(&self.max_records),
             "1 to 100000",
         )?;
         range(
             "max_text_chars",
-            self.max_text_chars <= 10_000_000,
+            self.max_text_chars <= MAX_TEXT_CHARS_LIMIT,
             "at most 10000000",
         )?;
-        range("max_links", self.max_links <= 100_000, "at most 100000")
+        range(
+            "max_links",
+            self.max_links <= MAX_LINKS_LIMIT,
+            "at most 100000",
+        )
     }
 }
 
@@ -169,7 +190,11 @@ struct Reply {
 }
 
 fn unexpected(reply: &Value) -> PluginError {
-    let shown: String = reply.to_string().chars().take(200).collect();
+    let shown: String = reply
+        .to_string()
+        .chars()
+        .take(UNEXPECTED_REPLY_SNIPPET_CHARS)
+        .collect();
     PluginError::other(format!(
         "extractor: unexpected reply from the page: {shown}"
     ))

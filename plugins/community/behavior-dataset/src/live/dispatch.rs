@@ -6,11 +6,22 @@ use seleniumbase_rs::sb_cdp::human::humanize::Rng;
 use seleniumbase_rs_plugin::{PageHandle, PluginError, Result as PluginResult};
 use serde_json::json;
 
-use crate::event::TimelineBuilder;
+use crate::event::{MIN_TARGET_WIDTH_PX, MS_PER_SECOND, TimelineBuilder};
 use crate::persona::PersonaProfile;
 use crate::scenario::PointerAction;
 
 use super::types::DiscoveredElement;
+
+const CLICK_SETTLE_MIN_MS: f64 = 8.0;
+const CLICK_SETTLE_MAX_MS: f64 = 35.0;
+const KEY_DWELL_MEAN_MS: f64 = 80.0;
+const KEY_DWELL_STDDEV_MS: f64 = 20.0;
+const KEY_DWELL_MIN_MS: f64 = 28.0;
+const KEY_DWELL_MAX_MS: f64 = 175.0;
+const VK_BACKSPACE: u32 = 8;
+const MIN_SCROLL_PACE: f64 = 0.2;
+const FALLBACK_CURSOR_X: f64 = 400.0;
+const FALLBACK_CURSOR_Y: f64 = 320.0;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_pointer_approach(
@@ -34,7 +45,7 @@ pub(crate) async fn dispatch_pointer_approach(
 
     let mut used_cdp = false;
     for step in &path {
-        timeline.push_move(step.at, step.wait.as_secs_f64() * 1000.0);
+        timeline.push_move(step.at, step.wait.as_secs_f64() * MS_PER_SECOND);
         if dispatch_live && *cdp_supported {
             match page
                 .send(
@@ -56,11 +67,11 @@ pub(crate) async fn dispatch_pointer_approach(
         }
     }
 
-    target_widths.push(rect.width.max(4.0));
+    target_widths.push(rect.width.max(MIN_TARGET_WIDTH_PX));
 
     if action == PointerAction::Click {
-        let settle_ms = rng.range(8.0, 35.0) * profile.dwell_scale;
-        let dwell_ms = humanizer.click_dwell().as_secs_f64() * 1000.0 * profile.dwell_scale;
+        let settle_ms = rng.range(CLICK_SETTLE_MIN_MS, CLICK_SETTLE_MAX_MS) * profile.dwell_scale;
+        let dwell_ms = humanizer.click_dwell().as_secs_f64() * MS_PER_SECOND * profile.dwell_scale;
         timeline.push_click(to, settle_ms, dwell_ms);
 
         if dispatch_live {
@@ -124,13 +135,16 @@ pub(crate) async fn dispatch_typing_sequence(
     dispatch_live: bool,
     cdp_supported: &mut bool,
 ) -> PluginResult<bool> {
-    let reaction_ms = humanizer.reaction().as_secs_f64() * 1000.0 * profile.reaction_scale;
+    let reaction_ms = humanizer.reaction().as_secs_f64() * MS_PER_SECOND * profile.reaction_scale;
     timeline.push_pause(reaction_ms);
 
     let mut used_cdp = false;
     for keystroke in humanizer.typing_plan(phrase) {
-        let wait_ms = keystroke.wait.as_secs_f64() * 1000.0;
-        let dwell_ms = rng.gaussian(80.0, 20.0).clamp(28.0, 175.0) * profile.dwell_scale;
+        let wait_ms = keystroke.wait.as_secs_f64() * MS_PER_SECOND;
+        let dwell_ms = rng
+            .gaussian(KEY_DWELL_MEAN_MS, KEY_DWELL_STDDEV_MS)
+            .clamp(KEY_DWELL_MIN_MS, KEY_DWELL_MAX_MS)
+            * profile.dwell_scale;
         let (label, key_params) = match keystroke.action {
             KeyAction::Type(ch) => {
                 let text = ch.to_string();
@@ -149,15 +163,15 @@ pub(crate) async fn dispatch_typing_sequence(
                         "type": "keyDown",
                         "key": "Backspace",
                         "code": "Backspace",
-                        "windowsVirtualKeyCode": 8,
-                        "nativeVirtualKeyCode": 8,
+                        "windowsVirtualKeyCode": VK_BACKSPACE,
+                        "nativeVirtualKeyCode": VK_BACKSPACE,
                     }),
                     json!({
                         "type": "keyUp",
                         "key": "Backspace",
                         "code": "Backspace",
-                        "windowsVirtualKeyCode": 8,
-                        "nativeVirtualKeyCode": 8,
+                        "windowsVirtualKeyCode": VK_BACKSPACE,
+                        "nativeVirtualKeyCode": VK_BACKSPACE,
                     }),
                 )),
             ),
@@ -207,14 +221,14 @@ pub(crate) async fn dispatch_scroll_burst(
     dispatch_live: bool,
     cdp_supported: &mut bool,
 ) -> PluginResult<bool> {
-    let pace = profile.scroll_pace.max(0.2);
+    let pace = profile.scroll_pace.max(MIN_SCROLL_PACE);
     let cursor = timeline
         .cursor()
-        .unwrap_or_else(|| Point::new(400.0, 320.0));
+        .unwrap_or_else(|| Point::new(FALLBACK_CURSOR_X, FALLBACK_CURSOR_Y));
     let mut used_cdp = false;
 
     for notch in humanizer.scroll_plan(dy) {
-        let wait_ms = notch.wait.as_secs_f64() * 1000.0 / pace;
+        let wait_ms = notch.wait.as_secs_f64() * MS_PER_SECOND / pace;
         timeline.push_scroll(notch.dy, wait_ms);
 
         if dispatch_live && *cdp_supported {
