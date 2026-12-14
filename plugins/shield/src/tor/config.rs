@@ -146,8 +146,9 @@ fn require_loopback(option: &str, address: SocketAddr) -> Result<(), PluginError
 
 impl Default for TorConfig {
     fn default() -> Self {
+        const DEFAULT_TOR_SOCKS_PORT: u16 = 9050;
         Self {
-            socks: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9050),
+            socks: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), DEFAULT_TOR_SOCKS_PORT),
             control: None,
             control_auth: None,
             isolation: Isolation::default(),

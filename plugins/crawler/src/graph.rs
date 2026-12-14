@@ -105,25 +105,26 @@ impl LinkGraphStore {
             run_urls.insert(from.as_str());
             run_urls.insert(to.as_str());
         }
-        for b in &report.broken {
+        for broken in &report.broken {
             let entry = self
                 .pages
-                .entry(b.url.clone())
+                .entry(broken.url.clone())
                 .or_insert_with(|| LinkPageRecord {
-                    url: b.url.clone(),
-                    status: b.status,
+                    url: broken.url.clone(),
+                    status: broken.status,
                     last_seen_epoch_s: now_epoch_s,
                     run_count: 0,
                 });
-            entry.status = b.status;
+            entry.status = broken.status;
             entry.last_seen_epoch_s = now_epoch_s;
             entry.run_count = entry.run_count.saturating_add(1);
-            if let Some(from) = &b.from {
-                self.edges.insert((from.clone(), b.url.clone()));
+            if let Some(from) = &broken.from {
+                self.edges.insert((from.clone(), broken.url.clone()));
             }
         }
+        const HTTP_STATUS_OK: u16 = 200;
         for url in run_urls {
-            let status = statuses.get(url).copied().unwrap_or(200);
+            let status = statuses.get(url).copied().unwrap_or(HTTP_STATUS_OK);
             let entry = self
                 .pages
                 .entry(url.to_owned())
@@ -319,7 +320,8 @@ impl LinkGraphStore {
 #[cfg(unix)]
 fn set_mode_0600(file: &fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    file.set_permissions(fs::Permissions::from_mode(0o600))
+    const OWNER_READ_WRITE_MODE: u32 = 0o600;
+    file.set_permissions(fs::Permissions::from_mode(OWNER_READ_WRITE_MODE))
 }
 
 #[cfg(not(unix))]

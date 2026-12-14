@@ -126,10 +126,11 @@ impl Sandbox {
     /// Instantiates `module` with no imports, running its start function (if any)
     /// on the same fuel as any other call.
     fn start(engine: &Engine, module: &Module, limits: &Limits) -> Result<Self, WasmError> {
+        const MAX_WASM_TABLES: usize = 8;
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
             .memories(1)
-            .tables(8)
+            .tables(MAX_WASM_TABLES)
             .table_elements(MAX_TABLE_ELEMENTS)
             .instances(1)
             .build();

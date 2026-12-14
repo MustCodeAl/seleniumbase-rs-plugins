@@ -414,9 +414,11 @@ fn build_http_client() -> Result<Client> {
         reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
     )]
     let _ = rustls::crypto::ring::default_provider().install_default();
+    const CONNECT_TIMEOUT_SECS: u64 = 30;
+    const READ_TIMEOUT_SECS: u64 = 120;
     Ok(Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .read_timeout(std::time::Duration::from_secs(120))
+        .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .read_timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS))
         .build()?)
 }
 
@@ -524,7 +526,6 @@ mod unit_tests {
         let err = err_uploader.upload(&file).await.expect_err("403 must fail");
         assert!(matches!(err, CloudUploadError::Upload { status: 403, .. }));
 
-        // on_close with no artifact_path is a no-op.
         let plugin = CloudLoggingPlugin::default();
         plugin.on_close().await.expect("noop on_close");
     }

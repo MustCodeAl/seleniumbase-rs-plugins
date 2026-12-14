@@ -67,7 +67,7 @@ impl ImapSource {
             .await
             .map_err(|error| failed(&format!("TLS handshake with {address} failed"), error))?;
         let mut client = Client::new(tls);
-        // The server speaks first; `Client::new` leaves its greeting unread.
+        // Drain the initial greeting because the server speaks first and `Client::new` leaves it unread.
         let _ = client.read_response().await;
         let mut session = client
             .login(&config.user, password.expose())
@@ -96,7 +96,7 @@ impl ImapSource {
 #[async_trait]
 impl MailSource for ImapSource {
     async fn fetch_new(&mut self, since_secs: u64, seen: &HashSet<u32>) -> Result<Vec<RawMail>> {
-        // New mail is only announced to a session that asks.
+        // Send NOOP so the server flushes newly arrived mail notifications to this session.
         self.session
             .noop()
             .await

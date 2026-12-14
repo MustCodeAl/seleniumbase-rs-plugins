@@ -181,7 +181,7 @@ impl Plugin for Crawler {
         _page: &dyn PageHandle,
         navigation: &Navigation,
     ) -> Result<NavDecision> {
-        // The blank page a new tab starts on is not a destination.
+        // Ignore `about:blank` because fresh tabs start on it before any real crawl navigation.
         if navigation.url == "about:blank" {
             return Ok(NavDecision::Continue);
         }
@@ -396,7 +396,7 @@ impl Crawler {
         }
         let did_resume = resumed.is_some();
         let mut crawl = resumed.unwrap_or_else(|| Crawl::fresh(&starts));
-        // A state file that cannot be written is found out now, not after an hour.
+        // Save before opening a browser so an unwritable state path fails immediately instead of after crawling.
         self.save_async(&crawl, &hash).await?;
 
         let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
@@ -404,7 +404,7 @@ impl Crawler {
         let walked = self
             .walk(&*page, cx, &matcher, &mut crawl, &hash, &input)
             .await;
-        // The tab is ours: close it whatever happened.
+        // Close the tab unconditionally because this crawl owns it even if walking fails.
         let _ = page.close().await;
         let saved = self.save_async(&crawl, &hash).await;
         walked?;
@@ -508,7 +508,12 @@ impl Crawler {
             let line = match visit_page(page, &self.config, &item, &visit_opts).await? {
                 Visit::Failed { error, broken } => {
                     if broken {
-                        crawl.record_broken(item.url.clone(), item.from.clone(), 404);
+                        const SYNTHETIC_NOT_FOUND_STATUS: u16 = 404;
+                        crawl.record_broken(
+                            item.url.clone(),
+                            item.from.clone(),
+                            SYNTHETIC_NOT_FOUND_STATUS,
+                        );
                     }
                     json!({
                         "index": index,

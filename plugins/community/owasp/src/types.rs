@@ -431,11 +431,13 @@ pub fn redact_secret(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
+    const FULL_REDACT_MAX_LEN: usize = 8;
+    const REDACT_PREFIX_LEN: usize = 4;
     let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() <= 8 {
+    if chars.len() <= FULL_REDACT_MAX_LEN {
         return "[redacted]".to_owned();
     }
-    let prefix: String = chars.iter().take(4).collect();
+    let prefix: String = chars.iter().take(REDACT_PREFIX_LEN).collect();
     let suffix: String = chars.iter().skip(chars.len().saturating_sub(2)).collect();
     format!("{prefix}...{suffix} [len={}]", chars.len())
 }

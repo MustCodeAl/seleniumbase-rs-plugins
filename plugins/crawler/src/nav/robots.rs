@@ -234,7 +234,6 @@ mod tests {
         assert!(rules.allows("/open"));
         assert!(!rules.allows("/one"));
         assert!(!rules.allows("/two"));
-        // Without a group of our own the star group applies.
         let star = robots("User-agent: googlebot\nDisallow: /g\n\nUser-agent: *\nDisallow: /x\n");
         assert!(!star.allows("/x"));
         assert!(star.allows("/g"));
@@ -276,7 +275,6 @@ mod tests {
         assert!(!rules.allows("/"));
         assert!(!rules.allows("/page"));
         assert!(rules.allows("/robots.txt"));
-        // robots.txt is always allowed, whatever the file says.
         assert!(robots("User-agent: *\nDisallow: /\n").allows("/robots.txt"));
     }
 }

@@ -227,11 +227,13 @@ fn normalize_host(raw: &str) -> Result<String, PluginError> {
     if host.is_empty() {
         return Err(bad("is empty"));
     }
-    if host.len() > 253 {
+    const MAX_DNS_HOST_LEN: usize = 253;
+    const MAX_DNS_LABEL_LEN: usize = 63;
+    if host.len() > MAX_DNS_HOST_LEN {
         return Err(bad("is longer than 253 characters"));
     }
     for label in host.split('.') {
-        let valid = (1..=63).contains(&label.len())
+        let valid = (1..=MAX_DNS_LABEL_LEN).contains(&label.len())
             && label
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')

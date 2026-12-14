@@ -79,7 +79,7 @@ pub(crate) async fn visit_page(
                 broken: false,
             });
         }
-        // A page that cannot be opened counts as a 404, as in Python.
+        // Mark unreachable pages as broken so behavior matches Python SeleniumBase's 404 accounting.
         Err(error) => {
             return Ok(Visit::Failed {
                 error: error.to_string(),

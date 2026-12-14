@@ -196,8 +196,7 @@ impl ProfileSet {
                     screen: screen_bucket,
                 };
 
-                // Prefer distinct individual canvas + (ua, tz) buckets for small batches,
-                // falling back to strict full 5-tuple uniqueness for large batches.
+                // Enforce distinct canvas and (ua, tz) buckets for small batches so fingerprints do not cluster, falling back to full 5-tuple uniqueness when saturated.
                 let strict_spread =
                     count <= CANVAS_BUCKET_COUNT && attempt < STRICT_SPREAD_ATTEMPT_LIMIT;
                 if strict_spread

@@ -1,4 +1,4 @@
-# cargo-deny configuration — supply-chain gate for seleniumbase-rs-plugins.
+# cargo-deny configuration: supply-chain gate for seleniumbase-rs-plugins.
 #
 # Modelled on the deny.toml of the core repository (seleniumbase-rs). Run locally with
 # `cargo deny --workspace check`, which covers every crate of the workspace (the plugin API,

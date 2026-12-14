@@ -209,7 +209,7 @@ impl SeleniumBaseLoader {
                 })?;
 
         let html = match html_val {
-            serde_json::Value::String(s) => s,
+            serde_json::Value::String(text) => text,
             other => other.to_string(),
         };
 

@@ -25,17 +25,19 @@
 /// ```
 #[must_use]
 pub fn parse_sitemap_urls(xml_text: &str) -> Vec<String> {
+    const LOC_OPEN: &str = "<loc>";
+    const LOC_CLOSE: &str = "</loc>";
     let mut urls = Vec::new();
     let mut remaining = xml_text;
 
-    while let Some(start_loc) = remaining.find("<loc>") {
-        let after_loc = &remaining[start_loc + 5..];
-        if let Some(end_loc) = after_loc.find("</loc>") {
+    while let Some(start_loc) = remaining.find(LOC_OPEN) {
+        let after_loc = &remaining[start_loc + LOC_OPEN.len()..];
+        if let Some(end_loc) = after_loc.find(LOC_CLOSE) {
             let url = after_loc[..end_loc].trim();
             if !url.is_empty() {
                 urls.push(url.to_string());
             }
-            remaining = &after_loc[end_loc + 6..];
+            remaining = &after_loc[end_loc + LOC_CLOSE.len()..];
         } else {
             break;
         }

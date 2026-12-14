@@ -60,8 +60,6 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-// ---- the fixture server ----------------------------------------------------
-
 type Expression = Arc<Mutex<Option<String>>>;
 
 struct Server {
@@ -173,8 +171,6 @@ fn inject(expression: &str) -> String {
          }})();</script>"
     )
 }
-
-// ---- the tab ---------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum ChromeError {
@@ -313,8 +309,6 @@ impl BrowserHandle for ChromeBrowser {
         Ok(Value::Null)
     }
 }
-
-// ---- the site ------------------------------------------------------------------
 
 /// The local site: a home page with a planted broken link, a link that
 /// robots.txt forbids, and a link to another origin.

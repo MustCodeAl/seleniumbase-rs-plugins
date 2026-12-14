@@ -141,12 +141,12 @@ fn human_pointer_speed_follows_bell_shaped_profile_while_linear_is_flat() {
         profile.overshoot = 0.0;
         let out = simulate_target_approach(&profile, from, target).unwrap();
         let speeds = pointer_speeds(&out.events);
-        let n = speeds.len();
-        assert!(n >= 10, "expected >= 10 pointer steps, got {n}");
+        let len = speeds.len();
+        assert!(len >= 10, "expected >= 10 pointer steps, got {len}");
 
-        let start = mean(&speeds[..n / 10]);
-        let middle = mean(&speeds[n * 2 / 5..n * 3 / 5]);
-        let end = mean(&speeds[n - n / 10..]);
+        let start = mean(&speeds[..len / 10]);
+        let middle = mean(&speeds[len * 2 / 5..len * 3 / 5]);
+        let end = mean(&speeds[len - len / 10..]);
         if middle > start * 2.5 && middle > end * 2.5 {
             bell_shaped_count += 1;
         }
@@ -158,10 +158,10 @@ fn human_pointer_speed_follows_bell_shaped_profile_while_linear_is_flat() {
 
     let linear = simulate_linear_target_approach(from, target, 750.0);
     let linear_speeds = pointer_speeds(&linear.events);
-    let n = linear_speeds.len();
-    let start = mean(&linear_speeds[..n / 10]);
-    let middle = mean(&linear_speeds[n * 2 / 5..n * 3 / 5]);
-    let end = mean(&linear_speeds[n - n / 10..]);
+    let len = linear_speeds.len();
+    let start = mean(&linear_speeds[..len / 10]);
+    let middle = mean(&linear_speeds[len * 2 / 5..len * 3 / 5]);
+    let end = mean(&linear_speeds[len - len / 10..]);
     assert!((start - middle).abs() < 1e-6);
     assert!((end - middle).abs() < 1e-6);
 }

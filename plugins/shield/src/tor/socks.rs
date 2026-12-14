@@ -187,7 +187,7 @@ pub(crate) fn encode_request(target: &Target) -> Vec<u8> {
             out.extend_from_slice(address);
         }
         Host::Name(name) => {
-            // A parsed name is at most 255 bytes; cut a longer one rather than lie about its length.
+            // Clamp to 255 bytes because SOCKS5 domain length is encoded in one byte.
             let name = &name[..name.len().min(usize::from(u8::MAX))];
             out.push(ATYP_DOMAIN);
             out.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
@@ -258,8 +258,9 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     if head[1] != rep::SUCCEEDED {
         return Err(Error::Refuse(head[1]));
     }
-    // The bound address is of no use here: read it so the tunnel starts clean.
-    let bound = match head[3] {
+    const ATYP_OFFSET: usize = 3;
+    // Drain the bound address from the SOCKS5 reply so the proxy stream begins cleanly at payload offset 0.
+    let bound = match head[ATYP_OFFSET] {
         ATYP_IPV4 => IPV4_ADDR_LEN,
         ATYP_IPV6 => IPV6_ADDR_LEN,
         ATYP_DOMAIN => {

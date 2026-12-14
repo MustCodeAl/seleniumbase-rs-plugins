@@ -61,7 +61,8 @@ pub async fn check_with(
     let bootstrap = control::bootstrap_status(control, auth, env)
         .await
         .map_err(|why| PluginError::with_source("tor", why))?;
-    if bootstrap.progress < 100 {
+    const BOOTSTRAP_COMPLETE_PERCENT: u8 = 100;
+    if bootstrap.progress < BOOTSTRAP_COMPLETE_PERCENT {
         let summary = if bootstrap.summary.is_empty() {
             String::new()
         } else {

@@ -35,8 +35,6 @@ fn config_error(config: Value) -> String {
     }
 }
 
-// ---- options ----------------------------------------------------------------
-
 #[test]
 fn no_options_means_the_defaults_and_no_interest() {
     let plugin = Fetcher::configure(&Value::Null).unwrap();
@@ -125,8 +123,6 @@ fn it_registers_and_runs_on_chromium_over_cdp_only() {
     assert!(set.check(&firefox).is_err());
 }
 
-// ---- rules -------------------------------------------------------------------
-
 #[test]
 fn blocking_rules_come_first_and_cover_kinds_and_patterns() {
     let set = set_with(fetcher(json!({
@@ -178,8 +174,6 @@ fn headers_go_to_every_request_or_only_to_the_patterns() {
     assert_eq!(scoped.extra_headers(&inside)["X-Hint"], "x");
     assert!(scoped.extra_headers(&request).is_empty());
 }
-
-// ---- records -----------------------------------------------------------------
 
 fn feed(set: &PluginSet, response: ResponseView<'_>) {
     let errors = drive_response(set, response);
@@ -268,8 +262,8 @@ fn max_body_bytes_zero_records_no_body() {
 #[test]
 fn the_log_never_holds_more_than_max_captures_and_drops_the_oldest() {
     let (plugin, set) = shared(json!({ "capture": ["*"], "max_captures": 3 }));
-    for n in 0..10 {
-        respond(&set, &format!("https://a.test/{n}"), "text/plain", None);
+    for idx in 0..10 {
+        respond(&set, &format!("https://a.test/{idx}"), "text/plain", None);
         assert!(plugin.captured_len() <= 3);
     }
     let urls: Vec<_> = plugin.captured().into_iter().map(|c| c.url).collect();
@@ -331,8 +325,6 @@ fn without_the_bodies_capability_a_record_has_no_body() {
     assert_eq!(plugin.captured()[0].text, None);
     assert_eq!(plugin.captured()[0].status, 200);
 }
-
-// ---- the job runner -----------------------------------------------------------
 
 fn page_reply() -> Value {
     json!({
@@ -446,8 +438,6 @@ fn a_page_that_fails_to_evaluate_fails_the_job() {
     assert!(result.is_err());
 }
 
-// ---- the task -----------------------------------------------------------------
-
 /// A browser that hands out one prepared tab and counts how often it is asked.
 struct OneTab {
     page: RecordingPage,
@@ -541,7 +531,6 @@ fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
             .contains("not an http or https address")
     );
     assert!(lines[3].get("status").is_none());
-    // The page had no answer for the last URL: a failure, and the task went on.
     assert!(
         lines[4]["error"]
             .as_str()
@@ -556,7 +545,6 @@ fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
         1,
         "one tab for the whole task"
     );
-    // a.test once, then b.test; the return to a.test is a second visit.
     assert_eq!(
         navigations(&browser.page),
         ["https://a.test/", "https://b.test:8443/", "https://a.test/"]
@@ -608,7 +596,6 @@ fn the_task_input_is_checked_before_a_tab_is_opened() {
 
 #[test]
 fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
-    // The plugin is in the set without `page.navigate`.
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::Task);
     grants.insert(Capability::PageEvaluate);
@@ -642,7 +629,6 @@ fn the_task_pauses_between_fetches_by_the_clock() {
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
     let mut future = Box::pin(set.task("fetcher").unwrap().run(&cx));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-    // It records the first line, then waits for the timer.
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(sink.lines().len(), 1);
     timer.advance(Duration::from_millis(500));
@@ -660,7 +646,6 @@ fn it_offers_a_task_and_a_job_runner_by_name() {
 
 #[test]
 fn a_future_that_is_not_polled_does_nothing() {
-    // `Task::run` is lazy: dropping the future before the first poll opens no tab.
     let set = set_with(fetcher(json!({})));
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();

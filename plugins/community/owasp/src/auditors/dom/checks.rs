@@ -631,19 +631,19 @@ fn contains_postmessage_wildcard(code: &str) -> bool {
     false
 }
 
-fn slice_until_matching_paren(s: &str) -> Option<&str> {
+fn slice_until_matching_paren(input: &str) -> Option<&str> {
     let mut depth = 1_usize;
     let mut in_quote: Option<char> = None;
     let mut escaped = false;
-    for (idx, ch) in s.char_indices() {
+    for (idx, ch) in input.char_indices() {
         if escaped {
             escaped = false;
             continue;
         }
-        if let Some(q) = in_quote {
+        if let Some(quote) = in_quote {
             if ch == '\\' {
                 escaped = true;
-            } else if ch == q {
+            } else if ch == quote {
                 in_quote = None;
             }
             continue;
@@ -654,7 +654,7 @@ fn slice_until_matching_paren(s: &str) -> Option<&str> {
             ')' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(&s[..idx]);
+                    return Some(&input[..idx]);
                 }
             }
             _ => {}
@@ -663,19 +663,19 @@ fn slice_until_matching_paren(s: &str) -> Option<&str> {
     None
 }
 
-fn find_top_level_comma(s: &str) -> Option<usize> {
+fn find_top_level_comma(input: &str) -> Option<usize> {
     let mut depth = 0_usize;
     let mut in_quote: Option<char> = None;
     let mut escaped = false;
-    for (idx, ch) in s.char_indices() {
+    for (idx, ch) in input.char_indices() {
         if escaped {
             escaped = false;
             continue;
         }
-        if let Some(q) = in_quote {
+        if let Some(quote) = in_quote {
             if ch == '\\' {
                 escaped = true;
-            } else if ch == q {
+            } else if ch == quote {
                 in_quote = None;
             }
             continue;

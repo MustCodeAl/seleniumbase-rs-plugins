@@ -73,6 +73,9 @@ pub struct FetcherConfig {
 
 impl Default for FetcherConfig {
     fn default() -> Self {
+        const MEBIBYTE: usize = 1024 * 1024;
+        const DEFAULT_MAX_BODY_MIB: usize = 2;
+        const DEFAULT_MAX_CAPTURES: usize = 500;
         Self {
             strip: Vec::new(),
             block: Vec::new(),
@@ -81,8 +84,8 @@ impl Default for FetcherConfig {
             header_urls: Vec::new(),
             referrer_policy: None,
             referrer_rules: None,
-            max_body_bytes: 2 * 1024 * 1024,
-            max_captures: 500,
+            max_body_bytes: DEFAULT_MAX_BODY_MIB * MEBIBYTE,
+            max_captures: DEFAULT_MAX_CAPTURES,
         }
     }
 }

@@ -26,8 +26,6 @@ fn config_error(config: Value) -> String {
     }
 }
 
-// ---- canned answers of the page script --------------------------------------------
-
 fn product_candidate() -> Value {
     json!({
         "source": "json-ld", "item": "Product", "skip": 0, "items": 1,
@@ -71,8 +69,6 @@ fn scripts(page: &RecordingPage) -> Vec<String> {
         })
         .collect()
 }
-
-// ---- options and metadata ----------------------------------------------------------
 
 #[test]
 fn defaults_and_bounds() {
@@ -122,8 +118,6 @@ fn it_declares_what_it_needs_and_nothing_to_write_files() {
     assert_eq!(set.task_names(), ["extractor"]);
     assert!(set.job_runner("extractor").is_ok());
 }
-
-// ---- discovery ---------------------------------------------------------------------
 
 #[test]
 fn discovery_types_each_candidate_from_its_samples() {
@@ -208,8 +202,6 @@ fn an_odd_reply_to_discovery_is_an_error() {
     }
 }
 
-// ---- extraction --------------------------------------------------------------------
-
 fn cards_schema() -> Schema {
     let page = RecordingPage::new().evaluating(DISCOVER, discovered(&[cards_candidate()]));
     block_on(extractor().discover(&page)).unwrap().remove(0)
@@ -241,7 +233,6 @@ fn extraction_types_the_records_and_reports_the_scripts_own_errors() {
         .collect();
     assert_eq!(problems, [(1, "price"), (0, "")]);
     assert!(found.problems[1].problem.contains("invalid selector"));
-    // The schema travels inside one JSON literal.
     let script = &scripts(&page)[0];
     assert!(script.contains("\"item\":\".card\""), "{script}");
 }
@@ -258,8 +249,6 @@ fn a_schema_is_checked_before_the_page_is_touched() {
     assert!(error.is_config(), "{error}");
     assert!(page.calls().is_empty());
 }
-
-// ---- the job runner ----------------------------------------------------------------
 
 fn run(page: &RecordingPage, job: Value) -> Result<Value, PluginError> {
     block_on(extractor().run_job(page, &job))
@@ -460,8 +449,6 @@ fn a_truncated_page_says_so() {
     let out = run(&page, json!({ "select": { "a": "p" } })).unwrap();
     assert_eq!(out["truncated"], true);
 }
-
-// ---- the task ----------------------------------------------------------------------
 
 /// A browser that hands out one prepared tab and counts how often it is asked.
 struct OneTab {

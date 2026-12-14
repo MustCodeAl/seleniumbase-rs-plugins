@@ -552,8 +552,8 @@ mod tests {
         let handle = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let mut buf = vec![0u8; 8192];
-            let n = stream.read(&mut buf).await.expect("read request");
-            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let bytes_read = stream.read(&mut buf).await.expect("read request");
+            let req = String::from_utf8_lossy(&buf[..bytes_read]).into_owned();
             let resp = format!(
                 "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 response_body.len(),

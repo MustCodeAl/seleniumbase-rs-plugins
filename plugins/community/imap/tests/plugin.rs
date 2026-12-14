@@ -46,8 +46,6 @@ fn error_of(result: Result<Imap, PluginError>) -> String {
     }
 }
 
-// ---- options ------------------------------------------------------------------
-
 #[test]
 fn the_defaults_are_the_documented_ones() {
     let defaults = ImapConfig::default();
@@ -65,12 +63,12 @@ fn host_user_and_password_env_are_required() {
         error_of(Imap::configure(&Value::Null)),
         "imap: `host` is required"
     );
-    let mut c = config();
-    c.user.clear();
-    assert!(error_of(Imap::new_with(c, &|_| Some("x".into()))).contains("`user`"));
-    let mut c = config();
-    c.password_env.clear();
-    assert!(error_of(Imap::new_with(c, &|_| Some("x".into()))).contains("`password_env`"));
+    let mut cfg = config();
+    cfg.user.clear();
+    assert!(error_of(Imap::new_with(cfg, &|_| Some("x".into()))).contains("`user`"));
+    let mut cfg = config();
+    cfg.password_env.clear();
+    assert!(error_of(Imap::new_with(cfg, &|_| Some("x".into()))).contains("`password_env`"));
 }
 
 #[test]
@@ -79,7 +77,6 @@ fn a_misspelt_option_names_the_plugin_and_the_option() {
         error_of(Imap::configure(&json!({ "hots": "imap.example.com" }))),
         "imap: unknown option `hots`"
     );
-    // The password is not an option, however it is spelt.
     assert_eq!(
         error_of(Imap::configure(&json!({ "password": "hunter2" }))),
         "imap: unknown option `password`"
@@ -97,9 +94,9 @@ fn a_missing_password_variable_is_named_in_the_error() {
     assert!(message.contains(UNSET), "{message}");
     assert!(message.contains("password_env"), "{message}");
 
-    let mut c = config();
-    c.password_env = "IMAP_EMPTY_ONE".into();
-    let message = error_of(Imap::new_with(c, &|_| Some(String::new())));
+    let mut cfg = config();
+    cfg.password_env = "IMAP_EMPTY_ONE".into();
+    let message = error_of(Imap::new_with(cfg, &|_| Some(String::new())));
     assert!(message.contains("IMAP_EMPTY_ONE"), "{message}");
 }
 
@@ -108,9 +105,9 @@ fn a_missing_variable_whose_name_looks_like_a_password_is_not_repeated() {
     // `SB_hunter2` has an accepted prefix, but its lowercase letters make it
     // look like a pasted password rather than a variable name, so the error
     // does not repeat it.
-    let mut c = config();
-    c.password_env = "SB_hunter2".into();
-    let message = error_of(Imap::new_with(c, &|_| None));
+    let mut cfg = config();
+    cfg.password_env = "SB_hunter2".into();
+    let message = error_of(Imap::new_with(cfg, &|_| None));
     assert_eq!(
         message,
         "imap: the environment variable named by `password_env` is not set or is empty; it must hold the password or app password"
@@ -128,9 +125,9 @@ fn password_env_must_be_a_name_not_a_password() {
         "SB_a=b",
         "IMAP_my pass",
     ] {
-        let mut c = config();
-        c.password_env = value.into();
-        let message = error_of(Imap::new_with(c, &|_| Some("x".into())));
+        let mut cfg = config();
+        cfg.password_env = value.into();
+        let message = error_of(Imap::new_with(cfg, &|_| Some("x".into())));
         assert!(
             message.contains("NAME of an environment variable"),
             "{message}"
@@ -169,9 +166,9 @@ fn password_env_outside_the_prefixes_is_refused_without_reading_the_variable() {
         "imap: `password_env` must name a variable starting with IMAP_, MAIL_ or SB_";
     for (name, echoed) in REFUSED_NAMES {
         let read = Cell::new(false);
-        let mut c = config();
-        c.password_env = (*name).into();
-        let message = error_of(Imap::new_with(c, &|_| {
+        let mut cfg = config();
+        cfg.password_env = (*name).into();
+        let message = error_of(Imap::new_with(cfg, &|_| {
             read.set(true);
             Some("s3cret-app-password".into())
         }));
@@ -216,9 +213,9 @@ fn each_accepted_prefix_is_accepted() {
         "MAIL_x",
         "SB_9",
     ] {
-        let mut c = config();
-        c.password_env = name.into();
-        let plugin = Imap::new_with(c, &|asked| (asked == name).then(|| "x".into()))
+        let mut cfg = config();
+        cfg.password_env = name.into();
+        let plugin = Imap::new_with(cfg, &|asked| (asked == name).then(|| "x".into()))
             .unwrap_or_else(|error| panic!("{name} was refused: {error}"));
         assert_eq!(plugin.config().password_env, name);
     }
@@ -236,9 +233,9 @@ fn other_options_are_checked() {
         (|c| c.timeout_secs = 100_000, "`timeout_secs`"),
     ];
     for (change, needle) in cases {
-        let mut c = config();
-        change(&mut c);
-        let message = error_of(Imap::new_with(c, &|_| Some("x".into())));
+        let mut cfg = config();
+        change(&mut cfg);
+        let message = error_of(Imap::new_with(cfg, &|_| Some("x".into())));
         assert!(message.starts_with("imap: "), "{message}");
         assert!(message.contains(needle), "{message}");
     }
@@ -250,8 +247,6 @@ fn the_password_is_not_kept_in_the_plugin() {
     let shown = format!("{plugin:?} {:?}", plugin.config());
     assert!(!shown.contains("s3cret-app-password"), "{shown}");
 }
-
-// ---- declaration and registration ---------------------------------------------
 
 #[test]
 fn it_declares_a_task_and_host_network_and_nothing_more() {
@@ -372,8 +367,6 @@ fn a_bad_task_input_fails_before_any_connection() {
     assert!(error.contains("since_secs"), "{error}");
     assert!(sink.lines().is_empty());
 }
-
-// ---- live ---------------------------------------------------------------------
 
 struct TokioTimer;
 

@@ -196,7 +196,7 @@ fn assert_approx(actual: f64, expected: f64) {
 
 fn assert_opt_approx(actual: Option<f64>, expected: Option<f64>) {
     match (actual, expected) {
-        (Some(a), Some(e)) => assert_approx(a, e),
+        (Some(got), Some(want)) => assert_approx(got, want),
         (None, None) => {}
         _ => panic!("option shape mismatch: actual={actual:?}, expected={expected:?}"),
     }
@@ -379,16 +379,13 @@ fn human_and_synthetic_linear_batches_are_cleanly_separable_for_ml() {
     let b_iki_std = avg(&bot_typing, |f| f.inter_key_std_ms);
     assert!(h_iki_std > 20.0 && b_iki_std < 1e-9);
 
-    // Verify per-sample linear rule separation across all 60 samples:
-    // every human sample exhibits tremor > 0, std_velocity > 1, or iki_std > 1,
-    // whereas every synthetic linear baseline has near-zero values on all three.
     let mut correct = 0usize;
     for sample in &batch.samples {
-        let f = &sample.features;
-        let predicted_human = f.tremor_high_freq_energy > 1e-4
-            || f.std_velocity_px_s > 1.0
-            || f.inter_key_std_ms > 1.0;
-        if predicted_human == f.is_human {
+        let feat = &sample.features;
+        let predicted_human = feat.tremor_high_freq_energy > 1e-4
+            || feat.std_velocity_px_s > 1.0
+            || feat.inter_key_std_ms > 1.0;
+        if predicted_human == feat.is_human {
             correct += 1;
         }
     }

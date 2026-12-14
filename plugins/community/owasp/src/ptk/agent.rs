@@ -90,8 +90,9 @@ impl PtkFinding {
     /// Computes effective severity given base severity and confidence (0–100).
     #[must_use]
     pub fn effective_severity_for(base: Severity, confidence: Option<u8>) -> Severity {
+        const LOW_CONFIDENCE_THRESHOLD: u8 = 40;
         match confidence {
-            Some(c) if c < 40 => match base {
+            Some(score) if score < LOW_CONFIDENCE_THRESHOLD => match base {
                 Severity::Critical => Severity::High,
                 Severity::High => Severity::Medium,
                 Severity::Medium => Severity::Low,
@@ -112,6 +113,7 @@ impl PtkFinding {
             AuditorKind::Sca => PtkEngine::Sca,
             AuditorKind::Ptk => PtkEngine::Passive,
         };
+        const FULL_CONFIDENCE: u8 = 100;
         Self {
             id: finding.rule_id.clone(),
             engine,
@@ -127,7 +129,7 @@ impl PtkFinding {
             remediation: (!finding.remediation.is_empty()).then(|| finding.remediation.clone()),
             module_id: Some(format!("sbrs-owasp-{}", finding.auditor.as_str())),
             rule_id: Some(finding.rule_id.clone()),
-            confidence: Some(100),
+            confidence: Some(FULL_CONFIDENCE),
         }
     }
 
@@ -210,8 +212,8 @@ impl PtkStats {
             total: findings.len(),
             ..Self::default()
         };
-        for f in findings {
-            match f.effective_severity {
+        for finding in findings {
+            match finding.effective_severity {
                 Severity::Critical => stats.critical += 1,
                 Severity::High => stats.high += 1,
                 Severity::Medium => stats.medium += 1,

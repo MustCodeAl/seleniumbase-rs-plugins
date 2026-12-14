@@ -98,7 +98,7 @@ impl WasmPlugin {
             source,
         };
         let file = File::open(path).map_err(read_error)?;
-        // Read one byte past the limit: enough to know the file is too big.
+        // Read one byte past the limit so oversized modules are rejected without reading the whole file.
         let cap = u64::try_from(limits.max_module_bytes)
             .unwrap_or(u64::MAX)
             .saturating_add(1);
@@ -130,7 +130,7 @@ impl Plugin for WasmPlugin {
         if self.blocked_urls.is_empty() {
             Requirements::empty()
         } else {
-            // Blocking URLs uses the DevTools Protocol.
+            // Require Chromium because URL blocking relies on the DevTools Protocol.
             Requirements::CHROMIUM_ONLY
         }
     }

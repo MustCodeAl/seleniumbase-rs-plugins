@@ -86,12 +86,12 @@ impl Worker {
         self.total.load(Ordering::SeqCst)
     }
 
-    /// How often the runner was called for the job `n`.
-    pub fn tries_of(&self, n: u64) -> usize {
+    /// How often the runner was called for the job `job_index`.
+    pub fn tries_of(&self, job_index: u64) -> usize {
         self.tries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&n)
+            .get(&job_index)
             .copied()
             .unwrap_or(0)
     }
@@ -117,10 +117,10 @@ impl Plugin for Worker {
 impl JobRunner for Worker {
     async fn run_job(&self, page: &dyn PageHandle, job: &Value) -> Result<Value> {
         self.total.fetch_add(1, Ordering::SeqCst);
-        let n = job["n"].as_u64().unwrap_or(0);
+        let job_index = job["n"].as_u64().unwrap_or(0);
         let tries = {
             let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
-            let entry = tries.entry(n).or_default();
+            let entry = tries.entry(job_index).or_default();
             *entry += 1;
             *entry
         };

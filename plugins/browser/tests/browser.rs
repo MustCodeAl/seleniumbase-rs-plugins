@@ -21,16 +21,19 @@ fn cdp_ctx() -> LaunchContext {
 
 #[test]
 fn one_line_container_and_country_constructors_build_strict_sets() {
-    let a = BrowserSession::container("acct-1").unwrap();
-    let set = PluginSet::strict().with(a).unwrap();
+    let container_plugin = BrowserSession::container("acct-1").unwrap();
+    let set = PluginSet::strict().with(container_plugin).unwrap();
     set.check(&cdp_ctx()).unwrap();
     assert_eq!(set.names(), ["browser"]);
 
-    let b = BrowserSession::for_country("acct-de", "de").unwrap();
-    assert_eq!(b.config().country.as_deref(), Some("DE"));
-    assert_eq!(b.config().effective_locale(), Some("de-DE"));
-    assert_eq!(b.config().effective_timezone(), Some("Europe/Berlin"));
-    assert!(b.config().effective_geolocation().is_some());
+    let country_plugin = BrowserSession::for_country("acct-de", "de").unwrap();
+    assert_eq!(country_plugin.config().country.as_deref(), Some("DE"));
+    assert_eq!(country_plugin.config().effective_locale(), Some("de-DE"));
+    assert_eq!(
+        country_plugin.config().effective_timezone(),
+        Some("Europe/Berlin")
+    );
+    assert!(country_plugin.config().effective_geolocation().is_some());
 }
 
 #[test]
@@ -46,7 +49,6 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
         .build()
         .unwrap();
 
-    // Run 1: navigate, capture cookies + storage + open tabs, and persist on before_close.
     let plugin1 = BrowserSession::new(cfg.clone()).unwrap();
     let mut launch1 = LaunchSettings::default();
     block_on(plugin1.before_launch(&mut launch1)).unwrap();
@@ -89,7 +91,6 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
     let saved_file = dir.path().join("shop-user.json");
     assert!(saved_file.is_file());
 
-    // Run 2: fresh instance restores cookies, storage hydration init script, and open tabs.
     let plugin2 = BrowserSession::new(cfg).unwrap();
     let mut launch2 = LaunchSettings::default();
     block_on(plugin2.before_launch(&mut launch2)).unwrap();
@@ -369,7 +370,6 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
     assert!(disk.starts_with(b"SBRSBRW1"));
     assert!(!disk.windows(14).any(|w| w == b"secret-session"));
 
-    // Wrong or missing encryption key fails closed.
     let no_key = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")
@@ -380,7 +380,6 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
     .unwrap();
     assert!(block_on(no_key.load_profile(&RecordingBrowser::new())).is_err());
 
-    // Restoring with right key restores cookies, fingerprint, and saved referrer policy.
     let loader = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")

@@ -219,8 +219,10 @@ fn launch_changes_need_their_capability() {
 #[test]
 fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
     let legacy = PluginSet::new()
-        .with(p("old", None, |l| {
-            l.args.push("--host-resolver-rules=MAP * 1.2.3.4".into());
+        .with(p("old", None, |launch_cfg| {
+            launch_cfg
+                .args
+                .push("--host-resolver-rules=MAP * 1.2.3.4".into());
         }))
         .unwrap();
     assert!(matches!(
@@ -229,8 +231,8 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
     ));
     let meta = || Metadata::new(Category::Core).capability(Capability::LaunchArgs);
     let features = PluginSet::new()
-        .with(p("f", Some(meta()), |l| {
-            l.disable_features.push("IsolateOrigins".into());
+        .with(p("f", Some(meta()), |launch_cfg| {
+            launch_cfg.disable_features.push("IsolateOrigins".into());
         }))
         .unwrap();
     assert!(matches!(
@@ -239,8 +241,8 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
     ));
     let trusted = PluginSet::new()
         .with_trusted(
-            p("t", Some(meta()), |l| {
-                l.args.push("--js-flags=--foo".into())
+            p("t", Some(meta()), |launch_cfg| {
+                launch_cfg.args.push("--js-flags=--foo".into())
             }),
             &[Capability::Raw(RawKind::Switches)],
         )
@@ -267,12 +269,12 @@ fn a_sealed_field_keeps_its_value() {
             .seal(seals)
     };
     let sealer = |name| {
-        p(name, Some(net(Seals::WEBRTC)), |l| {
-            l.webrtc_policy = Some(WebRtcPolicy::DisableNonProxiedUdp);
+        p(name, Some(net(Seals::WEBRTC)), |launch_cfg| {
+            launch_cfg.webrtc_policy = Some(WebRtcPolicy::DisableNonProxiedUdp);
         })
     };
-    let other = p("other", Some(net(Seals::empty())), |l| {
-        l.webrtc_policy = Some(WebRtcPolicy::Default);
+    let other = p("other", Some(net(Seals::empty())), |launch_cfg| {
+        launch_cfg.webrtc_policy = Some(WebRtcPolicy::Default);
     });
     let conflicting = PluginSet::new()
         .with(sealer("a"))
@@ -344,7 +346,7 @@ impl Configurable for Hello {
     fn configure(options: &serde_json::Value) -> Result<Self> {
         let greeting = match options.get("greeting") {
             None => "hi".to_owned(),
-            Some(v) => v
+            Some(val) => val
                 .as_str()
                 .ok_or_else(|| PluginError::Config("greeting must be a string".into()))?
                 .to_owned(),

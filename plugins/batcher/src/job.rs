@@ -319,7 +319,6 @@ mod tests {
                 assert_ne!(left, right);
             }
         }
-        // The text of a job does not leak into its name.
         assert!(!keys[0].contains("a.test"));
     }
 

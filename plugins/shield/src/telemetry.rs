@@ -24,17 +24,11 @@
 /// Source: `chrome/common/chrome_switches.h` for all but one;
 /// `components/sync/base/command_line_switches.h` for `disable-sync`.
 pub const SWITCHES: &[&str] = &[
-    // "Disable several subsystems which run network requests in the background."
     "--disable-background-networking",
-    // Declared as `kDisableComponentUpdate`; stops component update checks.
     "--disable-component-update",
-    // "Disables Domain Reliability Monitoring."
     "--disable-domain-reliability",
-    // "Disables syncing browser data to a Google Account."
     "--disable-sync",
-    // "Don't send hyperlink auditing pings"
     "--no-pings",
-    // "Disables installation of default apps on first run."
     "--disable-default-apps",
 ];
 

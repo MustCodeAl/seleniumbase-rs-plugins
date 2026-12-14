@@ -57,7 +57,6 @@ impl Task for Worker {
             .run_job(&page, &json!({"url": "https://x.test/"}))
             .await?;
         cx.sink.record(&echoed)?;
-        // A job that never ends is cut off by the clock's limit.
         let stuck = cx
             .clock
             .timeout(Duration::from_secs(30), std::future::pending::<()>())
@@ -209,10 +208,8 @@ fn the_sink_and_prompt_defaults_do_nothing_or_refuse() {
 fn the_clock_times_out_a_future_and_lets_a_finished_one_through() {
     let timer = Arc::new(ManualTimer::new());
     let clock = Clock::new(timer.clone());
-    // Done before the limit.
     let quick = clock.timeout(Duration::from_secs(5), async { 7 });
     assert_eq!(block_on(quick).unwrap(), 7);
-    // Not done: the limit counts from the call, and time moves past it.
     let stuck = clock.timeout(Duration::from_secs(5), std::future::pending::<u8>());
     timer.advance(Duration::from_secs(4));
     timer.advance(Duration::from_secs(1));
@@ -237,7 +234,6 @@ fn a_sleep_ends_when_the_timer_reaches_it_and_now_follows_the_timer() {
     timer.advance(Duration::from_millis(1));
     assert_eq!(sleep.as_mut().poll(&mut cx), Poll::Ready(()));
     assert_eq!(timer.now_ms() - before, 2000);
-    // A zero sleep is ready at once.
     assert_eq!(
         timer.sleep(Duration::ZERO).as_mut().poll(&mut cx),
         Poll::Ready(())

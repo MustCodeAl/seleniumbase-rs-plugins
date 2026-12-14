@@ -181,8 +181,6 @@ fn set_of(probes: impl IntoIterator<Item = Probe>) -> PluginSet {
         .fold(PluginSet::new(), |set, probe| set.with(probe).unwrap())
 }
 
-// Panics.
-
 #[test]
 fn a_panic_in_a_hook_becomes_panicked_and_names_the_plugin_and_the_hook() {
     let log = log();
@@ -334,8 +332,6 @@ fn a_panic_is_caught_when_the_set_has_a_timer_too() {
 
     assert!(matches!(error, PluginError::Panicked { .. }), "{error:?}");
 }
-
-// Guarded handles.
 
 type Seen = Arc<Mutex<Vec<Result<Value>>>>;
 
@@ -879,7 +875,6 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
         }
     };
 
-    // Without launch.proxy.
     let seen = Seen::default();
     let browser = RecordingBrowser::new();
     block_on(one(actor(&seen, false)).on_browser(&browser)).unwrap();
@@ -889,12 +884,10 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
         "launch.proxy"
     ));
 
-    // With it, and no seal.
     block_on(one(actor(&seen, true)).on_browser(&browser)).unwrap();
     attempt(&seen).unwrap();
     assert_eq!(browser.calls().len(), 1);
 
-    // With it, while another plugin sealed the proxy of new contexts.
     let sealer = Actor::new("tor", Act::Nothing, &seen).sealing_context_proxies();
     let set = PluginSet::new()
         .with(sealer)
@@ -1035,8 +1028,6 @@ fn the_policy_table_is_public_and_matches_the_adr() {
     assert!(cdp_policy::host_owned("Browser.getVersion").is_none());
     assert!(cdp_policy::host_owned("Target.createTarget").is_none());
 }
-
-// Budgets.
 
 #[test]
 fn the_default_limits_are_the_documented_ones() {
@@ -1380,7 +1371,6 @@ mod host_queries {
 
     #[test]
     fn without_the_clock_capability_or_a_timer_there_is_no_clock() {
-        // No grant: the set has a timer, the plugin may not use it.
         let (asker, seen) = Asker::new(Vec::new());
         let set = PluginSet::new()
             .with(asker)
@@ -1391,7 +1381,6 @@ mod host_queries {
         block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
         assert!(seen.lock().unwrap().clock.as_ref().unwrap().is_none());
 
-        // A grant but no timer in the set and none in the host.
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
         let set = PluginSet::new().with(asker).unwrap();
         block_on(set.on_browser(&RecordingBrowser::new())).unwrap();

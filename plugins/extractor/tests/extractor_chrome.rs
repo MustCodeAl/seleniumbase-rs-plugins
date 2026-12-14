@@ -199,11 +199,11 @@ const TABLE: &str = r#"
 
 fn cards(count: usize) -> String {
     let mut html = String::from("<div class=\"grid\">");
-    for n in 1..=count {
+    for idx in 1..=count {
         html.push_str(&format!(
-            "<div class=\"card\"><h3 class=\"title\">Card {n}</h3>\
-             <span class=\"price\">${n}.00</span>\
-             <a class=\"more\" href=\"https://shop.test/item/{n}\">Details</a></div>"
+            "<div class=\"card\"><h3 class=\"title\">Card {idx}</h3>\
+             <span class=\"price\">${idx}.00</span>\
+             <a class=\"more\" href=\"https://shop.test/item/{idx}\">Details</a></div>"
         ));
     }
     html.push_str("</div>");
@@ -421,8 +421,7 @@ fn a_page_bigger_than_max_nodes_is_cut_and_says_so() {
 #[test]
 #[ignore = "needs Chrome; run alone"]
 fn page_text_is_data_and_never_run() {
-    // Markup in the text of the page and in a JSON-LD string: if anything ran
-    // it, the title would change.
+    // Plant executable markup in text and JSON-LD so any accidental HTML execution mutates the title.
     let hostile = r##"<div class="note">&lt;img src=x onerror="document.title='pwned'"&gt;</div>
         <script type="application/ld+json">{"@type":"Product","name":"<img src=x onerror=\"document.title='pwned'\">"}</script>"##;
     let page = ChromePage::new(hostile);

@@ -279,7 +279,7 @@ fn parse_single_element(item: &Value) -> Option<DiscoveredElement> {
         .filter(|s| !s.trim().is_empty())
         .map(str::to_owned);
 
-    // Defense-in-depth safety check: refuse password, file, payment, or destructive targets.
+    // Reject unsafe targets here so live exploration never interacts with sensitive or destructive fields.
     if is_unsafe_element(
         role,
         &tag,
@@ -367,16 +367,16 @@ fn is_unsafe_element(
 
     if role == ElementRole::TextInput
         && tag == "input"
-        && let Some(t) = input_type
-        && !matches!(t, "text" | "search" | "")
+        && let Some(kind) = input_type
+        && !matches!(kind, "text" | "search" | "")
     {
         return true;
     }
 
     if role == ElementRole::Link
-        && let Some(h) = href
+        && let Some(link_href) = href
     {
-        let lower_href = h.trim().to_ascii_lowercase();
+        let lower_href = link_href.trim().to_ascii_lowercase();
         if !lower_href.starts_with("http://") && !lower_href.starts_with("https://") {
             return true;
         }

@@ -129,8 +129,8 @@ mod tests {
         (dir, path)
     }
 
-    fn key(n: usize) -> String {
-        format!("{n:032x}")
+    fn key(index: usize) -> String {
+        format!("{index:032x}")
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
         log.mark(&key(2), 1).unwrap();
         drop(log);
 
-        // Simulate a crash mid-write: a line with no line break.
+        // Append a line without a newline so reopening exercises torn-write recovery.
         let mut text = std::fs::read_to_string(&path).unwrap();
         text.push_str("{\"key\":\"000");
         std::fs::write(&path, text).unwrap();

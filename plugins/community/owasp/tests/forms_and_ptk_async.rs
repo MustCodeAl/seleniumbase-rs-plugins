@@ -132,7 +132,6 @@ fn async_ptk_agent_export_plan_and_target_url_task_run() {
         Some("retrieval-plan")
     );
 
-    // Verify `target_url` alias works in Task::run
     let set = PluginSet::strict().with(plugin).unwrap();
     let browser = RecordingBrowser::builder().contexts().build();
     let sink = VecSink::new();

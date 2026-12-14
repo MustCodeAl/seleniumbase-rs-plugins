@@ -12,8 +12,6 @@ use serde_json::{Value, json};
 
 use crate::harness::{Harness, Scratch, Site, SitePage, config, finish, shop, urls};
 
-// ---- robots.txt --------------------------------------------------------------
-
 fn polite(site: Site) -> Harness {
     Harness::new(
         config(&["https://a.test/"], json!({ "respect_robots": true })),
@@ -24,8 +22,8 @@ fn polite(site: Site) -> Harness {
 #[test]
 fn robots_txt_is_read_once_per_site_and_disallowed_pages_are_skipped() {
     let site = shop().robots("https://a.test", 200, "User-agent: *\nDisallow: /private\n");
-    let h = polite(site);
-    let summary = h.go(&json!({})).unwrap();
+    let harness = polite(site);
+    let summary = harness.go(&json!({})).unwrap();
 
     let mut expected = vec!["https://a.test/robots.txt".to_owned()];
     expected.extend(urls(&[
@@ -37,10 +35,10 @@ fn robots_txt_is_read_once_per_site_and_disallowed_pages_are_skipped() {
         "/products/2",
         "/products/deep",
     ]));
-    assert_eq!(h.navigated(), expected);
+    assert_eq!(harness.navigated(), expected);
     assert_eq!(summary["pages"], 7);
     assert_eq!(summary["robots_blocked"], 1);
-    assert!(h.lines().contains(&json!({
+    assert!(harness.lines().contains(&json!({
         "url": "https://a.test/private/area",
         "depth": 2,
         "from": "https://a.test/products",
@@ -70,40 +68,37 @@ fn a_missing_robots_txt_allows_everything_and_an_unreachable_one_closes_the_site
 #[test]
 fn robots_txt_can_be_turned_off() {
     let site = shop().robots("https://a.test", 200, "User-agent: *\nDisallow: /\n");
-    let h = Harness::new(config(&["https://a.test/"], json!({})), site);
-    let summary = h.go(&json!({})).unwrap();
+    let harness = Harness::new(config(&["https://a.test/"], json!({})), site);
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 8);
-    assert!(!h.navigated().iter().any(|u| u.ends_with("robots.txt")));
+    assert!(!harness.navigated().iter().any(|u| u.ends_with("robots.txt")));
 }
 
 #[test]
 fn a_crawl_delay_in_robots_txt_makes_the_pause_longer() {
     let site = shop().robots("https://a.test", 200, "User-agent: *\nCrawl-delay: 2\n");
-    let h = polite(site);
+    let harness = polite(site);
     let input = json!({});
-    let cx = h.cx(&input);
-    let mut future = Box::pin(h.set.task("crawler").unwrap().run(&cx));
+    let cx = harness.cx(&input);
+    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
-    // robots.txt is the first navigation; the first page waits two seconds.
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert!(h.lines().is_empty());
-    h.timer.advance(Duration::from_millis(1500));
+    assert!(harness.lines().is_empty());
+    harness.timer.advance(Duration::from_millis(1500));
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert!(h.lines().is_empty());
-    h.timer.advance(Duration::from_millis(500));
+    assert!(harness.lines().is_empty());
+    harness.timer.advance(Duration::from_millis(500));
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert_eq!(h.lines().len(), 1);
+    assert_eq!(harness.lines().len(), 1);
     assert_eq!(
-        h.navigated(),
+        harness.navigated(),
         ["https://a.test/robots.txt", "https://a.test/"]
     );
 }
 
-// ---- politeness, hooks and the verdict -----------------------------------------
-
 #[test]
 fn the_pause_between_navigations_comes_from_the_clock_and_the_first_has_none() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({ "delay_ms": 500, "max_depth": 0 }),
@@ -111,16 +106,16 @@ fn the_pause_between_navigations_comes_from_the_clock_and_the_first_has_none() {
         shop(),
     );
     let input = json!({ "start": ["https://a.test/", "https://a.test/about"] });
-    let cx = h.cx(&input);
-    let mut future = Box::pin(h.set.task("crawler").unwrap().run(&cx));
+    let cx = harness.cx(&input);
+    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert_eq!(h.lines().len(), 1, "the first page needs no pause");
-    h.timer.advance(Duration::from_millis(499));
+    assert_eq!(harness.lines().len(), 1, "the first page needs no pause");
+    harness.timer.advance(Duration::from_millis(499));
     assert!(future.as_mut().poll(&mut context).is_pending());
-    h.timer.advance(Duration::from_millis(1));
+    harness.timer.advance(Duration::from_millis(1));
     assert!(future.as_mut().poll(&mut context).is_ready());
-    assert_eq!(h.lines().len(), 2);
+    assert_eq!(harness.lines().len(), 2);
 }
 
 /// A site whose second page waits for the clock, so a test can act while the
@@ -141,7 +136,7 @@ fn flaky() -> Site {
 #[test]
 fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_the_browser_reports()
 {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({ "delay_ms": 500, "expect": { "no_console_errors": true } }),
@@ -149,22 +144,20 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
         flaky(),
     );
     let page = RecordingPage::new();
-    let navigation = |url: &str| block_on(h.set.before_navigate(&page, &Navigation::program(url)));
+    let navigation =
+        |url: &str| block_on(harness.set.before_navigate(&page, &Navigation::program(url)));
 
-    // Before the crawl everything goes through.
     assert!(navigation("https://evil.test/x").is_ok());
-    // Console events before a crawl are not kept.
     let browser = RecordingPage::new();
     let _ = &browser;
 
     let input = json!({});
-    let cx = h.cx(&input);
-    let mut future = Box::pin(h.set.task("crawler").unwrap().run(&cx));
+    let cx = harness.cx(&input);
+    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert_eq!(h.lines().len(), 1);
+    assert_eq!(harness.lines().len(), 1);
 
-    // The crawl is waiting between two pages. Out of scope is cancelled.
     match navigation("https://evil.test/x").unwrap_err() {
         PluginError::NavigationCancelled {
             plugin,
@@ -181,13 +174,11 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
     assert!(navigation("https://a.test/anything").is_ok());
     assert!(navigation("about:blank").is_ok());
 
-    // Only one crawl at a time.
     let second_input = json!({});
-    let second = h.cx(&second_input);
-    let error = block_on(h.set.task("crawler").unwrap().run(&second)).unwrap_err();
+    let second = harness.cx(&second_input);
+    let error = block_on(harness.set.task("crawler").unwrap().run(&second)).unwrap_err();
     assert!(error.to_string().contains("already running"), "{error}");
 
-    // Console errors of the page the crawl is on.
     let events = [
         ProtocolEvent::new(
             "Runtime.exceptionThrown",
@@ -205,20 +196,19 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
         ),
     ];
     for event in &events {
-        assert!(block_on(h.set.on_protocol_event(&h.browser, event)).is_empty());
+        assert!(block_on(harness.set.on_protocol_event(&harness.browser, event)).is_empty());
     }
-    // The status of the document the page timing did not report.
     let request =
         RequestView::new("https://a.test/flaky", "GET", ResourceKind::Document).navigation(true);
-    assert!(drive_response(&h.set, ResponseView::new(&request, 503, "text/html")).is_empty());
+    assert!(drive_response(&harness.set, ResponseView::new(&request, 503, "text/html")).is_empty());
 
-    h.timer.advance(Duration::from_millis(500));
+    harness.timer.advance(Duration::from_millis(500));
     let Poll::Ready(result) = future.as_mut().poll(&mut context) else {
         panic!("the crawl should have finished");
     };
     let summary = result.unwrap();
 
-    assert_eq!(h.lines()[1]["status"], 503);
+    assert_eq!(harness.lines()[1]["status"], 503);
     assert_eq!(
         summary["broken"],
         json!([{ "url": "https://a.test/flaky", "from": "https://a.test/", "status": 503 }])
@@ -233,10 +223,9 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
         ])
     );
     assert_eq!(summary["passed"], false);
-    // After the crawl the hook lets everything through again.
     assert!(navigation("https://evil.test/x").is_ok());
 
-    let verdict = h.test_end();
+    let verdict = harness.test_end();
     let TestVerdict::Fail(message) = verdict else {
         panic!("{verdict:?}");
     };
@@ -246,7 +235,7 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
 
 #[test]
 fn console_errors_outside_a_crawl_are_ignored() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/about"], json!({ "max_depth": 0 })),
         shop(),
     );
@@ -254,50 +243,48 @@ fn console_errors_outside_a_crawl_are_ignored() {
         "Log.entryAdded",
         json!({ "entry": { "level": "error", "text": "before" } }),
     );
-    assert!(block_on(h.set.on_protocol_event(&h.browser, &event)).is_empty());
-    let summary = h.go(&json!({})).unwrap();
+    assert!(block_on(harness.set.on_protocol_event(&harness.browser, &event)).is_empty());
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["js_errors_total"], 0);
 }
 
 #[test]
 fn console_errors_are_only_recorded_unless_the_test_asks_to_fail_on_them() {
-    // The same run as above, without `no_console_errors`.
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({ "delay_ms": 500 })),
         flaky(),
     );
     let input = json!({});
-    let cx = h.cx(&input);
-    let mut future = Box::pin(h.set.task("crawler").unwrap().run(&cx));
+    let cx = harness.cx(&input);
+    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     let event = ProtocolEvent::new(
         "Log.entryAdded",
         json!({ "entry": { "level": "error", "text": "oops" } }),
     );
-    assert!(block_on(h.set.on_protocol_event(&h.browser, &event)).is_empty());
-    h.timer.advance(Duration::from_millis(500));
+    assert!(block_on(harness.set.on_protocol_event(&harness.browser, &event)).is_empty());
+    harness.timer.advance(Duration::from_millis(500));
     let Poll::Ready(result) = future.as_mut().poll(&mut context) else {
         panic!("not finished");
     };
     let summary = result.unwrap();
     assert_eq!(summary["js_errors_total"], 1);
     assert_eq!(summary["passed"], true);
-    assert_eq!(h.test_end(), TestVerdict::Keep);
+    assert_eq!(harness.test_end(), TestVerdict::Keep);
 }
 
 #[test]
 fn a_failed_crawl_fails_the_next_test_once_with_the_summary() {
-    let h = Harness::new(config(&["https://a.test/"], json!({})), shop());
-    assert_eq!(h.test_end(), TestVerdict::Keep, "no crawl yet");
-    let summary = h.go(&json!({})).unwrap();
+    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    assert_eq!(harness.test_end(), TestVerdict::Keep, "no crawl yet");
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(
-        h.test_end(),
+        harness.test_end(),
         TestVerdict::Fail(summary["summary"].as_str().unwrap().to_owned())
     );
-    assert_eq!(h.test_end(), TestVerdict::Keep, "judged once");
+    assert_eq!(harness.test_end(), TestVerdict::Keep, "judged once");
 
-    // The plugin still has the report.
     let crawler_report = block_on(async {
         // Reaching the plugin itself needs the type: build one and crawl again.
         let crawler = Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap();
@@ -309,14 +296,14 @@ fn a_failed_crawl_fails_the_next_test_once_with_the_summary() {
 
 #[test]
 fn a_crawl_that_found_nothing_wrong_keeps_the_test_as_it_is() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/about"], json!({ "max_depth": 0 })),
         shop(),
     );
-    let summary = h.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["passed"], true);
     assert_eq!(summary["summary"], "Crawled 1 page: no broken links");
-    assert_eq!(h.test_end(), TestVerdict::Keep);
+    assert_eq!(harness.test_end(), TestVerdict::Keep);
 }
 
 #[test]
@@ -326,8 +313,8 @@ fn a_shared_crawler_keeps_its_report() {
     );
     assert!(crawler.report().is_none());
     let set = PluginSet::strict().with_shared(crawler.clone()).unwrap();
-    let h = Harness::with_set(set, shop());
-    h.go(&json!({})).unwrap();
+    let harness = Harness::with_set(set, shop());
+    harness.go(&json!({})).unwrap();
     let report = crawler.report().unwrap();
     assert_eq!(report.pages, 4);
     assert!(!report.passed());
@@ -338,7 +325,7 @@ fn a_shared_crawler_keeps_its_report() {
 
 #[test]
 fn must_reach_addresses_that_were_not_loaded_fail_the_report() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({
@@ -353,8 +340,7 @@ fn must_reach_addresses_that_were_not_loaded_fail_the_report() {
         ),
         shop(),
     );
-    let summary = h.go(&json!({})).unwrap();
-    // `about` was reached; `missing` was visited but is broken.
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(
         summary["unreached"],
         json!([
@@ -370,26 +356,23 @@ fn must_reach_addresses_that_were_not_loaded_fail_the_report() {
     );
 }
 
-// ---- tabs and capabilities ---------------------------------------------------------
-
 #[test]
 fn the_crawl_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
-    // The plugin is in the set without `page.navigate`.
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::Task);
     grants.insert(Capability::PageEvaluate);
     let crawler = Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap();
     let set = PluginSet::strict().with_grants(crawler, grants).unwrap();
-    let h = Harness::with_set(set, shop());
-    let error = h.go(&json!({})).unwrap_err();
+    let harness = Harness::with_set(set, shop());
+    let error = harness.go(&json!({})).unwrap_err();
     assert!(
         matches!(error, PluginError::Capability { .. })
             && error.to_string().contains("page.navigate"),
         "{error}"
     );
-    assert!(h.lines().is_empty());
-    assert!(h.navigated().is_empty());
-    assert!(h.browser.site.lock().closed);
+    assert!(harness.lines().is_empty());
+    assert!(harness.navigated().is_empty());
+    assert!(harness.browser.site.lock().closed);
 }
 
 #[test]
@@ -400,13 +383,11 @@ fn after_a_failed_run_the_next_one_can_start() {
     let set = PluginSet::strict()
         .with_grants_shared(crawler.clone(), grants)
         .unwrap();
-    let h = Harness::with_set(set, shop());
-    assert!(h.go(&json!({})).is_err());
+    let harness = Harness::with_set(set, shop());
+    assert!(harness.go(&json!({})).is_err());
     assert!(!crawler.running());
-    assert!(h.go(&json!({})).is_err(), "not 'already running'");
+    assert!(harness.go(&json!({})).is_err(), "not 'already running'");
 }
-
-// ---- the state file ---------------------------------------------------------------
 
 #[test]
 fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
@@ -420,7 +401,6 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
         config(&["https://a.test/"], base)
     };
 
-    // First run: stopped by the page limit with pages still waiting.
     let first = Harness::new(options(json!({ "max_pages": 3 })), shop());
     let summary = first.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 3);
@@ -441,7 +421,6 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
     assert!(saved["config_hash"].as_str().unwrap().len() == 16);
     assert!(saved["edges"].as_array().unwrap().len() >= 3);
 
-    // Second run, a new process: goes on, without the three pages again.
     let second = Harness::new(options(json!({ "max_pages": 100 })), shop());
     let summary = second.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], true);
@@ -463,7 +442,6 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
         "{summary}"
     );
 
-    // Third run: nothing is left, and the report still has the broken link.
     let third = Harness::new(options(json!({ "max_pages": 100 })), shop());
     let summary = third.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], true);
@@ -490,18 +468,17 @@ fn a_state_file_of_other_options_is_ignored_and_overwritten() {
     let before = std::fs::read_to_string(&state).unwrap();
 
     // `exclude` decides which pages are crawled, so the hash differs.
-    let h = Harness::new(options(json!({ "exclude": ["/private*"] })), shop());
-    let summary = h.go(&json!({})).unwrap();
+    let harness = Harness::new(options(json!({ "exclude": ["/private*"] })), shop());
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], false);
     assert_eq!(
         summary["state_ignored"],
         "the state file was ignored: it belongs to a crawl with other options"
     );
-    assert_eq!(h.navigated()[0], "https://a.test/");
+    assert_eq!(harness.navigated()[0], "https://a.test/");
     assert_eq!(summary["pages"], 7);
     assert_ne!(std::fs::read_to_string(&state).unwrap(), before);
 
-    // `resume: false` starts over although the file fits.
     let again = Harness::new(options(json!({ "exclude": ["/private*"] })), shop());
     let summary = again.go(&json!({ "resume": false })).unwrap();
     assert_eq!(summary["resumed"], false);
@@ -513,28 +490,28 @@ fn a_state_file_of_other_options_is_ignored_and_overwritten() {
 fn a_state_file_that_cannot_be_written_stops_the_crawl_before_it_starts() {
     let scratch = Scratch::new("unwritable");
     let state = scratch.file("no-such-folder/crawl.json");
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({ "state_file": state })),
         shop(),
     );
-    let error = h.go(&json!({})).unwrap_err().to_string();
+    let error = harness.go(&json!({})).unwrap_err().to_string();
     assert!(error.contains("cannot write the state file"), "{error}");
-    assert_eq!(h.browser.site.lock().opened, 0);
+    assert_eq!(harness.browser.site.lock().opened, 0);
 
     let corrupt = scratch.file("corrupt.json");
     std::fs::write(&corrupt, "{ not json").unwrap();
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({ "state_file": corrupt })),
         shop(),
     );
-    let error = h.go(&json!({})).unwrap_err().to_string();
+    let error = harness.go(&json!({})).unwrap_err().to_string();
     assert!(error.contains("cannot parse the state file"), "{error}");
     assert_eq!(std::fs::read_to_string(&corrupt).unwrap(), "{ not json");
 }
 
 #[test]
 fn finish_helper_runs_a_paused_crawl_to_the_end() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({ "delay_ms": 1000, "max_depth": 1 }),
@@ -542,8 +519,8 @@ fn finish_helper_runs_a_paused_crawl_to_the_end() {
         shop(),
     );
     let input = json!({});
-    let cx = h.cx(&input);
-    let summary = finish(h.set.task("crawler").unwrap().run(&cx), &h.timer).unwrap();
+    let cx = harness.cx(&input);
+    let summary = finish(harness.set.task("crawler").unwrap().run(&cx), &harness.timer).unwrap();
     assert_eq!(summary["pages"], 4);
 }
 
@@ -557,7 +534,7 @@ fn a_crawl_can_extract_structured_fields_and_markdown_per_page() {
             &["https://a.test/item-1"],
         )
         .page("https://a.test/item-1", 200, "Item One", &[]);
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({
@@ -567,7 +544,7 @@ fn a_crawl_can_extract_structured_fields_and_markdown_per_page() {
         ),
         site,
     );
-    let summary = h.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 2);
     assert_eq!(summary["total_records"], 2);
     let records = summary["records"].as_array().unwrap();

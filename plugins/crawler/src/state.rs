@@ -134,10 +134,12 @@ pub(crate) fn save(path: &Path, state: &StateFile) -> Result<()> {
 /// A stable hash of `value`, as 16 hex digits (FNV-1a, 64 bits). It tells two
 /// sets of options apart; it is not a security hash.
 pub(crate) fn config_hash(value: &Value) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
+    let mut hash: u64 = FNV1A_OFFSET_BASIS;
     for byte in value.to_string().bytes() {
         hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
     }
     format!("{hash:016x}")
 }
@@ -246,11 +248,11 @@ mod tests {
 
     #[test]
     fn the_hash_is_stable_and_tells_options_apart() {
-        let a = json!({ "start": ["https://a.test/"], "max_depth": 3 });
-        assert_eq!(config_hash(&a), config_hash(&a.clone()));
-        assert_eq!(config_hash(&a).len(), 16);
+        let sample = json!({ "start": ["https://a.test/"], "max_depth": 3 });
+        assert_eq!(config_hash(&sample), config_hash(&sample.clone()));
+        assert_eq!(config_hash(&sample).len(), 16);
         assert_ne!(
-            config_hash(&a),
+            config_hash(&sample),
             config_hash(&json!({ "start": ["https://a.test/"], "max_depth": 4 }))
         );
     }

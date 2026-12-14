@@ -241,7 +241,7 @@ impl Package {
                 "const el = document.createElement('style'); el.textContent = {}; (document.head || document.documentElement).appendChild(el);",
                 js(css.as_str())
             ),
-            // Inline code runs as soon as the document starts, like any init script.
+            // Return early because inline scripts must run at document start instead of waiting for DOMContentLoaded.
             Kind::Script(code) => {
                 return Some(format!(
                     "(() => {{ const hosts = {hosts}; if (hosts && !hosts.some((h) => location.hostname === h || location.hostname.endsWith('.' + h))) return; {code}\n}})();"

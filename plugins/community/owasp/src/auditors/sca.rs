@@ -273,7 +273,6 @@ fn detect_from_asset_url(url: &str, out: &mut Vec<DetectedComponent>) {
             push_component(out, lib, &ver, url);
         }
     }
-    // Special case: CDN paths like `/ajax/libs/angular.js/1.8.2/angular.min.js`
     if lower.contains("angular.js/")
         && let Some(ver) = extract_version_after(&lower, "angular.js/")
     {
@@ -317,7 +316,6 @@ fn extract_version_near(lower_url: &str, lib: &str) -> Option<String> {
         {
             return Some(ver);
         }
-        // Handle `jquery-ui` skip or `lodash.min` etc.
         if let Some(ver) = extract_first_semver(tail.split('?').next().unwrap_or(tail)) {
             return Some(ver);
         }
@@ -502,14 +500,17 @@ fn evaluate_advisory(name: &str, semver: Option<SemVer>) -> Option<(Severity, St
                     format!("Vue {ver} (2.x) reached End-of-Life in December 2023."),
                     "Migrate from Vue 2.x to Vue 3.4+.".to_owned(),
                 ))
-            } else if ver < SemVer::new(3, 4, 0) {
-                Some((
-                    Severity::Low,
-                    format!("Vue {ver} is behind current Vue 3.4+ maintenance releases."),
-                    "Update Vue to >= 3.4.0.".to_owned(),
-                ))
             } else {
-                None
+                const MIN_VUE_MAINTENANCE: SemVer = SemVer::new(3, 4, 0);
+                if ver < MIN_VUE_MAINTENANCE {
+                    Some((
+                        Severity::Low,
+                        format!("Vue {ver} is behind current Vue 3.4+ maintenance releases."),
+                        "Update Vue to >= 3.4.0.".to_owned(),
+                    ))
+                } else {
+                    None
+                }
             }
         }
         _ => None,
