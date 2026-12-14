@@ -150,7 +150,7 @@ impl OwaspPlugin {
             .or_else(|| input.url.clone());
 
         let resolved_url = match page_url {
-            Some(u) => u,
+            Some(url) => url,
             None => page
                 .url()
                 .await

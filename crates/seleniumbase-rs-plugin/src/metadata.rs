@@ -123,11 +123,15 @@ impl Budgets {
     /// `on_request` 2 s, every other hook 10 s.
     #[must_use]
     pub fn default_for(hook: &str) -> Duration {
+        const LAUNCH_OR_TEARDOWN_SECS: u64 = 30;
+        const BEFORE_NAVIGATE_SECS: u64 = 5;
+        const ON_REQUEST_SECS: u64 = 2;
+        const DEFAULT_HOOK_SECS: u64 = 10;
         Duration::from_secs(match hook {
-            "before_launch" | "on_test_end" => 30,
-            "before_navigate" => 5,
-            "on_request" => 2,
-            _ => 10,
+            "before_launch" | "on_test_end" => LAUNCH_OR_TEARDOWN_SECS,
+            "before_navigate" => BEFORE_NAVIGATE_SECS,
+            "on_request" => ON_REQUEST_SECS,
+            _ => DEFAULT_HOOK_SECS,
         })
     }
 

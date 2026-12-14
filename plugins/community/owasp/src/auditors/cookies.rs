@@ -146,9 +146,9 @@ impl SetCookie {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some((k, v)) = trimmed.split_once('=') {
-                let key = k.trim().to_ascii_lowercase();
-                let val = v.trim();
+            if let Some((raw_key, raw_val)) = trimmed.split_once('=') {
+                let key = raw_key.trim().to_ascii_lowercase();
+                let val = raw_val.trim();
                 match key.as_str() {
                     "samesite" => match SameSite::from_str(val) {
                         Ok(ss) => cookie.same_site = Some(ss),

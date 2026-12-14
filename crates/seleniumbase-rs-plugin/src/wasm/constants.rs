@@ -9,7 +9,7 @@ pub const ABI_VERSION: i32 = 1;
 /// traffic elsewhere. The list is a floor, not an audit of every switch; see the
 /// README.
 pub const FORBIDDEN_FLAGS: &[&str] = &[
-    // Run a program of the module's choosing.
+    // Blocked because these let a module execute host programs.
     "renderer-cmd-prefix",
     "utility-cmd-prefix",
     "zygote-cmd-prefix",
@@ -17,22 +17,22 @@ pub const FORBIDDEN_FLAGS: &[&str] = &[
     "ppapi-plugin-launcher",
     "browser-subprocess-path",
     "nacl-gdb",
-    // Switch the browser's sandbox or protections off.
+    // Blocked because these disable browser sandboxing or security protections.
     "no-sandbox",
     "disable-setuid-sandbox",
     "disable-gpu-sandbox",
     "no-zygote",
     "disable-web-security",
     "ignore-certificate-errors",
-    // Send the traffic elsewhere; `LaunchSettings::proxy` is the way to set a proxy.
+    // Blocked because proxies must be configured via `LaunchSettings::proxy` instead.
     "proxy-server",
     "proxy-pac-url",
-    // Open a control channel to the browser.
+    // Blocked because these expose a remote control channel to the browser.
     "remote-debugging-port",
     "remote-debugging-address",
     "remote-debugging-pipe",
     "remote-allow-origins",
-    // Load code or a profile from disk.
+    // Blocked because these load untrusted extensions or profiles from disk.
     "load-extension",
     "disable-extensions-except",
     "user-data-dir",

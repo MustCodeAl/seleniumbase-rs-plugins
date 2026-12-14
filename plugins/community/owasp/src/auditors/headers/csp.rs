@@ -69,8 +69,8 @@ impl CspSource {
     #[must_use]
     pub fn is_scheme(&self, scheme: &str) -> bool {
         match self {
-            Self::Scheme(s) => s.eq_ignore_ascii_case(scheme),
-            Self::Host(h) => h
+            Self::Scheme(scheme_val) => scheme_val.eq_ignore_ascii_case(scheme),
+            Self::Host(host) => host
                 .to_ascii_lowercase()
                 .starts_with(&scheme.to_ascii_lowercase()),
             _ => false,

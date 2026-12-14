@@ -18,10 +18,10 @@ pub(crate) fn audit_hsts(url: &str, raw: &str, findings: &mut Vec<Finding>) {
         let trimmed = part.trim();
         if trimmed.eq_ignore_ascii_case("includesubdomains") {
             include_subdomains = true;
-        } else if let Some((k, v)) = trimmed.split_once('=')
-            && k.trim().eq_ignore_ascii_case("max-age")
+        } else if let Some((param_key, param_val)) = trimmed.split_once('=')
+            && param_key.trim().eq_ignore_ascii_case("max-age")
         {
-            let clean = v.trim().trim_matches('"');
+            let clean = param_val.trim().trim_matches('"');
             max_age = clean.parse::<u64>().ok();
         }
     }
@@ -260,7 +260,6 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
         }
     }
 
-    // Wildcard checks across other sensitive directives
     for check_dir in [
         "default-src",
         "connect-src",
@@ -530,7 +529,7 @@ pub(crate) fn is_informative_banner(header_name: &str, value: &str) -> bool {
     if header_name != "server" {
         return true;
     }
-    // Generic CDN labels without versions (e.g. `cloudflare`) are less informative than `nginx/1.18.0`.
+    // Require `/` because generic CDN labels without a version (e.g. `cloudflare`) leak less than `nginx/1.18.0`.
     trimmed.contains('/')
         || trimmed.bytes().any(|b| b.is_ascii_digit())
         || trimmed.to_ascii_lowercase().contains("apache")

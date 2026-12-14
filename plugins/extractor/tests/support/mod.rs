@@ -35,13 +35,13 @@ pub fn valid(schema: &Value, value: &Value) -> bool {
         let ok = match pattern {
             "^https?://" => text.starts_with("http://") || text.starts_with("https://"),
             "^[0-9]{4}-[0-9]{2}-[0-9]{2}" => {
-                let b = text.as_bytes();
-                b.len() >= 10
-                    && b[..4].iter().all(u8::is_ascii_digit)
-                    && b[4] == b'-'
-                    && b[5..7].iter().all(u8::is_ascii_digit)
-                    && b[7] == b'-'
-                    && b[8..10].iter().all(u8::is_ascii_digit)
+                let bytes = text.as_bytes();
+                bytes.len() >= 10
+                    && bytes[..4].iter().all(u8::is_ascii_digit)
+                    && bytes[4] == b'-'
+                    && bytes[5..7].iter().all(u8::is_ascii_digit)
+                    && bytes[7] == b'-'
+                    && bytes[8..10].iter().all(u8::is_ascii_digit)
             }
             other => panic!("the test validator does not know the pattern {other}"),
         };

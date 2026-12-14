@@ -163,8 +163,8 @@ impl Plugin for BlockResources {
     }
 }
 
-fn parse_kind(s: &str) -> Result<ResourceKind> {
-    match s.trim().to_ascii_lowercase().as_str() {
+fn parse_kind(raw: &str) -> Result<ResourceKind> {
+    match raw.trim().to_ascii_lowercase().as_str() {
         "image" | "images" => Ok(ResourceKind::Image),
         "font" | "fonts" => Ok(ResourceKind::Font),
         "media" | "audio" | "video" => Ok(ResourceKind::Media),
@@ -204,10 +204,10 @@ impl Configurable for BlockResources {
                 PluginError::Config("`strip`/`kinds` must be an array of strings".into())
             })?;
             for item in list {
-                let s = item.as_str().ok_or_else(|| {
+                let kind_str = item.as_str().ok_or_else(|| {
                     PluginError::Config("each item in `strip`/`kinds` must be a string".into())
                 })?;
-                kinds.push(parse_kind(s)?);
+                kinds.push(parse_kind(kind_str)?);
             }
         }
 
@@ -293,7 +293,6 @@ mod tests {
         );
         assert!(kinds_only.blocked_patterns().is_empty());
 
-        // Verify dynamic query URLs without extensions are matched by ResourceKind
         let dynamic_image_request = RequestView::new(
             "https://cdn.example.com/api/dynamic-avatar?userId=8482",
             "GET",

@@ -201,7 +201,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// The bytes of a hexadecimal string, or `None` if it is not one.
 pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
-    // `is_multiple_of` is newer than the crate's minimum Rust version.
+    // Use bitwise parity instead of `is_multiple_of` to preserve MSRV compatibility.
     if text.len() & 1 == 1 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -324,8 +324,7 @@ pub(crate) async fn bootstrap_status(
     auth: &ControlAuth,
     env: Env<'_>,
 ) -> Result<Bootstrap, ControlError> {
-    // The secret is read first: a missing file or variable is reported
-    // without touching the port.
+    // Load the secret first so missing credentials fail before opening a socket to the control port.
     let secret = Secret::load(auth, env).await?;
     tokio::time::timeout(CONVERSATION_TIMEOUT, converse(control, &secret))
         .await

@@ -34,7 +34,6 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     let (_dir, path) = scratch("second");
     let input = jobs(6, 0);
 
-    // First run: the odd jobs fail, the even ones are written down.
     let worker = Worker::new("worker", Mode::FailOdd);
     let rig = Rig::new();
     let first = rig
@@ -78,7 +77,6 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     );
     assert_eq!(entries(&path), 3, "a failed job is not written down");
 
-    // Third run: the odd jobs work now.
     let worker = Worker::new("worker", Mode::Echo);
     let rig = Rig::new();
     let third = rig
@@ -195,7 +193,6 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
     assert!(rig.sink.lines().is_empty());
     assert_eq!(worker.total(), 0);
 
-    // A folder is no file either.
     let rig = Rig::new();
     let folder = tempfile::tempdir().expect("tempdir");
     let error = rig
@@ -233,7 +230,6 @@ fn a_job_is_written_down_only_after_its_record_was_written() {
     assert_eq!(rig.browser.live_contexts(), 0);
     assert_eq!(rig.browser.live_pages(), 0);
 
-    // The jobs run again in the next run.
     let worker = Worker::new("worker", Mode::Echo);
     let summary = Rig::new()
         .run(&set_with(options(&path, "worker"), &[&worker]), &input)
@@ -255,7 +251,6 @@ fn chunks_are_counted_over_the_jobs_that_run_not_the_jobs_skipped() {
         .run(&set_with(config.clone(), &[&worker]), &input)
         .unwrap();
     assert_eq!(first["chunks"], 3);
-    // Three odd jobs are left: two chunks.
     let worker = Worker::new("worker", Mode::FailOdd);
     let rig = Rig::new();
     let second = rig.run(&set_with(config, &[&worker]), &input).unwrap();

@@ -128,8 +128,8 @@ impl DocumentMetadata {
         if let Some(favicon) = &meta.favicon {
             extra.insert("favicon".to_string(), Value::String(favicon.clone()));
         }
-        for (k, v) in &meta.custom {
-            extra.insert(k.clone(), Value::String(v.clone()));
+        for (key, val) in &meta.custom {
+            extra.insert(key.clone(), Value::String(val.clone()));
         }
 
         Self {

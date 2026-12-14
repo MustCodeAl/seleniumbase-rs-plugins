@@ -136,7 +136,6 @@ pub(super) fn verify_launch(
         ));
     }
 
-    // Seals on scalar fields.
     let scalars: [(&'static str, Seals, bool, String); 3] = [
         (
             "proxy",

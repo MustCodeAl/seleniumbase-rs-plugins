@@ -30,8 +30,6 @@ fn product() -> Schema {
     }))
 }
 
-// ---- building and checking schemas ---------------------------------------------
-
 #[test]
 fn a_select_map_becomes_a_schema_with_each_form_of_field() {
     let select: BTreeMap<String, FieldSpec> = serde_json::from_value(json!({
@@ -129,8 +127,6 @@ fn a_schema_round_trips_and_refuses_unknown_keys() {
     );
     assert!(result.is_err());
 }
-
-// ---- typing the raw records -------------------------------------------------------
 
 fn raw_product() -> Value {
     json!({
@@ -235,8 +231,6 @@ fn problems_are_capped_and_the_rest_counted() {
     assert_eq!(found.problems.len(), MAX_PROBLEMS);
     assert_eq!(found.more_problems, 500 * 2 - MAX_PROBLEMS);
 }
-
-// ---- the JSON Schema of the records --------------------------------------------------
 
 #[test]
 fn the_json_schema_validates_the_extracted_records() {

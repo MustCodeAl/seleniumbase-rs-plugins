@@ -69,11 +69,9 @@ fn the_new_hooks_do_nothing_for_it() {
     let set = set();
     let page = RecordingPage::new();
     let browser = RecordingBrowser::new();
-    // Navigation: unchanged.
     let nav = Navigation::program("https://a.test/");
     assert_eq!(block_on(set.before_navigate(&page, &nav)).unwrap(), nav);
     assert!(block_on(set.after_navigate(&page, &NavOutcome::new("https://a.test/"))).is_empty());
-    // Network: nothing declared, nothing blocked.
     assert!(set.interest().is_empty());
     assert!(set.protocol_events().is_empty());
     let request = RequestView::new("https://a.test/i.png", "GET", ResourceKind::Image);
@@ -87,16 +85,13 @@ fn the_new_hooks_do_nothing_for_it() {
         block_on(set.on_protocol_event(&browser, &ProtocolEvent::new("Log.entryAdded", json!({}))))
             .is_empty()
     );
-    // Tests and teardown.
     let test = TestInfo::new("t");
     assert!(block_on(set.on_test_start(&test)).is_empty());
     let (verdict, failures) = block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page)));
     assert_eq!((verdict, failures.len()), (TestVerdict::Keep, 0));
     assert!(block_on(set.before_close(&browser)).is_empty());
-    // Nothing reached the fakes.
     assert_eq!(page.calls(), []);
     assert_eq!(browser.calls(), []);
-    // No tasks, no job runners.
     assert!(set.task_names().is_empty());
     assert!(matches!(
         set.task("block-resources").err().unwrap(),
@@ -110,7 +105,6 @@ fn for_launch_and_duplicate_names_still_work() {
     let set = set();
     let fresh = set.for_launch();
     assert_eq!(fresh.names(), set.names());
-    // Adding a plugin after the order was worked out puts it in the order.
     let grown = set
         .with(BlockResources {
             patterns: Vec::new(),

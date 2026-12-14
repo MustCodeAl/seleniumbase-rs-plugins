@@ -67,7 +67,8 @@ pub async fn wait_for(
         if left == 0 {
             return Err(not_found(query, timeout));
         }
-        let now_secs = now_ms / 1000;
+        const MILLIS_PER_SEC: u64 = 1_000;
+        let now_secs = now_ms / MILLIS_PER_SEC;
         let since = now_secs.saturating_sub(query.since_secs);
         let batch = clock
             .timeout(Duration::from_millis(left), source.fetch_new(since, &seen))

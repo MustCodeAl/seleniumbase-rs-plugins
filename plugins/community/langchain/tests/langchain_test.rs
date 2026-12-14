@@ -43,7 +43,6 @@ fn test_document_creation_and_serde() {
         Some(&serde_json::Value::String("automation".into()))
     );
 
-    // Test JSON serialization matching LangChain document convention
     let serialized = serde_json::to_string(&doc).expect("serialization to succeed");
     let val: serde_json::Value = serde_json::from_str(&serialized).expect("valid JSON");
 
@@ -57,7 +56,6 @@ fn test_document_creation_and_serde() {
     assert_eq!(val["metadata"]["description"], "Test Description");
     assert_eq!(val["metadata"]["category"], "automation");
 
-    // Test deserialization roundtrip
     let deserialized: Document = serde_json::from_str(&serialized).expect("deserialization");
     assert_eq!(deserialized, doc);
 }
@@ -150,7 +148,6 @@ fn test_loader_html_to_markdown() {
     assert!(doc.page_content.contains("SeleniumBase"));
     assert!(doc.page_content.contains("CDP Engine"));
     assert!(doc.page_content.contains("let x = 42;"));
-    // Verify noisy boilerplate tags like nav/footer are excluded
     assert!(!doc.page_content.contains("Copyright 2026"));
 
     assert_eq!(doc.metadata.url, "https://example.com/docs");
@@ -170,18 +167,15 @@ fn test_loader_options() {
         </html>
     "#;
 
-    // Test strip_links
     let loader_no_links = SeleniumBaseLoader::new().strip_links(true);
     let doc = loader_no_links.load_html(html, "https://example.com");
     assert!(doc.page_content.contains("Example"));
     assert!(!doc.page_content.contains("[Example](https://example.com)"));
 
-    // Test max_characters
     let loader_capped = SeleniumBaseLoader::new().max_characters(Some(10));
     let doc_capped = loader_capped.load_html(html, "https://example.com");
     assert!(doc_capped.page_content.len() <= 10);
 
-    // Test extract_metadata disabled
     let loader_no_meta = SeleniumBaseLoader::new().extract_metadata(false);
     let doc_no_meta = loader_no_meta.load_html(html, "https://example.com");
     assert_eq!(doc_no_meta.metadata.title, None);
@@ -237,7 +231,6 @@ async fn test_loader_load_urls() {
     assert!(doc1.page_content.contains("# Page 1"));
     assert_eq!(doc1.metadata.title.as_deref(), Some("P1"));
 
-    // Check calls recorded
     let calls = page.calls();
     assert!(calls.contains(&Call::Navigate("https://example.com/p1".into())));
 }
@@ -273,7 +266,6 @@ fn test_tool_schema_and_definition() {
 
 #[test]
 fn test_tool_input_parsing() {
-    // Navigate
     let nav_input = ToolInput {
         action: "navigate".into(),
         url: Some("https://example.com".into()),
@@ -287,7 +279,6 @@ fn test_tool_input_parsing() {
         }
     );
 
-    // Click
     let click_input = ToolInput {
         action: "click".into(),
         url: None,
@@ -301,7 +292,6 @@ fn test_tool_input_parsing() {
         }
     );
 
-    // Type text
     let type_input = ToolInput {
         action: "type_text".into(),
         url: None,
@@ -316,7 +306,6 @@ fn test_tool_input_parsing() {
         }
     );
 
-    // Type synonym "fill"
     let fill_input = ToolInput {
         action: "fill".into(),
         url: None,
@@ -331,7 +320,6 @@ fn test_tool_input_parsing() {
         }
     );
 
-    // Extract markdown
     let extract_input = ToolInput {
         action: "extract_markdown".into(),
         url: None,
@@ -397,7 +385,6 @@ async fn test_tool_execute_navigate() {
 async fn test_tool_execute_click_success_and_failure() {
     let tool = SeleniumBaseTool::new();
 
-    // Success case
     let page_ok =
         RecordingPage::new().evaluating("document.querySelector", json!({ "success": true }));
     let output_ok = tool
@@ -418,7 +405,6 @@ async fn test_tool_execute_click_success_and_failure() {
             .contains("Successfully clicked element '#submit'")
     );
 
-    // Failure case (element not found)
     let page_fail = RecordingPage::new().evaluating(
         "document.querySelector",
         json!({ "success": false, "error": "Element not found" }),
@@ -446,7 +432,6 @@ async fn test_tool_execute_click_success_and_failure() {
 async fn test_tool_execute_type_text_success_and_failure() {
     let tool = SeleniumBaseTool::new();
 
-    // Success case
     let page_ok =
         RecordingPage::new().evaluating("document.querySelector", json!({ "success": true }));
     let output_ok = tool
@@ -468,7 +453,6 @@ async fn test_tool_execute_type_text_success_and_failure() {
             .contains("Successfully typed text into element '#username'")
     );
 
-    // Failure case
     let page_fail = RecordingPage::new().evaluating(
         "document.querySelector",
         json!({ "success": false, "error": "Element not found" }),
@@ -520,7 +504,6 @@ async fn test_tool_execute_json_and_raw() {
     let tool = SeleniumBaseTool::new();
     let page = RecordingPage::new();
 
-    // Test execute_json
     let json_arg = json!({
         "action": "navigate",
         "url": "https://example.com/search"
@@ -531,7 +514,6 @@ async fn test_tool_execute_json_and_raw() {
         .expect("execute_json");
     assert!(output.success);
 
-    // Test execute_raw
     let raw_str = r#"{"action":"navigate","url":"https://example.com/results"}"#;
     let raw_out = tool.execute_raw(raw_str, &page).await.expect("execute_raw");
     let parsed: ToolOutput = serde_json::from_str(&raw_out).expect("parsed output");

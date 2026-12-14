@@ -69,7 +69,7 @@ pub struct OcrConfig {
 /// Returns [`OcrError::InvalidImage`] if `bytes` is not a PNG header.
 pub fn validate_png_header(bytes: &[u8]) -> Result<()> {
     const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() < PNG_MAGIC.len() || &bytes[..8] != PNG_MAGIC {
+    if !bytes.starts_with(PNG_MAGIC) {
         return Err(OcrError::InvalidImage(
             "expected 8-byte PNG signature".to_owned(),
         ));

@@ -126,30 +126,30 @@ mod tests {
         let mut late = node("late", Phase::Prepare);
         late.after.push("a".to_owned());
         late.after.push("absent".to_owned());
-        let mut b = node("b", Phase::Normal);
-        b.before.push("a".to_owned());
-        let nodes = [late, node("a", Phase::Normal), b];
+        let mut node_b = node("b", Phase::Normal);
+        node_b.before.push("a".to_owned());
+        let nodes = [late, node("a", Phase::Normal), node_b];
         assert_eq!(names(&nodes), ["b", "a", "late"]);
     }
 
     #[test]
     fn requires_cycle_conflict_and_missing_are_errors() {
-        let mut a = node("a", Phase::Normal);
-        a.requires.push("b".to_owned());
-        let mut b = node("b", Phase::Normal);
-        b.requires.push("a".to_owned());
+        let mut node_a = node("a", Phase::Normal);
+        node_a.requires.push("b".to_owned());
+        let mut node_b = node("b", Phase::Normal);
+        node_b.requires.push("a".to_owned());
         assert!(matches!(
-            resolve(&[a.clone(), b]),
+            resolve(&[node_a.clone(), node_b]),
             Err(PluginError::Cycle(_))
         ));
         assert!(matches!(
-            resolve(&[a.clone()]),
+            resolve(&[node_a]),
             Err(PluginError::MissingDependency { .. })
         ));
-        let mut c = node("c", Phase::Normal);
-        c.conflicts.push("d".to_owned());
+        let mut node_c = node("c", Phase::Normal);
+        node_c.conflicts.push("d".to_owned());
         assert!(matches!(
-            resolve(&[c, node("d", Phase::Normal)]),
+            resolve(&[node_c, node("d", Phase::Normal)]),
             Err(PluginError::Conflict { .. })
         ));
     }

@@ -81,12 +81,12 @@ fn contexts_and_pages_are_counted_while_open() {
     let other = block_on(second.new_page(None)).unwrap();
     assert_eq!((browser.live_pages(), browser.max_live_pages()), (2, 2));
     block_on(page.close()).unwrap();
-    block_on(page.close()).unwrap(); // closing twice counts once
+    // Close again because closing twice must decrement the live page count only once.
+    block_on(page.close()).unwrap();
     assert_eq!(browser.live_pages(), 1);
-    // Disposing a context closes the tabs left in it.
     block_on(second.dispose()).unwrap();
     assert_eq!((browser.live_contexts(), browser.live_pages()), (1, 0));
-    block_on(other.close()).unwrap(); // already counted out by `dispose`
+    block_on(other.close()).unwrap();
     assert_eq!(browser.live_pages(), 0);
     block_on(first.dispose()).unwrap();
     assert_eq!(browser.live_contexts(), 0);

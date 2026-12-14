@@ -17,14 +17,14 @@ fn b64url_encode(input: &[u8]) -> String {
         let b0 = u32::from(chunk[0]);
         let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
         let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(char::from(TABLE[((n >> 18) & 0x3F) as usize]));
-        out.push(char::from(TABLE[((n >> 12) & 0x3F) as usize]));
+        let bits = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((bits >> 18) & 0x3F) as usize]));
+        out.push(char::from(TABLE[((bits >> 12) & 0x3F) as usize]));
         if chunk.len() > 1 {
-            out.push(char::from(TABLE[((n >> 6) & 0x3F) as usize]));
+            out.push(char::from(TABLE[((bits >> 6) & 0x3F) as usize]));
         }
         if chunk.len() > 2 {
-            out.push(char::from(TABLE[(n & 0x3F) as usize]));
+            out.push(char::from(TABLE[(bits & 0x3F) as usize]));
         }
     }
     out
@@ -248,7 +248,6 @@ fn cookie_auditor_checks_flags_prefixes_broad_domain_and_redaction() {
             .is_none_or(|ev| !ev.contains("secret123"))
     }));
 
-    // __Host- prefix violation
     let host_findings = audit_set_cookie(
         "__Host-sid=abc; Secure; Domain=example.com; Path=/app",
         &ctx,
@@ -260,19 +259,16 @@ fn cookie_auditor_checks_flags_prefixes_broad_domain_and_redaction() {
                 && f.severity == Severity::High)
     );
 
-    // Valid hardened __Host- cookie produces zero findings
     let ok = audit_set_cookie(
         "__Host-session=xyz; Secure; HttpOnly; SameSite=Strict; Path=/",
         &ctx,
     );
     assert!(ok.is_empty(), "expected clean __Host- cookie, got {ok:?}");
 
-    // Redacted placeholder handled gracefully
     let redacted = audit_set_cookie("[redacted]", &ctx);
     assert_eq!(redacted.len(), 1);
     assert_eq!(redacted[0].rule_id, "OWASP-COOKIE-REDACTED");
 
-    // JS-accessible document.cookie check
     let doc_cookies = vec![CookieInput::from_document_cookie("auth_session", "tok123")];
     let js_findings = audit_cookies(&doc_cookies, &ctx);
     assert!(
@@ -313,7 +309,6 @@ fn jwt_auditor_decodes_passively_and_flags_alg_none_missing_exp_and_pii() {
             .is_none_or(|ev| !ev.contains("supersecretvalue"))
     }));
 
-    // Clean RS256 token with valid exp
     let valid_jwt = make_test_jwt(
         r#"{"alg":"RS256","typ":"JWT","kid":"k1"}"#,
         r#"{"iss":"https://auth.example.com","sub":"user-99","aud":"api","iat":1700000000,"exp":1700003600}"#,
@@ -326,10 +321,8 @@ fn jwt_auditor_decodes_passively_and_flags_alg_none_missing_exp_and_pii() {
         ok.findings
     );
 
-    // Invalid JWT format produces typed error
     assert!(decode_jwt("not.a.valid.jwt.token").is_err());
 
-    // Text scanner locates JWTs inside storage/headers
     let text = format!("Bearer {valid_jwt}");
     assert_eq!(find_jwts_in_text(&text), vec![valid_jwt]);
 }

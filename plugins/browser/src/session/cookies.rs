@@ -111,10 +111,11 @@ fn expiry(fields: &Fields) -> std::result::Result<Option<f64>, CookieError> {
 }
 
 fn source_port(fields: &Fields, lenient: bool) -> std::result::Result<Option<i64>, CookieError> {
+    const MAX_TCP_PORT: i64 = 65_535;
     match fields.get("sourcePort") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(port)) => match port.as_i64() {
-            Some(port) if port == -1 || (1..=65535).contains(&port) => Ok(Some(port)),
+            Some(port) if port == -1 || (1..=MAX_TCP_PORT).contains(&port) => Ok(Some(port)),
             _ if lenient => Ok(None),
             _ => Err(CookieError::Invalid("`sourcePort` is not a port number")),
         },

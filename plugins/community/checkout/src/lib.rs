@@ -320,7 +320,8 @@ impl Plugin for CheckoutPlugin {
 #[cfg(unix)]
 fn set_mode_0600(file: &fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
-    file.set_permissions(fs::Permissions::from_mode(0o600))
+    const OWNER_READ_WRITE_MODE: u32 = 0o600;
+    file.set_permissions(fs::Permissions::from_mode(OWNER_READ_WRITE_MODE))
 }
 
 #[cfg(not(unix))]
@@ -351,14 +352,15 @@ fn encrypt_checkout(key_bytes: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn decrypt_checkout(key_bytes: &[u8; 32], raw: &[u8]) -> Result<Vec<u8>> {
+    const AES_GCM_NONCE_LEN: usize = 12;
     let crypto_err = || PluginError::other("checkout profile decryption failed");
-    let min_len = CHECKOUT_MAGIC.len() + 12;
+    let min_len = CHECKOUT_MAGIC.len() + AES_GCM_NONCE_LEN;
     if raw.len() < min_len || !raw.starts_with(CHECKOUT_MAGIC) {
         return Err(crypto_err());
     }
     let unbound = UnboundKey::new(&AES_256_GCM, key_bytes).map_err(|_err| crypto_err())?;
     let key = LessSafeKey::new(unbound);
-    let mut nonce_bytes = [0_u8; 12];
+    let mut nonce_bytes = [0_u8; AES_GCM_NONCE_LEN];
     nonce_bytes.copy_from_slice(&raw[CHECKOUT_MAGIC.len()..min_len]);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
     let mut in_out = raw[min_len..].to_vec();

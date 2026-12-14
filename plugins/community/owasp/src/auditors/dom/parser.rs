@@ -26,12 +26,11 @@ pub(crate) fn parse_html(html: &str) -> ParsedDom {
         };
         let lt = pos + rel_lt;
 
-        // HTML comment
         if html[lt..].starts_with("<!--") {
-            let start = lt + 4;
+            let start = lt + "<!--".len();
             if let Some(rel_end) = html[start..].find("-->") {
                 snap.comments.push(html[start..start + rel_end].to_owned());
-                pos = start + rel_end + 3;
+                pos = start + rel_end + "-->".len();
                 continue;
             }
             break;

@@ -77,7 +77,6 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
     let (summary, lines) = run_task(&set, &browser, &Value::Null);
     let summary = summary.unwrap();
 
-    // No tabs, CDP commands, or browser I/O should happen during offline generation.
     assert!(
         browser.calls().is_empty(),
         "unexpected browser calls: {:?}",
@@ -99,7 +98,6 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
         assert!(!sample.events.is_empty());
     }
 
-    // Re-running with identical config & input yields exact same sink lines and summary.
     let (summary2, lines2) = run_task(&set, &browser, &Value::Null);
     assert_eq!(summary, summary2.unwrap());
     assert_eq!(lines, lines2);

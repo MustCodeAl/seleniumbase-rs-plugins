@@ -86,7 +86,7 @@ fn metadata_registration_and_strict_config_validation() {
     ] {
         assert!(meta.capabilities.covers(&cap), "missing {cap}");
     }
-    // Never requests NetIntercept or NetFulfill — strictly passive.
+    // Enforce strict passive mode so NetIntercept and NetFulfill are never requested.
     assert!(!meta.capabilities.covers(&Capability::NetIntercept));
     assert!(!meta.optional.covers(&Capability::NetIntercept));
     assert!(!meta.capabilities.covers(&Capability::NetFulfill));
@@ -108,7 +108,6 @@ fn metadata_registration_and_strict_config_validation() {
     })
     .unwrap();
 
-    // Unknown config option produces typed Config error.
     let err = OwaspPlugin::configure(&json!({ "attack_mode": true })).unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -121,7 +120,6 @@ fn metadata_registration_and_strict_config_validation() {
     assert!(interest.intercept.is_empty());
     assert!(!interest.observe.is_empty());
 
-    // Never blocks traffic.
     let req = RequestView::new("https://app.example.com/", "GET", ResourceKind::Document);
     assert_eq!(drive_request(&set, req), RequestDecision::Continue);
 }
@@ -153,7 +151,6 @@ fn before_launch_wires_ptk_extension_and_loads_passive_catalog() {
         vec![fs::canonicalize(&tmp.path).unwrap()]
     );
 
-    // Refuses old headless when extension is configured
     let mut old_headless = LaunchSettings::default();
     old_headless.args.push("--headless=old".to_owned());
     assert!(block_on(set.before_launch(&mut old_headless)).is_err());
@@ -173,7 +170,6 @@ fn on_response_and_protocol_events_collect_passive_findings_without_blocking() {
     let failures = drive_response(&set, ResponseView::new(&doc_req, 200, "text/html"));
     assert!(failures.is_empty(), "{failures:?}");
 
-    // Drive a protocol event as well
     let browser = RecordingBrowser::new();
     let cdp_event = ProtocolEvent::new(
         "Network.responseReceived",
@@ -193,7 +189,6 @@ fn on_response_and_protocol_events_collect_passive_findings_without_blocking() {
     let proto_failures = block_on(set.on_protocol_event(&browser, &cdp_event));
     assert!(proto_failures.is_empty(), "{proto_failures:?}");
 
-    // Run Task on an active RecordingPage to combine passive network + page DOM/storage/SCA findings
     let page = RecordingPage::new()
         .at("https://app.example.com/")
         .evaluating(
@@ -327,7 +322,6 @@ fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
     assert_eq!(sink.lines().len(), report.findings.len());
     assert_eq!(browser.live_pages(), 0);
 
-    // JobRunner works on an open RecordingPage directly
     let runner = set.job_runner("owasp").unwrap();
     let page = RecordingPage::new().at("https://shop.example.com/");
     let job_out = block_on(runner.run_job(&page, &Value::Null)).unwrap();

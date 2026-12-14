@@ -246,7 +246,8 @@ impl Crawl {
     }
 
     pub(crate) fn should_save(&self, unsaved: usize, save_every: usize) -> bool {
-        unsaved >= save_every.max(self.pages / 20)
+        const SAVE_STRIDE_DIVISOR: usize = 20;
+        unsaved >= save_every.max(self.pages / SAVE_STRIDE_DIVISOR)
     }
 
     /// The report of the crawl so far.
@@ -311,7 +312,8 @@ pub(crate) enum Visit {
 }
 
 pub(crate) fn shown(value: &Value) -> String {
-    value.to_string().chars().take(200).collect()
+    const MAX_SHOWN_CHARS: usize = 200;
+    value.to_string().chars().take(MAX_SHOWN_CHARS).collect()
 }
 
 pub(crate) struct VisitOptions<'a> {

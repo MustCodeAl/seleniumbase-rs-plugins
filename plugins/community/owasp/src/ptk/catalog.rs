@@ -352,7 +352,6 @@ pub fn parse_cwe_number(raw: &str) -> Option<u32> {
             return Some(num);
         }
     }
-    // Extract number from URLs like https://cwe.mitre.org/data/definitions/79.html
     if let Some(pos) = trimmed.rfind('/') {
         let tail = &trimmed[pos + 1..];
         let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();

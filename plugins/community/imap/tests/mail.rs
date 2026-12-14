@@ -30,8 +30,6 @@ fn sent(mail: &Mail) -> u64 {
     u64::try_from(mail.timestamp.unwrap()).unwrap()
 }
 
-// ---- reading and extracting ---------------------------------------------------
-
 #[test]
 fn a_plain_message_gives_its_code_and_link() {
     let mail = mail("plain.eml");
@@ -44,10 +42,7 @@ fn a_plain_message_gives_its_code_and_link() {
             .unwrap()
             .starts_with("2026-10-24T10:00:00")
     );
-    // The date, the time and the price in the body are not codes; the year in
-    // the footer comes after the real one.
     assert_eq!(mail.code().as_deref(), Some("482910"));
-    // The full stop that ends the sentence is not part of the link.
     assert_eq!(
         mail.link().as_deref(),
         Some("https://example.com/verify?token=abc123&x=1")
@@ -105,12 +100,10 @@ fn codes_in_other_shapes_are_found() {
     assert_eq!(find_code(&["Your PIN is 4829."]).as_deref(), Some("4829"));
     assert_eq!(find_code(&["Use 739 204 now"]).as_deref(), Some("739204"));
     assert_eq!(find_code(&["(98765432)"]).as_deref(), Some("98765432"));
-    // A number next to a word like "code" wins over an earlier one.
     assert_eq!(
         find_code(&["Copyright 2026. Your verification code is 998877."]).as_deref(),
         Some("998877")
     );
-    // The first text is searched first.
     assert_eq!(find_code(&["111111", "222222"]).as_deref(), Some("111111"));
 }
 
@@ -138,8 +131,6 @@ fn imap_dates_are_days_in_utc() {
     assert_eq!(imap_date(1_709_164_800), "29-Feb-2024");
     assert_eq!(imap_date(1_792_836_000), "24-Oct-2026");
 }
-
-// ---- matching -----------------------------------------------------------------
 
 #[test]
 fn from_and_subject_filters_ignore_case() {
@@ -204,7 +195,6 @@ fn extract_decides_what_must_be_there() {
     let both = only(Extract::Both).matches(&plain, now).unwrap();
     assert!(both.code.is_some() && both.link.is_some());
 
-    // A message without the thing asked for is not the one being waited for.
     let link_only =
         Mail::parse(b"From: a@b.example\nSubject: Hi\n\nVisit https://x.example/y\n").unwrap();
     assert!(only(Extract::Code).matches(&link_only, now).is_none());
@@ -241,8 +231,6 @@ fn the_task_input_is_checked() {
         }
     }
 }
-
-// ---- waiting ------------------------------------------------------------------
 
 /// A clock that moves only when something sleeps.
 struct Virtual(Arc<AtomicU64>);
@@ -323,7 +311,6 @@ fn the_wait_looks_again_until_a_message_matches() {
     .unwrap();
     assert_eq!(found.code.as_deref(), Some("482910"));
     assert_eq!(source.seen_per_look.len(), 3);
-    // The message that did not match is not offered again.
     assert!(source.seen_per_look[2].contains(&5));
     assert!(source.seen_per_look[0].is_empty());
     assert_eq!(now.load(Ordering::SeqCst) - start_ms, 10_000);
@@ -350,14 +337,12 @@ fn the_wait_gives_up_at_the_timeout_and_says_what_it_waited_for() {
     assert!(error.contains("imap: no email"), "{error}");
     assert!(error.contains("from `bank`"), "{error}");
     assert!(error.contains("12s"), "{error}");
-    // Looks at 0 s, 5 s and 10 s; then the last 2 s are slept and time is up.
     assert_eq!(source.seen_per_look.len(), 3);
     assert_eq!(now.load(Ordering::SeqCst) - start_ms, 12_000);
 }
 
 #[test]
 fn a_message_outside_the_window_is_skipped_not_returned() {
-    // The clock is a day after the message was sent.
     let start_ms = (sent(&mail("plain.eml")) + 86_400) * 1000;
     let (clock, _) = clock_at(start_ms);
     let mut source = Script::new(vec![vec![raw(1, "plain.eml")]]);

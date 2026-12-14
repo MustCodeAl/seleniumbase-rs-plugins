@@ -179,13 +179,12 @@ fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), SourceEr
         return Ok(());
     }
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
-        // The crx plugin's code unpacks the ZIP behind a CRX header, with its
-        // checks for entries that leave the folder and for the unpacked size.
-        // A plain ZIP gets the smallest CRX3 header: the magic, version 3 and a
-        // signed header of length 0.
-        let mut wrapped = Vec::with_capacity(bytes.len() + 12);
+        // Wrap plain ZIPs in a minimal CRX3 header so unpacking reuses the CRX path-traversal and size checks.
+        const CRX3_HEADER_BYTES: usize = 12;
+        const CRX3_VERSION: u32 = 3;
+        let mut wrapped = Vec::with_capacity(bytes.len() + CRX3_HEADER_BYTES);
         wrapped.extend_from_slice(b"Cr24");
-        wrapped.extend_from_slice(&3u32.to_le_bytes());
+        wrapped.extend_from_slice(&CRX3_VERSION.to_le_bytes());
         wrapped.extend_from_slice(&0u32.to_le_bytes());
         wrapped.extend_from_slice(bytes);
         unpack(&wrapped, dest)?;
@@ -218,9 +217,12 @@ fn check_manifest(folder: &Path, require_mv3: bool) -> std::result::Result<bool,
     if !require_mv3 {
         return Ok(names_a_service_worker(object));
     }
+    const MANIFEST_V3: u64 = 3;
     match object.get("manifest_version") {
         None => Err(SourceError::MissingManifestVersion),
-        Some(version) if version.as_u64() == Some(3) => Ok(names_a_service_worker(object)),
+        Some(version) if version.as_u64() == Some(MANIFEST_V3) => {
+            Ok(names_a_service_worker(object))
+        }
         Some(version) => Err(SourceError::WrongManifestVersion(version.clone())),
     }
 }

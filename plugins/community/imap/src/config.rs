@@ -96,14 +96,17 @@ impl std::fmt::Debug for ImapConfig {
 
 impl Default for ImapConfig {
     fn default() -> Self {
+        const IMAPS_DEFAULT_PORT: u16 = 993;
+        const DEFAULT_POLL_SECS: u64 = 5;
+        const DEFAULT_TIMEOUT_SECS: u64 = 120;
         Self {
             host: String::new(),
-            port: 993,
+            port: IMAPS_DEFAULT_PORT,
             user: String::new(),
             password_env: String::new(),
             mailbox: "INBOX".into(),
-            poll_secs: 5,
-            timeout_secs: 120,
+            poll_secs: DEFAULT_POLL_SECS,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
         }
     }
 }
@@ -198,8 +201,7 @@ impl ImapConfig {
                 .filter(|value| !value.is_empty())
                 .map(Secret)
                 .ok_or_else(|| {
-                    // Repeated only when it looks like a variable name: anything
-                    // else may be a password pasted into the option.
+                    // Echo the setting only when it looks like a variable name so a pasted password is never leaked.
                     let name = if looks_like_variable_name(&self.password_env) {
                         format!(" `{}`", self.password_env)
                     } else {

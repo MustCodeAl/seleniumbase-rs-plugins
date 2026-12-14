@@ -277,8 +277,7 @@ impl Configurable for Tor {
                 Contexts,
                 HostNet(NetScope::Loopback),
             ])
-            // Read only when a control port is configured with a cookie file;
-            // `metadata()` of a configured plugin names that file.
+            // Declare empty path scope so capability checks enforce explicit control cookie path registration.
             .optional(HostFsRead(PathScope::Declared(Vec::new())))
             .seal(Seals::PROXY | Seals::CONTEXT_PROXY | Seals::WEBRTC)
     }
@@ -334,8 +333,7 @@ impl Plugin for Tor {
         }
         launch.disable_quic = true;
         launch.webrtc_policy = Some(WebRtcPolicy::DisableNonProxiedUdp);
-        // 2 is NetworkPredictionOptions::kDisabled: no preconnect or prefetch
-        // that would start a connection the user did not ask for.
+        // Set 2 (`NetworkPredictionOptions::kDisabled`) to prevent Chromium from opening speculative preconnect/prefetch connections outside Tor.
         launch
             .prefs
             .insert("net.network_prediction_options".to_owned(), json!(2));

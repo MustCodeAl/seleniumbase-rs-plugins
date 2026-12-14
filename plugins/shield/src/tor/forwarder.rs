@@ -98,9 +98,11 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
+        const DEFAULT_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
+        const DEFAULT_MAX_CONNECTIONS: usize = 256;
         Self {
-            handshake_timeout: Duration::from_secs(10),
-            max_connections: 256,
+            handshake_timeout: Duration::from_secs(DEFAULT_HANDSHAKE_TIMEOUT_SECS),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
         }
     }
 }
@@ -156,9 +158,9 @@ async fn accept_loop(listener: TcpListener, permits: Arc<Semaphore>, shared: Arc
         let client = match listener.accept().await {
             Ok((client, _)) => client,
             Err(_) => {
-                // Out of descriptors, or a connection that died in the queue:
-                // wait a moment and go on.
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                // Back off briefly on transient accept errors (such as EMFILE or aborted queue entries) so the loop does not spin.
+                const ACCEPT_BACKOFF_MS: u64 = 50;
+                tokio::time::sleep(Duration::from_millis(ACCEPT_BACKOFF_MS)).await;
                 continue;
             }
         };

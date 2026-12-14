@@ -97,7 +97,10 @@ impl ContainerSnapshot {
         if let Some(ttl) = ttl_secs
             && self.saved_at_ms > 0
         {
-            let deadline = self.saved_at_ms.saturating_add(ttl.saturating_mul(1_000));
+            const MILLIS_PER_SEC: u64 = 1_000;
+            let deadline = self
+                .saved_at_ms
+                .saturating_add(ttl.saturating_mul(MILLIS_PER_SEC));
             if now_ms >= deadline {
                 return true;
             }

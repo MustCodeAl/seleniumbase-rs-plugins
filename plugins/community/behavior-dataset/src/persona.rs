@@ -267,8 +267,7 @@ impl PersonaProfile {
     #[must_use]
     pub fn sample_with_rng(kind: PersonaKind, seed: u64, rng: &mut Rng) -> Self {
         let bounds = kind.bounds();
-        // Truncated normal centered in each persona band keeps samples realistic
-        // while still exhibiting continuous diversity across seeds.
+        // Use a truncated normal centered in each band so profiles stay realistic while varying across seeds.
         let sample_band = |rng: &mut Rng, (lo, hi): (f64, f64)| -> f64 {
             let mid = (lo + hi) * BAND_MIDPOINT_WEIGHT;
             let sigma = (hi - lo) * BAND_SIGMA_FRACTION;

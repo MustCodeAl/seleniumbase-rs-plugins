@@ -15,7 +15,10 @@ pub(crate) fn check_glob(option: &str, glob: &str) -> Result<()> {
 
 /// Validates a header value for line breaks, NUL bytes, and excessive length.
 pub(crate) fn check_header_value(name: &str, value: &str) -> Result<()> {
-    if value.len() > 8192 || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+    const MAX_HEADER_VALUE_BYTES: usize = 8192;
+    if value.len() > MAX_HEADER_VALUE_BYTES
+        || value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+    {
         return Err(PluginError::Config(format!(
             "fetcher: the value of header `{name}` has a line break or is too long"
         )));
