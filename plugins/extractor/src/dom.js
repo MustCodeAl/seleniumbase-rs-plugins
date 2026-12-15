@@ -242,11 +242,25 @@ function (req) {
       let part = segment(node, false);
       const parent = node.parentElement;
       if (parent) {
-        const twins = Array.from(parent.children).filter(
-          (other) => other.tagName === node.tagName && (strict || other.className === node.className)
-        );
-        if (twins.length > 1) {
-          part += ":nth-of-type(" + (Array.from(parent.children).filter((o) => o.tagName === node.tagName).indexOf(node) + 1) + ")";
+        let twinCount = 0;
+        let sameTagBefore = 0;
+        let seenNode = false;
+        const children = parent.children;
+        for (let i = 0; i < children.length; i += 1) {
+          const other = children[i];
+          if (other.tagName === node.tagName) {
+            if (other === node) {
+              seenNode = true;
+            } else if (!seenNode) {
+              sameTagBefore += 1;
+            }
+            if (strict || other.className === node.className) {
+              twinCount += 1;
+            }
+          }
+        }
+        if (twinCount > 1) {
+          part += ":nth-of-type(" + (sameTagBefore + 1) + ")";
         }
       }
       parts.unshift(part);
@@ -316,7 +330,8 @@ function (req) {
     const found = new Map();
     const sample = items.slice(0, 12);
     for (const item of sample) {
-      if (!spend(item.querySelectorAll("*").length + 1)) {
+      const descendants = item.querySelectorAll("*");
+      if (!spend(descendants.length + 1)) {
         break;
       }
       const seen = new Set();
@@ -339,19 +354,26 @@ function (req) {
           }
         }
       };
-      for (const el of item.querySelectorAll("*")) {
-        if (SKIP.has(el.tagName.toUpperCase()) || el.closest("svg")) {
+      for (const el of descendants) {
+        const tag = el.tagName.toUpperCase();
+        if (SKIP.has(tag) || el.closest("svg")) {
           continue;
         }
-        const tag = el.tagName.toUpperCase();
-        if (tag === "A" && el.getAttribute("href")) {
-          add(el, "href", relativePath(el, item, false));
+        const hasHref = tag === "A" && Boolean(el.getAttribute("href"));
+        const hasSrc = tag === "IMG" && Boolean(el.getAttribute("src"));
+        const hasText = el.children.length === 0 && clean(el.textContent) !== "";
+        if (!hasHref && !hasSrc && !hasText) {
+          continue;
         }
-        if (tag === "IMG" && el.getAttribute("src")) {
-          add(el, "src", relativePath(el, item, false));
+        const path = relativePath(el, item, false);
+        if (hasHref) {
+          add(el, "href", path);
         }
-        if (el.children.length === 0 && clean(el.textContent) !== "") {
-          add(el, null, relativePath(el, item, false));
+        if (hasSrc) {
+          add(el, "src", path);
+        }
+        if (hasText) {
+          add(el, null, path);
         }
       }
     }

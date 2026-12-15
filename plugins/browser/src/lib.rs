@@ -29,8 +29,11 @@ pub mod profile_set;
 mod session;
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin::{
@@ -51,6 +54,86 @@ pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
 const NAME: &str = "browser";
 pub(crate) const MS_PER_SECOND: u64 = 1_000;
 const MAX_RECORDED_TABS: usize = 32;
+const MAX_CDP_OVERRIDES: usize = 5;
+
+struct BlockingState<T> {
+    result: Option<std::thread::Result<T>>,
+    waker: Option<Waker>,
+}
+
+struct BlockingOp<T> {
+    state: Arc<Mutex<BlockingState<T>>>,
+}
+
+impl<T> Future for BlockingOp<T> {
+    type Output = std::thread::Result<T>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(result) = guard.result.take() {
+            Poll::Ready(result)
+        } else {
+            guard.waker = Some(context.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+async fn spawn_blocking_io<T, F>(work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    let state: Arc<Mutex<BlockingState<Result<T>>>> = Arc::new(Mutex::new(BlockingState {
+        result: None,
+        waker: None,
+    }));
+    let worker_state = Arc::clone(&state);
+    std::thread::Builder::new()
+        .name("sbrs-browser-io".to_owned())
+        .spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            let waker = {
+                let mut guard = worker_state.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.result = Some(outcome);
+                guard.waker.take()
+            };
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        })
+        .map_err(|error| PluginError::with_source("browser: spawn blocking I/O thread", error))?;
+
+    BlockingOp { state }
+        .await
+        .unwrap_or_else(|_| Err(PluginError::other("browser: blocking I/O worker panicked")))
+}
+
+struct JoinAll<F> {
+    futures: Vec<Option<F>>,
+}
+
+impl<F: Future + Unpin> Future for JoinAll<F> {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+        let mut all_done = true;
+        for slot in &mut self.futures {
+            if let Some(future) = slot.as_mut() {
+                if Pin::new(future).poll(context).is_ready() {
+                    *slot = None;
+                } else {
+                    all_done = false;
+                }
+            }
+        }
+        if all_done {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProxyTarget {
@@ -216,7 +299,7 @@ impl BrowserSession {
                 "browser: `load_profile` requires a configured `session` name".into(),
             ));
         };
-        let Some(snapshot) = store.load(self.config.ttl_secs)? else {
+        let Some(snapshot) = self.load_store_async(store).await? else {
             return Ok(false);
         };
         let _ = session::restore_cookies(browser, &snapshot.cookies).await?;
@@ -395,8 +478,18 @@ impl BrowserSession {
             tabs,
             identity,
         };
-        store.write(&snapshot)?;
+        let store = store.clone();
+        spawn_blocking_io(move || store.write(&snapshot)).await?;
         Ok(summary)
+    }
+
+    async fn load_store_async(
+        &self,
+        store: &session::Store,
+    ) -> Result<Option<session::ContainerSnapshot>> {
+        let store = store.clone();
+        let ttl_secs = self.config.ttl_secs;
+        spawn_blocking_io(move || store.load(ttl_secs)).await
     }
 
     fn record_tab(&self, url: &str) {
@@ -560,7 +653,8 @@ impl Task for BrowserSession {
                 ));
             };
             let url = interactive::start_url(cx.input)?;
-            store.check_writable()?;
+            let store_check = store.clone();
+            spawn_blocking_io(move || store_check.check_writable()).await?;
             let page = browser.new_page(url).await?;
             cx.prompt
                 .wait(self.config.pause_message_or_default(), &*page)
@@ -703,7 +797,7 @@ impl Plugin for BrowserSession {
 
     async fn before_launch(&self, launch: &mut LaunchSettings) -> Result<()> {
         let loaded = match &self.store {
-            Some(store) => store.load(self.config.ttl_secs)?,
+            Some(store) => self.load_store_async(store).await?,
             None => None,
         };
         let mut identity = self.build_identity(loaded.as_ref().map(|s| &s.identity));
@@ -775,7 +869,7 @@ impl Plugin for BrowserSession {
         let Some(ref store) = self.store else {
             return Ok(());
         };
-        if let Some(snapshot) = store.load(self.config.ttl_secs)? {
+        if let Some(snapshot) = self.load_store_async(store).await? {
             let _ = session::restore_cookies(browser, &snapshot.cookies).await?;
             let tabs_to_open = if self.config.restore_tabs {
                 snapshot.tabs.clone()
@@ -805,28 +899,27 @@ impl Plugin for BrowserSession {
             page.add_init_script(&src).await?;
         }
         if page.engine() == Engine::Cdp {
+            let mut overrides = Vec::with_capacity(MAX_CDP_OVERRIDES);
             if let Some(ref locale) = identity.locale {
-                let _ = page
-                    .send("Emulation.setLocaleOverride", json!({ "locale": locale }))
-                    .await;
+                overrides.push(Some(
+                    page.send("Emulation.setLocaleOverride", json!({ "locale": locale })),
+                ));
             }
             if let Some(ref tz) = identity.timezone {
-                let _ = page
-                    .send("Emulation.setTimezoneOverride", json!({ "timezoneId": tz }))
-                    .await;
+                overrides.push(Some(
+                    page.send("Emulation.setTimezoneOverride", json!({ "timezoneId": tz })),
+                ));
             }
             if let Some([lat, lon]) = identity.geolocation {
-                let _ = page
-                    .send(
-                        "Emulation.setGeolocationOverride",
-                        json!({ "latitude": lat, "longitude": lon, "accuracy": 100.0 }),
-                    )
-                    .await;
+                overrides.push(Some(page.send(
+                    "Emulation.setGeolocationOverride",
+                    json!({ "latitude": lat, "longitude": lon, "accuracy": 100.0 }),
+                )));
             }
             if let Some(ref ua) = identity.user_agent {
-                let _ = page
-                    .send("Network.setUserAgentOverride", json!({ "userAgent": ua }))
-                    .await;
+                overrides.push(Some(
+                    page.send("Network.setUserAgentOverride", json!({ "userAgent": ua })),
+                ));
             }
             if let Some(screen) = identity
                 .fingerprint
@@ -842,17 +935,18 @@ impl Plugin for BrowserSession {
                     .or_else(|| screen.get("deviceScaleFactor"))
                     .and_then(Value::as_f64)
                     .unwrap_or(1.0);
-                let _ = page
-                    .send(
-                        "Emulation.setDeviceMetricsOverride",
-                        json!({
-                            "width": width,
-                            "height": height,
-                            "deviceScaleFactor": dpr,
-                            "mobile": false,
-                        }),
-                    )
-                    .await;
+                overrides.push(Some(page.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({
+                        "width": width,
+                        "height": height,
+                        "deviceScaleFactor": dpr,
+                        "mobile": false,
+                    }),
+                )));
+            }
+            if !overrides.is_empty() {
+                JoinAll { futures: overrides }.await;
             }
         } else if let Some(identity_script) = non_cdp_identity_script(&identity) {
             page.add_init_script(&identity_script).await?;

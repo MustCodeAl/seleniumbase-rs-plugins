@@ -2,9 +2,9 @@
 //!
 //! Two questions, asked at two places. [`Matcher::host_allows`] is about where
 //! the crawl may go at all: the `before_navigate` hook asks it of every
-//! navigation while a crawl runs. [`Matcher::path_allows`] is about which of
-//! the links on those hosts the crawl follows: the `include` and `exclude`
-//! patterns, asked only of links the crawl finds.
+//! navigation while a crawl runs. [`Matcher::path_allows_parsed`] is about
+//! which of the links on those hosts the crawl follows: the `include` and
+//! `exclude` patterns, asked only of links the crawl finds.
 
 use std::collections::BTreeSet;
 
@@ -42,9 +42,11 @@ impl Matcher {
 
     /// Whether the crawl may go to `url` at all.
     pub(crate) fn host_allows(&self, url: &str) -> bool {
-        let Some(parsed) = WebUrl::parse(url) else {
-            return false;
-        };
+        WebUrl::parse(url).is_some_and(|parsed| self.host_allows_parsed(&parsed))
+    }
+
+    /// Whether the crawl may go to an already-parsed `parsed` URL at all.
+    pub(crate) fn host_allows_parsed(&self, parsed: &WebUrl) -> bool {
         match &self.scope {
             Scope::SameOrigin => self.origins.contains(&parsed.origin()),
             Scope::SameSite => self.sites.contains(&parsed.site_name()),
@@ -54,17 +56,31 @@ impl Matcher {
 
     /// Whether a link to `url` is followed: it matches `include` (when there
     /// are patterns) and no `exclude` pattern.
+    #[cfg(test)]
     pub(crate) fn path_allows(&self, url: &str) -> bool {
-        let Some(parsed) = WebUrl::parse(url) else {
-            return false;
+        WebUrl::parse(url).is_some_and(|parsed| self.path_allows_parsed(&parsed, None))
+    }
+
+    /// Whether an already-parsed link is followed: it matches `include` (when
+    /// there are patterns) and no `exclude` pattern.
+    pub(crate) fn path_allows_parsed(&self, parsed: &WebUrl, normalised: Option<&str>) -> bool {
+        if self.include.is_empty() && self.exclude.is_empty() {
+            return true;
+        }
+        let whole_owned;
+        let whole = match normalised {
+            Some(url) => url,
+            None => {
+                whole_owned = parsed.normalised();
+                &whole_owned
+            }
         };
-        let whole = parsed.normalised();
         let local = parsed.path_and_query();
         let hit = |pattern: &String| {
             if pattern.starts_with('/') {
                 glob_match(pattern, &local)
             } else {
-                glob_match(pattern, &whole)
+                glob_match(pattern, whole)
             }
         };
         (self.include.is_empty() || self.include.iter().any(hit)) && !self.exclude.iter().any(hit)

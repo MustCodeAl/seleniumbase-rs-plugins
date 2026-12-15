@@ -4,7 +4,17 @@
 //! (`nav`, `footer`, `script`, `style`, ads, banners) and convert article content directly
 //! into token-efficient Markdown (headings, lists, tables, code blocks, links).
 
-use scraper::{ElementRef, Html, Node};
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+
+use scraper::{ElementRef, Html, Node, Selector};
+
+static TH_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("th").expect("valid th selector"));
+static TR_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("tr").expect("valid tr selector"));
+static TD_SEL: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("td").expect("valid td selector"));
 
 /// Options configuring the HTML to Markdown conversion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -229,67 +239,66 @@ fn render_children(element: &ElementRef, out: &mut String, options: &MarkdownOpt
     }
 }
 
+fn trimmed_cell_text<'a>(element: ElementRef<'_>, buffer: &'a mut String) -> &'a str {
+    buffer.clear();
+    for piece in element.text() {
+        buffer.push_str(piece);
+    }
+    buffer.trim()
+}
+
 fn render_table(table: &ElementRef, out: &mut String) {
     out.push('\n');
     let mut has_header = false;
+    let mut cell_buf = String::new();
 
-    let th_sel = scraper::Selector::parse("th").ok();
-    let tr_sel = scraper::Selector::parse("tr").ok();
-    let td_sel = scraper::Selector::parse("td").ok();
-
-    if let (Some(th_s), Some(tr_s), Some(td_s)) = (th_sel, tr_sel, td_sel) {
-        let headers: Vec<String> = table
-            .select(&th_s)
-            .map(|th| th.text().collect::<Vec<_>>().join("").trim().to_string())
-            .collect();
-
-        if !headers.is_empty() {
-            has_header = true;
+    let mut header_count: usize = 0;
+    for header_cell in table.select(&TH_SEL) {
+        if header_count == 0 {
             out.push('|');
-            for header in &headers {
-                out.push(' ');
-                out.push_str(header);
-                out.push_str(" |");
+        }
+        out.push(' ');
+        out.push_str(trimmed_cell_text(header_cell, &mut cell_buf));
+        out.push_str(" |");
+        header_count += 1;
+    }
+
+    if header_count > 0 {
+        has_header = true;
+        out.push_str("\n|");
+        for _ in 0..header_count {
+            out.push_str(" --- |");
+        }
+        out.push('\n');
+    }
+
+    for row in table.select(&TR_SEL) {
+        let mut cells = row.select(&TD_SEL).peekable();
+        if cells.peek().is_none() {
+            continue;
+        }
+        if !has_header {
+            // Synthesize a header row because Markdown tables require one even when HTML omits `<th>`.
+            let cell_count = row.select(&TD_SEL).count();
+            out.push('|');
+            for col_idx in 1..=cell_count {
+                let _ = write!(out, " Col {col_idx} |");
             }
-            out.push('\n');
-
-            out.push('|');
-            for _ in &headers {
+            out.push_str("\n|");
+            for _ in 0..cell_count {
                 out.push_str(" --- |");
             }
             out.push('\n');
+            has_header = true;
         }
 
-        for tr in table.select(&tr_s) {
-            let cells: Vec<String> = tr
-                .select(&td_s)
-                .map(|td| td.text().collect::<Vec<_>>().join("").trim().to_string())
-                .collect();
-
-            if !cells.is_empty() {
-                if !has_header {
-                    // Synthesize a header row because Markdown tables require one even when HTML omits `<th>`.
-                    out.push('|');
-                    for (idx, _) in cells.iter().enumerate() {
-                        out.push_str(&format!(" Col {} |", idx + 1));
-                    }
-                    out.push_str("\n|");
-                    for _ in &cells {
-                        out.push_str(" --- |");
-                    }
-                    out.push('\n');
-                    has_header = true;
-                }
-
-                out.push('|');
-                for cell in &cells {
-                    out.push(' ');
-                    out.push_str(cell);
-                    out.push_str(" |");
-                }
-                out.push('\n');
-            }
+        out.push('|');
+        for cell in cells {
+            out.push(' ');
+            out.push_str(trimmed_cell_text(cell, &mut cell_buf));
+            out.push_str(" |");
         }
+        out.push('\n');
     }
     out.push('\n');
 }

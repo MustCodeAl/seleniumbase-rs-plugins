@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -71,6 +72,9 @@ pub enum VisualCloudError {
     /// Sending the HTTP request failed.
     #[error("request failed: {0}")]
     Request(#[from] reqwest::Error),
+    /// Initializing the shared HTTP client failed.
+    #[error("HTTP client initialization failed: {0}")]
+    ClientInit(#[source] Arc<reqwest::Error>),
 }
 
 /// Result alias for `seleniumbase-rs-plugin-visual-cloud`.
@@ -237,7 +241,7 @@ impl PercyUploader {
         let payload = self.format_snapshot_payload(name, dom_html, page_url, widths);
         let body = serde_json::to_vec(&payload)?;
 
-        let resp = build_http_client()?
+        let resp = shared_http_client()?
             .post(url)
             .header("Authorization", format!("Token token={}", self.token))
             .header("Content-Type", "application/vnd.api+json")
@@ -348,7 +352,7 @@ impl ApplitoolsUploader {
         let payload = self.format_checkpoint_payload(app_name, test_name, tag, png_bytes);
         let body = serde_json::to_vec(&payload)?;
 
-        let resp = build_http_client()?
+        let resp = shared_http_client()?
             .post(url)
             .header("X-Eyes-Api-Key", &self.api_key)
             .header("Content-Type", "application/json")
@@ -368,16 +372,23 @@ fn required_env(name: &'static str) -> Result<String> {
         .ok_or(VisualCloudError::MissingEnv(name))
 }
 
-fn build_http_client() -> Result<Client> {
-    #[expect(
-        deprecated,
-        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
-    )]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(Client::builder()
-        .no_proxy()
-        .timeout(HTTP_REQUEST_TIMEOUT)
-        .build()?)
+fn shared_http_client() -> Result<&'static Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, Arc<reqwest::Error>>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            #[expect(
+                deprecated,
+                reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+            )]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Client::builder()
+                .no_proxy()
+                .timeout(HTTP_REQUEST_TIMEOUT)
+                .build()
+                .map_err(Arc::new)
+        })
+        .as_ref()
+        .map_err(|error| VisualCloudError::ClientInit(Arc::clone(error)))
 }
 
 async fn parse_upload_response(

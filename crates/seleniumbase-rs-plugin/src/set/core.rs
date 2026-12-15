@@ -21,8 +21,7 @@ use crate::launch::{
 };
 use crate::metadata::{Budgets, Category, Metadata, Phase, Seals};
 use crate::network::{
-    NetworkInterest, ProtocolEvent, RequestDecision, RequestFilter, RequestView, ResponseView,
-    RuleAction,
+    NetworkInterest, ProtocolEvent, RequestDecision, RequestView, ResponseView, RuleAction,
 };
 use crate::policy::{order, panic};
 use crate::timer::{Clock, Timer};
@@ -1052,21 +1051,25 @@ impl PluginSet {
     pub async fn on_response(&self, response: &ResponseView<'_>) -> Vec<PluginError> {
         let mut failures = Vec::new();
         for entry in self.holding(&Capability::NetObserve) {
-            let wanted: Vec<&RequestFilter> = entry
-                .interest
-                .observe
-                .iter()
-                .filter(|filter| filter.matches(response.request))
-                .collect();
-            if wanted.is_empty() {
+            let allow_body = entry.grants.covers(&Capability::NetBodies);
+            let mut matched = false;
+            let mut max_cap: Option<usize> = None;
+            for filter in &entry.interest.observe {
+                if !filter.matches(response.request) {
+                    continue;
+                }
+                matched = true;
+                if !allow_body {
+                    break;
+                }
+                if let Some(bytes) = filter.max_body {
+                    max_cap = Some(max_cap.map_or(bytes, |current| current.max(bytes)));
+                }
+            }
+            if !matched {
                 continue;
             }
-            let cap = if entry.grants.covers(&Capability::NetBodies) {
-                wanted.iter().filter_map(|filter| filter.max_body).max()
-            } else {
-                None
-            };
-            let (body, truncated) = match (response.body, cap) {
+            let (body, truncated) = match (response.body, max_cap) {
                 (Some(body), Some(max)) if body.len() > max => (Some(&body[..max]), true),
                 (Some(body), Some(_)) => (Some(body), response.truncated),
                 _ => (None, false),

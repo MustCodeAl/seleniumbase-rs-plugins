@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Display;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_imap::{Client, Session};
 use futures_util::TryStreamExt;
@@ -37,20 +37,27 @@ fn failed(what: &str, error: impl Display) -> PluginError {
     PluginError::other(format!("imap: {what}: {error}"))
 }
 
-fn connector() -> Result<TlsConnector> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    #[expect(
-        deprecated,
-        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
-    )]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|error| failed("TLS setup failed", error))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+fn connector() -> Result<&'static TlsConnector> {
+    static CONNECTOR: OnceLock<std::result::Result<TlsConnector, Arc<rustls::Error>>> =
+        OnceLock::new();
+    CONNECTOR
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            #[expect(
+                deprecated,
+                reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+            )]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(Arc::new)?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Ok(TlsConnector::from(Arc::new(config)))
+        })
+        .as_ref()
+        .map_err(|error| failed("TLS setup failed", error))
 }
 
 impl ImapSource {
@@ -60,6 +67,7 @@ impl ImapSource {
         let tcp = TcpStream::connect((config.host.as_str(), config.port))
             .await
             .map_err(|error| failed(&format!("cannot connect to {address}"), error))?;
+        let _ = tcp.set_nodelay(true);
         let name = ServerName::try_from(config.host.clone())
             .map_err(|error| failed("bad host name", error))?;
         let tls = connector()?

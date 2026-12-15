@@ -181,13 +181,12 @@ async fn accept_loop(listener: TcpListener, permits: Arc<Semaphore>, shared: Arc
 /// One browser connection: the handshake within the time limit, then the
 /// tunnel until either side closes.
 async fn serve(mut client: TcpStream, shared: &Shared) {
+    let _ = client.set_nodelay(true);
     let made = tokio::time::timeout(shared.handshake_timeout, negotiate(&mut client, shared)).await;
     let mut upstream = match made {
         Ok(Ok(upstream)) => upstream,
         Ok(Err(_)) | Err(_) => return,
     };
-    let _ = client.set_nodelay(true);
-    let _ = upstream.set_nodelay(true);
     let _ = copy_bidirectional(&mut client, &mut upstream).await;
 }
 
@@ -238,6 +237,7 @@ async fn negotiate(client: &mut TcpStream, shared: &Shared) -> Result<TcpStream,
             return Err(HandshakeAbort::Io);
         }
     };
+    let _ = upstream.set_nodelay(true);
     match socks::client_connect(&mut upstream, &shared.credentials, &target).await {
         Ok(()) => {}
         Err(Error::Refuse(code)) => {

@@ -11,6 +11,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use reqwest::Client;
@@ -60,6 +61,9 @@ pub enum CloudUploadError {
     /// Sending the HTTP request failed.
     #[error("request failed: {0}")]
     Request(#[from] reqwest::Error),
+    /// Initializing the shared HTTP client failed.
+    #[error("HTTP client initialization failed: {0}")]
+    ClientInit(#[source] Arc<reqwest::Error>),
 }
 
 /// Result alias for `seleniumbase-rs-plugin-cloud-logging`.
@@ -151,7 +155,7 @@ impl GcsUploader {
             source,
         })?;
 
-        let client = build_http_client()?;
+        let client = shared_http_client()?;
         let response = client
             .post(url.as_str())
             .header("Authorization", format!("Bearer {}", self.token))
@@ -250,7 +254,7 @@ impl AzureBlobUploader {
     /// [`CloudUploadError::Upload`] on failure.
     pub async fn upload(&self, path: impl AsRef<Path>) -> Result<()> {
         let bytes = fs::read(path.as_ref()).await?;
-        let client = build_http_client()?;
+        let client = shared_http_client()?;
         let response = client
             .put(&self.sas_url)
             .header("x-ms-blob-type", "BlockBlob")
@@ -408,18 +412,25 @@ async fn upload_artifact(
     }
 }
 
-fn build_http_client() -> Result<Client> {
-    #[expect(
-        deprecated,
-        reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
-    )]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    const CONNECT_TIMEOUT_SECS: u64 = 30;
-    const READ_TIMEOUT_SECS: u64 = 120;
-    Ok(Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .read_timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS))
-        .build()?)
+fn shared_http_client() -> Result<&'static Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, Arc<reqwest::Error>>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            #[expect(
+                deprecated,
+                reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
+            )]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            const CONNECT_TIMEOUT_SECS: u64 = 30;
+            const READ_TIMEOUT_SECS: u64 = 120;
+            Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
+                .read_timeout(std::time::Duration::from_secs(READ_TIMEOUT_SECS))
+                .build()
+                .map_err(Arc::new)
+        })
+        .as_ref()
+        .map_err(|error| CloudUploadError::ClientInit(Arc::clone(error)))
 }
 
 fn required_var(lookup: &impl Fn(&str) -> Option<String>, name: &'static str) -> Result<String> {
