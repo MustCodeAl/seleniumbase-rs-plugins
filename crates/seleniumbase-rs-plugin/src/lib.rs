@@ -150,7 +150,7 @@ pub use launch::{
     CaptchaOutcome, CaptchaSignal, HumanInputRequest, LaunchContext, LaunchSettings, Package,
     ProfileView, Requirements, WebRtcPolicy,
 };
-pub use metadata::{Budgets, Category, Metadata, Phase, Seals};
+pub use metadata::{Budgets, Category, Metadata, OptionSpec, OptionType, Phase, Seals};
 pub use network::{
     NetRule, NetworkInterest, Outcome, ProtocolEvent, REDACTED, RequestDecision, RequestFilter,
     RequestView, ResourceKind, ResponseView, RuleAction,

@@ -59,3 +59,43 @@ fn a_wrong_type_or_shape_names_the_plugin_and_says_what_was_wrong() {
     let error = options::<Opts>("crawler", &json!("depth=2")).unwrap_err();
     assert!(message(error).starts_with("crawler: "));
 }
+
+#[test]
+fn metadata_option_specs_capture_schema_and_serialize() {
+    use seleniumbase_rs_plugin::{Category, Metadata, OptionSpec, OptionType};
+
+    let meta = Metadata::new(Category::Core)
+        .option(
+            OptionSpec::new("mode", OptionType::Enum(vec!["fast".into(), "full".into()]))
+                .default_value("fast")
+                .required(true)
+                .description("Crawl mode"),
+        )
+        .options([
+            OptionSpec::new("depth", OptionType::Integer)
+                .default_value("3")
+                .description("Max traversal depth"),
+            OptionSpec::new("hosts", OptionType::StringList).description("Allowed host patterns"),
+        ]);
+
+    assert_eq!(meta.options.len(), 3);
+    assert_eq!(meta.options[0].name, "mode");
+    assert_eq!(
+        meta.options[0].kind,
+        OptionType::Enum(vec!["fast".into(), "full".into()])
+    );
+    assert_eq!(meta.options[0].default.as_deref(), Some("fast"));
+    assert!(meta.options[0].required);
+    assert_eq!(meta.options[0].description, "Crawl mode");
+
+    assert_eq!(meta.options[1].kind, OptionType::Integer);
+    assert!(!meta.options[1].required);
+    assert_eq!(meta.options[2].kind, OptionType::StringList);
+    assert_eq!(meta.options[2].default, None);
+
+    let encoded = serde_json::to_value(&meta.options).unwrap();
+    assert_eq!(encoded[0]["name"], "mode");
+    assert_eq!(encoded[0]["required"], true);
+    assert_eq!(encoded[1]["kind"], "integer");
+    assert_eq!(encoded[2]["kind"], "string-list");
+}
