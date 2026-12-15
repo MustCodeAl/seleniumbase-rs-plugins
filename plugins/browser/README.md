@@ -21,7 +21,7 @@ let config = SessionConfig::builder()
     .session("shop-de")
     .country("DE")
     .proxies(["http://proxy1.example:8080", "http://proxy2.example:8080"])
-    .proxy_rotation(RotationMode::PerContext)
+    .rotation(RotationMode::PerContext)
     .save_on_close(true)
     .ttl_secs(86_400)
     .build()?;
@@ -29,21 +29,29 @@ let plugins = PluginSet::strict().with(BrowserSession::new(config)?)?;
 # Ok::<(), seleniumbase_rs_plugin::PluginError>(())
 ```
 
-Shorthand constructors for quick setup:
+Shorthand constructors for quick setup (Chromium, Firefox, and Safari):
 
 ```rust
 let session = BrowserSession::container("checkout")?;
 let geo_session = BrowserSession::for_country("catalog-jp", "JP")?;
+let firefox_session = BrowserSession::for_firefox("ff-checkout")?;
+let safari_session = BrowserSession::for_safari("safari-checkout")?;
 ```
+
+## Multi-browser support
+
+- **Chromium family** (`browser = "chromium"`, aliases `chrome`, `edge`, `brave`, `opera`, `vivaldi`): full CDP cookie/storage/tab persistence, `Emulation.*` and `Network.*` overrides, per-context proxy rotation, `save_on_close`, and interactive/flow `Task` execution.
+- **Firefox** (`browser = "firefox"`): passes strict `HostInfo::webdriver(BrowserFamily::Firefox)` capability checks, sets native Firefox launch preferences (`intl.accept_languages`, `intl.locale.requested`, `general.useragent.override`) and proxy in `before_launch`, injects Web Storage and identity preload scripts via WebDriver BiDi (`script.addPreloadScript`), and persists Web Storage, open tabs, and identity via `save_profile`/`load_profile`.
+- **Safari** (`browser = "safari"`): passes strict `HostInfo::webdriver(BrowserFamily::Safari)` capability checks without mutating launch args/prefs/proxy (which `safaridriver` refuses), and applies Web Storage and identity hydration via init scripts.
 
 ## What it does
 
-- **Persistent session containers (Format v2)**: stores cookies, per-origin `localStorage` and `sessionStorage`, open tab URLs, and container identity (`country`, `locale`, `timezone`, `geolocation`) in `<session_dir>/<session>.json` (atomic `0600` temp-file rename; `0700` dir; symlinks refused; backward-compatible with v1 cookie files).
+- **Persistent session containers (Format v2)**: stores cookies, per-origin `localStorage` and `sessionStorage`, open tab URLs, and container identity (`country`, `locale`, `timezone`, `geolocation`) in `<session_dir>/<session>.json` (atomic `0600` temp-file rename; `0700` dir; symlinks refused; backward-compatible with v1 cookie files; optional AES-256-GCM encryption).
 - **Session TTL (`ttl_secs`)**: automatically expires stale session containers instead of restoring outdated credentials.
 - **Geolocation targeting (`country`, `locale`, `timezone`, `geolocation`)**: built-in regional profiles for 40+ ISO-3166 country codes automatically align Accept-Language/locale, timezone (`Emulation.setTimezoneOverride`), and coordinates (`Emulation.setGeolocationOverride`), with explicit per-field overrides.
-- **Proxy IP auto-rotation (`proxies`, `proxy_rotation`)**: supports `sticky`, `round-robin`, and `per-context` rotation across `http`, `https`, `socks4`, `socks5`, and `socks5h` proxies while redacting credentials from logs and `Debug` output.
+- **Proxy IP auto-rotation (`proxies`, `rotation`)**: supports `sticky`, `round-robin`, and `per-context` rotation across `http`, `https`, `socks5`, and `socks5h` proxies while redacting credentials from logs and `Debug` output.
 - **Dynamic SPA flow & extraction task (`sbrs plugin run browser`)**:
-  - **Flow mode** (`interactive = false`): executes multi-step browser flows (`navigate`, `wait`, `click`, `type`, `scroll`, `extract`, `sleep_ms`) inside the persistent container and persists updated state when done.
+  - **Flow mode** (`interactive = false`): executes multi-step browser flows (`goto`, `new_tab`, `wait_for`, `click`, `type`, `scroll`, `extract`) inside the persistent container and persists updated state when done.
   - **Interactive sign-in capture** (`interactive = true`): opens a headed browser tab so a human can complete login/MFA, then persists cookies, storage, and open tabs to the container file.
 
 ## Options
@@ -52,30 +60,31 @@ let geo_session = BrowserSession::for_country("catalog-jp", "JP")?;
 
 | Option | Default | Notes |
 |---|---|---|
-| `session` | required | Container name (1 to 64 chars: ASCII alphanumeric, `.`, `_`, `-`) |
+| `session` | optional | Container name (1 to 64 chars: ASCII alphanumeric, `.`, `_`, `-`; alias `container`) |
+| `browser` | `chromium` | `chromium`, `firefox`, or `safari` (also accepts `chrome`, `edge`, `brave`, `opera`, `vivaldi`) |
 | `session_dir` | `saved_sessions` | Directory for `<session>.json` files (keep out of git!) |
-| `save_on_close` | `true` | Persist cookies, storage, and tabs in `before_close` (pure CDP engine) |
-| `ttl_secs` | none | Optional container expiration in seconds |
+| `save_on_close` | `false` | Persist cookies, storage, and tabs in `before_close` (pure CDP engine; requires `session`) |
+| `ttl_secs` | none | Optional container expiration in seconds (`1..=2592000`; requires `session`) |
 | `restore_tabs` | `true` | Reopen persisted non-blank HTTP(S) tabs on launch |
-| `persist_storage` | `true` | Capture and restore `localStorage` and `sessionStorage` per origin |
 | `country` | none | ISO-3166 alpha-2 code (e.g. `US`, `GB`, `DE`, `JP`, `BR`, `AU`) |
 | `locale` | from `country` | Explicit BCP-47 locale override |
 | `timezone` | from `country` | Explicit IANA timezone override |
-| `geolocation` | from `country` | Explicit `{ latitude, longitude, accuracy? }` override |
+| `geolocation` | from `country` | Explicit `[latitude, longitude]` coordinates |
+| `user_agent` | none | Explicit `User-Agent` override |
 | `proxies` | `[]` | Proxy pool URLs for IP rotation |
-| `proxy_rotation` | `round-robin` | `sticky`, `round-robin`, or `per-context` |
-| `interactive` | `false` | Headed manual login capture mode for `sbrs plugin run browser` |
+| `rotation` | `sticky` | `sticky`, `round-robin`, or `per-context` |
+| `interactive` | `false` | Headed manual login capture mode for `sbrs plugin run browser` (Chromium CDP only) |
 | `pause_message` | default text | Prompt shown during interactive sign-in (requires `interactive = true`) |
 
 ```toml
 [plugins.browser]
 session = "portal-eu"
+browser = "firefox"
 country = "DE"
 ttl_secs = 86400
 restore_tabs = true
-persist_storage = true
-proxies = ["http://eu1.proxy.example:8080", "http://eu2.proxy.example:8080"]
-proxy_rotation = "per-context"
+proxies = ["http://eu1.proxy.example:8080"]
+rotation = "sticky"
 ```
 
 ## Security notes

@@ -12,6 +12,10 @@ cargo-nextest = "0.9"
 description = "Formatting check"
 run = "cargo fmt --all -- --check"
 
+[tasks.fmt-fix]
+description = "Auto-format all Rust files in the workspace"
+run = "cargo fmt --all"
+
 [tasks.lint]
 description = "Clippy over the whole workspace (-D warnings)"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
@@ -25,14 +29,28 @@ run = [
   "cargo test --workspace --doc",
 ]
 
+[tasks.test-browser]
+description = "Run unit, integration, and doc tests for seleniumbase-rs-plugin-browser"
+env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
+run = [
+  "cargo nextest run -p seleniumbase-rs-plugin-browser --no-fail-fast",
+  "cargo test -p seleniumbase-rs-plugin-browser --doc",
+]
+
+[tasks.test-plugin]
+description = "Run nextest for one named plugin crate (`mise run test-plugin seleniumbase-rs-plugin-shield`)"
+env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
+usage = 'arg "<crate>" help="Workspace package name to test"'
+run = 'cargo nextest run -p "$usage_crate" --no-fail-fast'
+
 [tasks.test]
 description = "Tests of every crate in the workspace (via nextest + doctests)"
 run = [{ task = "nextest" }]
 
 [tasks.doc]
-description = "Rustdoc with warnings as errors"
+description = "Rustdoc with warnings as errors (--all-features)"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0", RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc --workspace --no-deps"
+run = "cargo doc --workspace --no-deps --all-features"
 
 [tasks.deny]
 description = "Dependency policy for every crate (licenses, bans, advisories, sources)"
@@ -42,15 +60,28 @@ run = "cargo deny --all-features --workspace check"
 description = "RustSec advisories"
 run = "cargo audit"
 
+[tasks.deslopfy]
+description = "Run cargo-deslopfy static hygiene audit across the workspace"
+run = "cargo deslopfy"
+
+[tasks.tokensave-sync]
+description = "Synchronize the local TokenSave code graph index"
+run = "tokensave sync"
+
 [tasks.gate]
-description = "fmt, lint, nextest + doctests, doc and deny, one after the other"
+description = "fmt, lint, nextest + doctests, doc, deny, and deslopfy, one after the other"
 run = [
   { task = "fmt" },
   { task = "lint" },
   { task = "nextest" },
   { task = "doc" },
   { task = "deny" },
+  { task = "deslopfy" },
 ]
+
+[tasks.gate-release]
+description = "Full release gate for seleniumbase-rs-plugins"
+run = [{ task = "gate" }]
 
 [tasks.nextest-gate]
 description = "Alias for gate using cargo-nextest and cargo test --doc"

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use seleniumbase_rs_plugin::{BrowserHandle, PluginError, Result};
+use seleniumbase_rs_plugin::{BrowserFamily, BrowserHandle, PluginError, Result};
 use serde_json::{Map, Value, json};
 
 fn unix_seconds() -> f64 {
@@ -215,10 +215,17 @@ impl Cookie {
 }
 
 /// Restores non-expired cookies into the browser via `Storage.setCookies`.
+///
+/// On non-Chromium browsers (Firefox, Safari) where CDP `Storage.setCookies` is
+/// unavailable, returns `Ok(0)` so Web Storage, open tabs, and identity still
+/// restore cleanly.
 pub(crate) async fn restore_cookies(
     browser: &dyn BrowserHandle,
     cookies: &[Cookie],
 ) -> Result<usize> {
+    if browser.family() != BrowserFamily::Chromium {
+        return Ok(0);
+    }
     let now = unix_seconds();
     let live: Vec<Value> = cookies
         .iter()
@@ -229,15 +236,30 @@ pub(crate) async fn restore_cookies(
         return Ok(0);
     }
     let count = live.len();
-    browser
+    match browser
         .send("Storage.setCookies", json!({ "cookies": live }))
-        .await?;
-    Ok(count)
+        .await
+    {
+        Ok(_) => Ok(count),
+        Err(PluginError::NotSupported(_)) => Ok(0),
+        Err(err) => Err(err),
+    }
 }
 
 /// Reads all live cookies from the browser via `Storage.getCookies`.
+///
+/// On non-Chromium browsers (Firefox, Safari) where CDP `Storage.getCookies` is
+/// unavailable, returns an empty list so Web Storage, open tabs, and identity
+/// still persist cleanly.
 pub(crate) async fn capture_cookies(browser: &dyn BrowserHandle) -> Result<Vec<Cookie>> {
-    let response = browser.send("Storage.getCookies", json!({})).await?;
+    if browser.family() != BrowserFamily::Chromium {
+        return Ok(Vec::new());
+    }
+    let response = match browser.send("Storage.getCookies", json!({})).await {
+        Ok(reply) => reply,
+        Err(PluginError::NotSupported(_)) => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
     let Some(list) = response.get("cookies").and_then(Value::as_array) else {
         return Err(PluginError::other(
             "browser: `Storage.getCookies` did not return a `cookies` array",
