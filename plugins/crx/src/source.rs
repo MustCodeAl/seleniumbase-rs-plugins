@@ -11,7 +11,7 @@ use seleniumbase_rs_plugin::{PluginError, Result};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::archive::{CrxError, unpack};
+use crate::archive::{CrxError, unpack, unpack_zip};
 use crate::config::CrxConfig;
 
 /// Archives larger than this are refused before they are read. It is the limit
@@ -179,15 +179,7 @@ fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), SourceEr
         return Ok(());
     }
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
-        // Wrap plain ZIPs in a minimal CRX3 header so unpacking reuses the CRX path-traversal and size checks.
-        const CRX3_HEADER_BYTES: usize = 12;
-        const CRX3_VERSION: u32 = 3;
-        let mut wrapped = Vec::with_capacity(bytes.len() + CRX3_HEADER_BYTES);
-        wrapped.extend_from_slice(b"Cr24");
-        wrapped.extend_from_slice(&CRX3_VERSION.to_le_bytes());
-        wrapped.extend_from_slice(&0u32.to_le_bytes());
-        wrapped.extend_from_slice(bytes);
-        unpack(&wrapped, dest)?;
+        unpack_zip(bytes, dest)?;
         return Ok(());
     }
     Err(SourceError::NotCrxOrZip)

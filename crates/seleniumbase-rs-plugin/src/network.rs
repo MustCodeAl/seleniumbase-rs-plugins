@@ -111,15 +111,16 @@ impl RequestFilter {
     /// Whether `request` is one the filter selects.
     #[must_use]
     pub fn matches(&self, request: &RequestView) -> bool {
-        self.url
-            .as_deref()
-            .is_none_or(|glob| glob_match(glob, &request.url))
-            && (self.kinds.is_empty() || self.kinds.contains(&request.kind))
+        (self.kinds.is_empty() || self.kinds.contains(&request.kind))
             && (self.methods.is_empty()
                 || self
                     .methods
                     .iter()
                     .any(|method| method.eq_ignore_ascii_case(&request.method)))
+            && self
+                .url
+                .as_deref()
+                .is_none_or(|glob| glob_match(glob, &request.url))
     }
 }
 
@@ -422,18 +423,24 @@ impl ProtocolEvent {
 /// Whether `text` matches `pattern`, where `*` stands for any run of
 /// characters (also none) and `?` for exactly one.
 pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
+    if pattern.is_ascii() && text.is_ascii() {
+        glob_match_ascii(pattern.as_bytes(), text.as_bytes())
+    } else {
+        glob_match_utf8(pattern, text)
+    }
+}
+
+fn glob_match_ascii(pattern: &[u8], text: &[u8]) -> bool {
     let (mut pat_idx, mut text_idx) = (0, 0);
     let mut star: Option<usize> = None;
     let mut mark = 0;
     while text_idx < text.len() {
         if pat_idx < pattern.len()
-            && (pattern[pat_idx] == '?' || pattern[pat_idx] == text[text_idx])
+            && (pattern[pat_idx] == b'?' || pattern[pat_idx] == text[text_idx])
         {
             pat_idx += 1;
             text_idx += 1;
-        } else if pat_idx < pattern.len() && pattern[pat_idx] == '*' {
+        } else if pat_idx < pattern.len() && pattern[pat_idx] == b'*' {
             star = Some(pat_idx);
             mark = text_idx;
             pat_idx += 1;
@@ -445,7 +452,39 @@ pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
             return false;
         }
     }
-    pattern[pat_idx..].iter().all(|ch| *ch == '*')
+    pattern[pat_idx..].iter().all(|byte| *byte == b'*')
+}
+
+fn glob_match_utf8(pattern: &str, text: &str) -> bool {
+    let (mut pat_idx, mut text_idx) = (0, 0);
+    let mut star: Option<usize> = None;
+    let mut mark = 0;
+    while text_idx < text.len() {
+        let Some(text_char) = text[text_idx..].chars().next() else {
+            break;
+        };
+        let pat_char = pattern[pat_idx..].chars().next();
+        if let Some(expected_char) = pat_char
+            && (expected_char == '?' || expected_char == text_char)
+        {
+            pat_idx += expected_char.len_utf8();
+            text_idx += text_char.len_utf8();
+        } else if pat_char == Some('*') {
+            star = Some(pat_idx);
+            mark = text_idx;
+            pat_idx += 1;
+        } else if let Some(star_idx) = star {
+            pat_idx = star_idx + 1;
+            let Some(mark_char) = text[mark..].chars().next() else {
+                return false;
+            };
+            mark += mark_char.len_utf8();
+            text_idx = mark;
+        } else {
+            return false;
+        }
+    }
+    pattern[pat_idx..].bytes().all(|byte| byte == b'*')
 }
 
 #[cfg(test)]
@@ -469,6 +508,11 @@ mod tests {
             ("", "", true),
             ("", "a", false),
             ("**", "a", true),
+            ("a?c", "aéc", true),
+            ("a?c", "aé c", false),
+            ("é*ü", "é😀xü", true),
+            ("*é", "éé", true),
+            ("é?ü", "éü", false),
         ] {
             assert_eq!(glob_match(pattern, text), expected, "{pattern} vs {text}");
         }

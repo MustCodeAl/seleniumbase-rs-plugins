@@ -197,7 +197,7 @@ impl ResponseCacheStore {
         proxy_bucket: &str,
     ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
         let key = Self::normalize_bucket_key(url, fingerprint_bucket, proxy_bucket);
-        self.get_at(&key, now_epoch_s())
+        self.get_normalized_at(&key, now_epoch_s())
     }
 
     /// Read a non-expired cached response for `url` at explicit epoch timestamp `now_s`.
@@ -210,11 +210,21 @@ impl ResponseCacheStore {
         url: &str,
         now_s: u64,
     ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        let path = self.entry_path(url);
-        if !path.exists() {
-            return Ok(None);
-        }
-        let bytes = fs::read(&path)?;
+        let key = Self::normalize_key(url);
+        self.get_normalized_at(&key, now_s)
+    }
+
+    fn get_normalized_at(
+        &self,
+        key: &str,
+        now_s: u64,
+    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
+        let path = self.path_for_normalized_key(key);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
         if bytes.len() > MAX_CACHE_ENTRY_BYTES {
             return Err(ResponseCacheError::TooLarge { size: bytes.len() });
         }
@@ -260,7 +270,7 @@ impl ResponseCacheStore {
         body: impl Into<String>,
     ) -> std::result::Result<PathBuf, ResponseCacheError> {
         let key = Self::normalize_bucket_key(url, fingerprint_bucket, proxy_bucket);
-        self.put_at(&key, status, headers, body, now_epoch_s())
+        self.put_normalized_at(key, status, headers, body, now_epoch_s())
     }
 
     /// Atomically persist a response at explicit epoch timestamp `now_s`.
@@ -276,9 +286,22 @@ impl ResponseCacheStore {
         body: impl Into<String>,
         now_s: u64,
     ) -> std::result::Result<PathBuf, ResponseCacheError> {
+        let key = Self::normalize_key(url);
+        self.put_normalized_at(key, status, headers, body, now_s)
+    }
+
+    fn put_normalized_at(
+        &self,
+        key: String,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: impl Into<String>,
+        now_s: u64,
+    ) -> std::result::Result<PathBuf, ResponseCacheError> {
         fs::create_dir_all(&self.dir)?;
+        let target = self.path_for_normalized_key(&key);
         let entry = CachedResponse {
-            url: Self::normalize_key(url),
+            url: key,
             status,
             headers,
             body: body.into(),
@@ -288,13 +311,11 @@ impl ResponseCacheStore {
         if bytes.len() > MAX_CACHE_ENTRY_BYTES {
             return Err(ResponseCacheError::TooLarge { size: bytes.len() });
         }
-        let target = self.entry_path(url);
         write_atomic_0600(&self.dir, &target, &bytes)?;
         Ok(target)
     }
 
-    fn entry_path(&self, url: &str) -> PathBuf {
-        let key = Self::normalize_key(url);
+    fn path_for_normalized_key(&self, key: &str) -> PathBuf {
         self.dir
             .join(format!("{:032x}.json", fnv1a_128(key.as_bytes())))
     }
@@ -399,10 +420,12 @@ impl Plugin for ResponseCache {
         let headers = vec![("content-type".to_owned(), response.mime.to_owned())];
         let store = self.store.clone();
         let status = response.status;
-        tokio::task::spawn_blocking(move || store.put(&key, status, headers, body))
-            .await
-            .map_err(|e| PluginError::with_source("response-cache: cache worker failed", e))?
-            .map_err(PluginError::from_source)?;
+        tokio::task::spawn_blocking(move || {
+            store.put_normalized_at(key, status, headers, body, now_epoch_s())
+        })
+        .await
+        .map_err(|e| PluginError::with_source("response-cache: cache worker failed", e))?
+        .map_err(PluginError::from_source)?;
         Ok(())
     }
 }

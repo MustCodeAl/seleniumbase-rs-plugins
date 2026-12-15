@@ -5,6 +5,14 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-15
+
+### Changed
+
+- **Zero-allocation network dispatch (`seleniumbase-rs-plugin`)**: Evaluated O(1) resource kind and HTTP method filters before URL globs in `RequestFilter::matches`, replaced per-call `Vec<char>` allocations in `glob_match` with an allocation-free ASCII/UTF-8 matcher, and eliminated per-response `Vec` collection in `PluginSet::on_response`.
+- **Shared HTTP/TLS pools & `TCP_NODELAY` (`cloud-logging`, `visual-cloud`, `imap`, `shield`)**: Reused shared `OnceLock<reqwest::Client>` pools in `cloud-logging` and `visual-cloud`, cached `TlsConnector` in `imap`, and enabled `TCP_NODELAY` before SOCKS5/Tor/IMAP handshakes.
+- **Hot-path plugin performance (`proxy-health`, `browser`, `crawler`, `extractor`, `crx`, `response-cache`)**: Switched `ProxyHealth` ledger eviction to O(1) `VecDeque` with zero-alloc ASCII case-insensitive body scanning and single-lock updates; offloaded blocking container I/O, pipelined CDP overrides, and added adaptive selector polling (`15 ms → 150 ms`) in `browser`; parsed each discovered URL once with allocation-free globs in `crawler`; cached table selectors and cut duplicate DOM queries in `extractor`; streamed plain `.zip` archives without 64 MiB buffer duplication in `crx`; and normalized keys once in `response-cache`.
+
 ## [0.14.0] - 2026-12-15
 
 ### Added

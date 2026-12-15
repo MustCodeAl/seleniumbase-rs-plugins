@@ -401,6 +401,7 @@ async fn converse(control: SocketAddr, secret: &Secret) -> Result<Bootstrap, Con
             context: format!("cannot reach the control port at {control}"),
             source,
         })?;
+    let _ = stream.set_nodelay(true);
     let mut connection = BufReader::new(stream);
     let info = command(&mut connection, "PROTOCOLINFO 1").await?;
     if info.status != STATUS_OK {

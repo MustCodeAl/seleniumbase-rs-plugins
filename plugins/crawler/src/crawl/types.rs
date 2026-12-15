@@ -10,7 +10,7 @@ use crate::config::CrawlerConfig;
 use crate::nav::scope::Matcher;
 use crate::report::{Broken, JsError, Report};
 use crate::state::{self, StateFile};
-use crate::url::normalise;
+use crate::url::{WebUrl, normalise};
 
 /// The most links between pages a crawl keeps; past it `edges` stops growing.
 pub const MAX_EDGES: usize = 200_000;
@@ -168,11 +168,17 @@ impl Crawl {
         let mut queued = 0;
         let mut seen_here = HashSet::new();
         for raw in links {
-            let Some(url) = normalise(raw) else { continue };
+            let Some(parsed) = WebUrl::parse(raw) else {
+                continue;
+            };
+            if !matcher.host_allows_parsed(&parsed) {
+                continue;
+            }
+            let url = parsed.normalised();
             if url == page || !seen_here.insert(url.clone()) {
                 continue;
             }
-            if !matcher.host_allows(&url) || !matcher.path_allows(&url) {
+            if !matcher.path_allows_parsed(&parsed, Some(&url)) {
                 continue;
             }
             if self.edges.len() < MAX_EDGES {

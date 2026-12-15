@@ -2,7 +2,7 @@
 //! rotates healthy proxies into [`ContextSettings::proxy`], and binds/swaps
 //! proxies per saved profile without discarding session state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -155,16 +155,23 @@ struct State {
     active_proxy: Option<String>,
     records: BTreeMap<String, ProxyRecord>,
     profile_proxies: BTreeMap<String, String>,
-    ledger: Vec<EgressLedgerEntry>,
+    ledger: VecDeque<EgressLedgerEntry>,
 }
 
 /// Plugin that tracks proxy health, applies exponential backoff on bans,
 /// attaches healthy proxies to new browser contexts, and supports swapping
 /// a saved profile's proxy without losing the profile session.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ProxyHealth {
     config: ProxyHealthConfig,
+    challenge_markers_lower: Vec<Vec<u8>>,
     state: Arc<Mutex<State>>,
+}
+
+impl Default for ProxyHealth {
+    fn default() -> Self {
+        Self::new(ProxyHealthConfig::default())
+    }
 }
 
 impl ProxyHealth {
@@ -175,8 +182,14 @@ impl ProxyHealth {
         for proxy in &config.proxies {
             state.records.entry(proxy.clone()).or_default();
         }
+        let challenge_markers_lower = config
+            .challenge_markers
+            .iter()
+            .map(|marker| marker.to_ascii_lowercase().into_bytes())
+            .collect();
         Self {
             config,
+            challenge_markers_lower,
             state: Arc::new(Mutex::new(state)),
         }
     }
@@ -184,27 +197,41 @@ impl ProxyHealth {
     /// Record a negative signal for `proxy` at `now_ms`, updating its backoff/ban state.
     pub fn record_signal_at(&self, proxy: &str, signal: SignalKind, now_ms: u64) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let rec = state.records.entry(proxy.to_owned()).or_default();
-        rec.last_signal = Some(signal);
-        rec.failures = rec.failures.saturating_add(1);
-        let shift = rec.failures.saturating_sub(1).min(MAX_BACKOFF_SHIFT);
-        let backoff = self
-            .config
-            .base_backoff_ms
-            .saturating_mul(1_u64 << shift)
-            .min(self.config.max_backoff_ms);
-        rec.cooldown_until_epoch_ms = now_ms.saturating_add(backoff);
-        if rec.failures >= self.config.ban_threshold {
-            rec.bans = rec.bans.saturating_add(1);
-        }
+        self.apply_signal_locked(&mut state.records, proxy, signal, now_ms);
     }
 
     /// Record a successful response for `proxy`, clearing its consecutive failures.
     pub fn record_success(&self, proxy: &str) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(rec) = state.records.get_mut(proxy) {
-            rec.failures = 0;
-            rec.cooldown_until_epoch_ms = 0;
+        Self::apply_success_locked(&mut state.records, proxy);
+    }
+
+    fn apply_signal_locked(
+        &self,
+        records: &mut BTreeMap<String, ProxyRecord>,
+        proxy: &str,
+        signal: SignalKind,
+        now_ms: u64,
+    ) {
+        let record = records.entry(proxy.to_owned()).or_default();
+        record.last_signal = Some(signal);
+        record.failures = record.failures.saturating_add(1);
+        let shift = record.failures.saturating_sub(1).min(MAX_BACKOFF_SHIFT);
+        let backoff = self
+            .config
+            .base_backoff_ms
+            .saturating_mul(1_u64 << shift)
+            .min(self.config.max_backoff_ms);
+        record.cooldown_until_epoch_ms = now_ms.saturating_add(backoff);
+        if record.failures >= self.config.ban_threshold {
+            record.bans = record.bans.saturating_add(1);
+        }
+    }
+
+    fn apply_success_locked(records: &mut BTreeMap<String, ProxyRecord>, proxy: &str) {
+        if let Some(record) = records.get_mut(proxy) {
+            record.failures = 0;
+            record.cooldown_until_epoch_ms = 0;
         }
     }
 
@@ -338,32 +365,60 @@ impl ProxyHealth {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .ledger
-            .clone()
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Drain and return all entries from the per-response egress ledger.
     #[must_use]
     pub fn drain_ledger(&self) -> Vec<EgressLedgerEntry> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut state.ledger)
+        Vec::from(std::mem::take(&mut state.ledger))
     }
 
-    fn push_ledger(&self, url: &str, status: u16, proxy: &str, now_ms: u64) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let status_after = state
-            .records
+    fn classify_response(&self, response: &ResponseView<'_>) -> Option<SignalKind> {
+        match &response.outcome {
+            Outcome::Failed => return Some(SignalKind::NetworkFailed),
+            Outcome::Blocked { .. } => return Some(SignalKind::Denied),
+            _ => {}
+        }
+        if self.config.bad_statuses.contains(&response.status) {
+            return Some(SignalKind::HttpStatus(response.status));
+        }
+        if let Some(body) = response.body
+            && self
+                .challenge_markers_lower
+                .iter()
+                .any(|marker| contains_ascii_ignore_case(body, marker))
+        {
+            return Some(SignalKind::ChallengePage);
+        }
+        None
+    }
+
+    fn push_ledger_locked(
+        &self,
+        records: &BTreeMap<String, ProxyRecord>,
+        ledger: &mut VecDeque<EgressLedgerEntry>,
+        url: &str,
+        status: u16,
+        proxy: &str,
+        now_ms: u64,
+    ) {
+        let status_after = records
             .get(proxy)
-            .map_or(ProxyHealthStatus::Healthy, |r| {
-                r.status(
+            .map_or(ProxyHealthStatus::Healthy, |record| {
+                record.status(
                     now_ms,
                     self.config.ban_threshold,
                     self.config.degrade_threshold,
                 )
             });
-        if state.ledger.len() >= MAX_LEDGER_ENTRIES {
-            state.ledger.remove(0);
+        if ledger.len() >= MAX_LEDGER_ENTRIES {
+            ledger.pop_front();
         }
-        state.ledger.push(EgressLedgerEntry {
+        ledger.push_back(EgressLedgerEntry {
             url: url.to_owned(),
             status,
             proxy: redact_proxy(proxy),
@@ -371,6 +426,24 @@ impl ProxyHealth {
             status_after,
         });
     }
+}
+
+fn contains_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    let limit = haystack.len() - needle.len();
+    for start in 0..=limit {
+        if haystack[start].eq_ignore_ascii_case(&first)
+            && haystack[start + 1..start + needle.len()].eq_ignore_ascii_case(rest)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn redact_proxy(raw: &str) -> String {
@@ -429,51 +502,26 @@ impl Plugin for ProxyHealth {
     }
 
     async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
-        let active = {
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .active_proxy
-                .clone()
-        };
-        let Some(proxy) = active else {
-            return Ok(());
-        };
+        let signal = self.classify_response(response);
         let now = epoch_ms();
-        match &response.outcome {
-            Outcome::Failed => {
-                self.record_signal_at(&proxy, SignalKind::NetworkFailed, now);
-                self.push_ledger(&response.request.url, response.status, &proxy, now);
-                return Ok(());
-            }
-            Outcome::Blocked { .. } => {
-                self.record_signal_at(&proxy, SignalKind::Denied, now);
-                self.push_ledger(&response.request.url, response.status, &proxy, now);
-                return Ok(());
-            }
-            Outcome::Ok => {}
-            _ => {}
-        }
-        if self.config.bad_statuses.contains(&response.status) {
-            self.record_signal_at(&proxy, SignalKind::HttpStatus(response.status), now);
-            self.push_ledger(&response.request.url, response.status, &proxy, now);
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = &mut *guard;
+        let Some(proxy) = state.active_proxy.as_deref() else {
             return Ok(());
+        };
+        if let Some(kind) = signal {
+            self.apply_signal_locked(&mut state.records, proxy, kind, now);
+        } else {
+            Self::apply_success_locked(&mut state.records, proxy);
         }
-        if let Some(body) = response.body {
-            let text = String::from_utf8_lossy(body).to_ascii_lowercase();
-            if self
-                .config
-                .challenge_markers
-                .iter()
-                .any(|m| text.contains(&m.to_ascii_lowercase()))
-            {
-                self.record_signal_at(&proxy, SignalKind::ChallengePage, now);
-                self.push_ledger(&response.request.url, response.status, &proxy, now);
-                return Ok(());
-            }
-        }
-        self.record_success(&proxy);
-        self.push_ledger(&response.request.url, response.status, &proxy, now);
+        self.push_ledger_locked(
+            &state.records,
+            &mut state.ledger,
+            &response.request.url,
+            response.status,
+            proxy,
+            now,
+        );
         Ok(())
     }
 }
@@ -532,5 +580,17 @@ mod tests {
             plugin.proxy_for_profile("acct-1"),
             Some("http://bob:secret9@p2.example:8080".into())
         );
+    }
+
+    #[test]
+    fn ascii_case_insensitive_search_handles_edges() {
+        assert!(contains_ascii_ignore_case(b"anything", b""));
+        assert!(!contains_ascii_ignore_case(b"", b"a"));
+        assert!(contains_ascii_ignore_case(
+            b"<html>Attention Required!</html>",
+            b"attention required"
+        ));
+        assert!(contains_ascii_ignore_case(b"CAPTCHA", b"captcha"));
+        assert!(!contains_ascii_ignore_case(b"captch", b"captcha"));
     }
 }

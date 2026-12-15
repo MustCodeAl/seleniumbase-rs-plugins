@@ -1,6 +1,6 @@
 //! Low-level CRX header stripping and ZIP archive extraction.
 
-use std::io::{Cursor, Read};
+use std::io::{BufWriter, Cursor, Read, Write};
 use std::path::Path;
 
 /// Unpacked archives above this size are refused, as a guard against zip bombs.
@@ -71,9 +71,14 @@ pub fn archive(crx: &[u8]) -> std::result::Result<&[u8], CrxError> {
 ///
 /// [`CrxError`] when the file is not a CRX file or its archive cannot be unpacked.
 pub fn unpack(crx: &[u8], dest: &Path) -> std::result::Result<(), CrxError> {
+    unpack_zip(archive(crx)?, dest)
+}
+
+/// Unpacks raw ZIP bytes into `dest`, enforcing path-traversal and cumulative size limits.
+pub(crate) fn unpack_zip(zip_bytes: &[u8], dest: &Path) -> std::result::Result<(), CrxError> {
     let archive_error = |error: &dyn std::fmt::Display| CrxError::Archive(error.to_string());
     let mut zip =
-        zip::ZipArchive::new(Cursor::new(archive(crx)?)).map_err(|error| archive_error(&error))?;
+        zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|error| archive_error(&error))?;
     let mut written = 0u64;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|error| archive_error(&error))?;
@@ -91,16 +96,27 @@ pub fn unpack(crx: &[u8], dest: &Path) -> std::result::Result<(), CrxError> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|error| archive_error(&error))?;
         }
-        let mut bytes = Vec::new();
-        (&mut entry)
-            .take(MAX_UNPACKED - written + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| archive_error(&error))?;
-        written += bytes.len() as u64;
+        let remaining = MAX_UNPACKED - written;
+        let copied = {
+            let file = std::fs::File::create(&target).map_err(|error| archive_error(&error))?;
+            let mut writer = BufWriter::new(file);
+            let mut limited = (&mut entry).take(remaining + 1);
+            let copied =
+                std::io::copy(&mut limited, &mut writer).map_err(|error| archive_error(&error))?;
+            writer.flush().map_err(|error| archive_error(&error))?;
+            copied
+        };
+        written += copied;
         if written > MAX_UNPACKED {
+            if let Err(error) = std::fs::remove_file(&target)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(CrxError::Archive(format!(
+                    "it unpacks to more than 512 MB (cleanup failed: {error})"
+                )));
+            }
             return Err(CrxError::Archive("it unpacks to more than 512 MB".into()));
         }
-        std::fs::write(&target, &bytes).map_err(|error| archive_error(&error))?;
     }
     if !dest.join("manifest.json").is_file() {
         return Err(CrxError::Archive("it has no manifest.json".into()));

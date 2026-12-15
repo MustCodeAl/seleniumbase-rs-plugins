@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use seleniumbase_rs_plugin::{BrowserHandle, PageHandle, PluginError, Result};
+use seleniumbase_rs_plugin::{BrowserHandle, Clock, PageHandle, PluginError, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -18,8 +18,8 @@ const MAX_STEPS: usize = 100;
 /// Default selector wait timeout in milliseconds.
 const DEFAULT_WAIT_MS: u64 = 10_000;
 
-/// Interval between DOM polls while waiting for a selector.
-const SELECTOR_POLL_INTERVAL_MS: u64 = 150;
+/// Adaptive polling intervals (milliseconds) while waiting for a selector.
+const SELECTOR_POLL_BACKOFF_MS: [u64; 4] = [15, 30, 60, 150];
 
 /// Input payload for `sbrs plugin run browser` when `interactive` is false.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -142,18 +142,29 @@ async fn wait_for_selector(
     let sel = serde_json::to_string(selector)
         .map_err(|_| PluginError::other("browser: invalid selector"))?;
     let expr = format!("Boolean(document.querySelector({sel}))");
-    let attempts = (timeout_ms / SELECTOR_POLL_INTERVAL_MS).max(1);
-    for _ in 0..attempts {
+    let clock = browser.clock();
+    let started_ms = clock.as_ref().map(Clock::now_ms);
+    let mut slept_ms: u64 = 0;
+    let mut backoff_idx: usize = 0;
+    loop {
         if page.evaluate(&expr).await? == Value::Bool(true) {
             return Ok(());
         }
-        if let Some(clock) = browser.clock() {
-            clock
-                .sleep(Duration::from_millis(SELECTOR_POLL_INTERVAL_MS))
-                .await;
-        } else {
+        let Some(ref clock) = clock else {
+            break;
+        };
+        let elapsed_ms = started_ms
+            .map_or(slept_ms, |start| clock.now_ms().saturating_sub(start))
+            .max(slept_ms);
+        let remaining_ms = timeout_ms.saturating_sub(elapsed_ms);
+        if remaining_ms == 0 {
             break;
         }
+        let interval_ms = SELECTOR_POLL_BACKOFF_MS[backoff_idx];
+        backoff_idx = (backoff_idx + 1).min(SELECTOR_POLL_BACKOFF_MS.len() - 1);
+        let wait_ms = interval_ms.min(remaining_ms);
+        clock.sleep(Duration::from_millis(wait_ms)).await;
+        slept_ms = slept_ms.saturating_add(wait_ms);
     }
     Err(PluginError::other(format!(
         "browser: timed out waiting for selector `{selector}`"
