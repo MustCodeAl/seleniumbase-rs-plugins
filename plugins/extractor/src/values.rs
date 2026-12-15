@@ -381,11 +381,11 @@ mod tests {
             FieldType::Date
         );
         assert_eq!(
-            infer_type(&s(&["https://a.test/1", "https://a.test/2"])),
+            infer_type(&owned(&["https://a.test/1", "https://a.test/2"])),
             FieldType::Url
         );
-        assert_eq!(infer_type(&s(&["Widget", "Gadget"])), FieldType::Text);
-        assert_eq!(infer_type(&s(&["", "  "])), FieldType::Text);
+        assert_eq!(infer_type(&owned(&["Widget", "Gadget"])), FieldType::Text);
+        assert_eq!(infer_type(&owned(&["", "  "])), FieldType::Text);
         assert_eq!(infer_type(&[]), FieldType::Text);
     }
 

@@ -220,7 +220,11 @@ fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
         harness.browser.site.lock().closed,
         "the tab is closed at the end"
     );
-    assert_eq!(harness.browser.site.lock().opened, 1, "one tab for the crawl");
+    assert_eq!(
+        harness.browser.site.lock().opened,
+        1,
+        "one tab for the crawl"
+    );
 }
 
 #[test]

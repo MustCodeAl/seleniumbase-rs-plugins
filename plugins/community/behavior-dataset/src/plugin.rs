@@ -205,15 +205,10 @@ impl Task for BehaviorDatasetPlugin {
                     DatasetBatchGenerator::new(effective.clone()).map_err(config_err)?;
                 const DEFAULT_VIEWPORT_WIDTH: f64 = 1440.0;
                 const DEFAULT_VIEWPORT_HEIGHT: f64 = 900.0;
-                let viewport = report
-                    .sample
-                    .summary
-                    .profile
-                    .as_ref()
-                    .map_or(
-                        (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
-                        PersonaProfile::viewport,
-                    );
+                let viewport = report.sample.summary.profile.as_ref().map_or(
+                    (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
+                    PersonaProfile::viewport,
+                );
                 samples.push(generator.generate_baseline_sample(
                     format!("live_{:08x}_baseline", report.seed),
                     report.sample.summary.scenario,

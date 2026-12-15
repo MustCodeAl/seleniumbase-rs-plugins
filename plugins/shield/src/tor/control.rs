@@ -201,7 +201,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// The bytes of a hexadecimal string, or `None` if it is not one.
 pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
-    // Use bitwise parity instead of `is_multiple_of` to preserve MSRV compatibility.
     if text.len() & 1 == 1 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }

@@ -133,7 +133,7 @@ impl JobRunner for Worker {
                 "net::ERR_CONNECTION_RESET (try {tries})"
             ))),
             Mode::FailTimes(_) => Ok(json!({ "echo": job, "tries": tries })),
-            Mode::FailOdd if n % 2 == 1 => Err(PluginError::other("net::ERR_FAILED")),
+            Mode::FailOdd if job_index % 2 == 1 => Err(PluginError::other("net::ERR_FAILED")),
             Mode::FailOdd => Ok(json!({ "echo": job })),
             Mode::Cancelled => Err(PluginError::NavigationCancelled {
                 plugin: "policy".into(),

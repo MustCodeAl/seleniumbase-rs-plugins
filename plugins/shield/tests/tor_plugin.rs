@@ -252,7 +252,6 @@ fn before_launch_points_the_browser_at_a_forwarder_and_shuts_local_dns_off() {
         assert!(launch.extensions.is_empty());
         assert!(launch.enable_features.is_empty() && launch.disable_features.is_empty());
 
-        // End to end: the name goes through the real forwarder to the fake Tor.
         connect_through(proxy_address(&proxy), "example.onion").await;
         let seen = upstream.seen();
         let probe = &seen[0];
@@ -368,7 +367,6 @@ fn each_pooled_browser_gets_a_forwarder_of_its_own() {
         assert_eq!(passwords.len(), 2);
         assert_ne!(passwords[0], passwords[1], "browsers never share circuits");
 
-        // Closing one browser leaves the other's forwarder alone.
         assert!(first.on_close().await.is_empty());
         wait_until_closed(proxy_address(&proxy_first)).await;
         assert!(is_listening(proxy_address(&proxy_second)).await);
@@ -431,7 +429,6 @@ fn per_context_isolation_gives_every_context_forwarder_circuits_of_its_own() {
             "three forwarders, three isolation parameters"
         );
 
-        // Closing context A drops A's forwarder and nobody else's.
         assert!(plugins.on_context_closed(&id_a).await.is_empty());
         wait_until_closed(proxy_address(&proxy_a)).await;
         assert!(is_listening(proxy_address(&proxy_b)).await);

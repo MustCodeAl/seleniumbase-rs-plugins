@@ -114,7 +114,6 @@ fn without_a_control_port_only_the_socks_listener_is_checked() {
         check_with(&config, &|_| None)
             .await
             .expect("a listener is enough");
-        // The probe asked for no circuit: it sent a greeting and nothing else.
         let seen = socks.seen();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].greeting, [5, 1, 0]);

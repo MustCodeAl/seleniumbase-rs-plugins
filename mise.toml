@@ -6,6 +6,7 @@
 # Plain tool versions (no `[env]`, no `components` table) so mise needs no trust prompt.
 rust = "1.100"
 cargo-deny = "0.20"
+cargo-nextest = "0.9"
 
 [tasks.fmt]
 description = "Formatting check"
@@ -16,10 +17,17 @@ description = "Clippy over the whole workspace (-D warnings)"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
-[tasks.test]
-description = "Tests of every crate in the workspace"
+[tasks.nextest]
+description = "Nextest and doctests of every crate in the workspace"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
-run = "cargo test --workspace --no-fail-fast"
+run = [
+  "cargo nextest run --workspace --no-fail-fast",
+  "cargo test --workspace --doc",
+]
+
+[tasks.test]
+description = "Tests of every crate in the workspace (via nextest + doctests)"
+run = [{ task = "nextest" }]
 
 [tasks.doc]
 description = "Rustdoc with warnings as errors"
@@ -35,11 +43,15 @@ description = "RustSec advisories"
 run = "cargo audit"
 
 [tasks.gate]
-description = "fmt, lint, test, doc and deny, one after the other"
+description = "fmt, lint, nextest + doctests, doc and deny, one after the other"
 run = [
   { task = "fmt" },
   { task = "lint" },
-  { task = "test" },
+  { task = "nextest" },
   { task = "doc" },
   { task = "deny" },
 ]
+
+[tasks.nextest-gate]
+description = "Alias for gate using cargo-nextest and cargo test --doc"
+run = [{ task = "gate" }]

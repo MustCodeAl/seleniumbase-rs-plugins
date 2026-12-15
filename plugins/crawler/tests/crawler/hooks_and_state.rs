@@ -71,7 +71,12 @@ fn robots_txt_can_be_turned_off() {
     let harness = Harness::new(config(&["https://a.test/"], json!({})), site);
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 8);
-    assert!(!harness.navigated().iter().any(|u| u.ends_with("robots.txt")));
+    assert!(
+        !harness
+            .navigated()
+            .iter()
+            .any(|u| u.ends_with("robots.txt"))
+    );
 }
 
 #[test]
@@ -144,8 +149,13 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
         flaky(),
     );
     let page = RecordingPage::new();
-    let navigation =
-        |url: &str| block_on(harness.set.before_navigate(&page, &Navigation::program(url)));
+    let navigation = |url: &str| {
+        block_on(
+            harness
+                .set
+                .before_navigate(&page, &Navigation::program(url)),
+        )
+    };
 
     assert!(navigation("https://evil.test/x").is_ok());
     let browser = RecordingPage::new();
@@ -520,7 +530,11 @@ fn finish_helper_runs_a_paused_crawl_to_the_end() {
     );
     let input = json!({});
     let cx = harness.cx(&input);
-    let summary = finish(harness.set.task("crawler").unwrap().run(&cx), &harness.timer).unwrap();
+    let summary = finish(
+        harness.set.task("crawler").unwrap().run(&cx),
+        &harness.timer,
+    )
+    .unwrap();
     assert_eq!(summary["pages"], 4);
 }
 
