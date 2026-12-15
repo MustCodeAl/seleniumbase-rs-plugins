@@ -157,8 +157,6 @@ fn redirecting(name: &'static str, to: &str, log: &Log) -> Probe {
     }
 }
 
-// ---- navigation ---------------------------------------------------------
-
 #[test]
 fn a_navigation_goes_on_when_no_plugin_objects() {
     let log = log();
@@ -198,7 +196,6 @@ fn the_first_cancel_wins_and_names_the_plugin_and_the_address() {
         error.to_string(),
         "navigation to https://x.test/ cancelled by plugin b: off limits"
     );
-    // The plugin after the one that cancelled is not asked.
     assert_eq!(entries(&log).len(), 2, "{:?}", entries(&log));
 }
 
@@ -268,26 +265,26 @@ fn a_redirect_needs_the_page_navigate_capability() {
 
 #[test]
 fn redirect_chains_stop_at_five() {
-    // Every plugin sends the navigation somewhere new, so a set of `n` plugins
-    // makes `n` redirects. Up to MAX_REDIRECTS go through; the next is refused.
-    for n in 0..=(MAX_REDIRECTS + 7) {
+    // Every plugin sends the navigation somewhere new, so a set of `hops` plugins
+    // makes `hops` redirects. Up to MAX_REDIRECTS go through; the next is refused.
+    for hops in 0..=(MAX_REDIRECTS + 7) {
         let mut set = PluginSet::new();
-        for i in 0..n {
+        for i in 0..hops {
             let name: &'static str = Box::leak(format!("p{i}").into_boxed_str());
             let to = format!("https://hop{i}.test/");
             set = set.with(redirecting(name, &to, &log())).unwrap();
         }
         let result = navigate(&set, "https://start.test/");
-        if n <= MAX_REDIRECTS {
-            let expected = if n == 0 {
+        if hops <= MAX_REDIRECTS {
+            let expected = if hops == 0 {
                 "https://start.test/".to_owned()
             } else {
-                format!("https://hop{}.test/", n - 1)
+                format!("https://hop{}.test/", hops - 1)
             };
-            assert_eq!(result.unwrap().url, expected, "n = {n}");
+            assert_eq!(result.unwrap().url, expected, "hops = {hops}");
         } else {
             let error = result.unwrap_err().to_string();
-            assert!(error.contains("at most 5 times"), "n = {n}: {error}");
+            assert!(error.contains("at most 5 times"), "hops = {hops}: {error}");
         }
     }
     assert_eq!(MAX_REDIRECTS, 5);
@@ -342,8 +339,6 @@ fn a_navigation_outcome_is_ok_without_an_error_and_below_status_400() {
     assert!(!NavOutcome::new("u").status(404).ok());
     assert!(!NavOutcome::new("u").status(200).failed("net::ERR").ok());
 }
-
-// ---- contexts -----------------------------------------------------------
 
 fn tor_like(log: &Log) -> Probe {
     Probe {
@@ -487,8 +482,6 @@ fn a_failing_context_hook_stops_the_context_and_closing_collects_failures() {
     assert_eq!(entries(&log), ["a:closed c1", "b:closed c1"]);
 }
 
-// ---- tests --------------------------------------------------------------
-
 #[test]
 fn failing_verdicts_are_joined_in_run_order_and_errors_do_not_change_them() {
     let log = log();
@@ -575,8 +568,6 @@ fn a_failing_test_start_is_collected_and_the_others_still_run() {
     assert_eq!(entries(&log), ["a:start t", "b:start t"]);
 }
 
-// ---- protocol events and before_close -----------------------------------
-
 #[test]
 fn a_protocol_event_goes_only_to_plugins_that_asked_for_its_name() {
     let log = log();
@@ -657,8 +648,6 @@ fn before_close_reaches_every_plugin_and_collects_failures() {
     assert_eq!(entries(&log), ["a:before_close", "b:before_close"]);
 }
 
-// ---- what the set checks before anything starts -------------------------
-
 fn launch() -> LaunchContext {
     LaunchContext {
         engine: Engine::Cdp,
@@ -711,11 +700,8 @@ fn a_set_knows_its_timer_only_when_given_one() {
     let clock = set.clock().unwrap();
     timer.advance(Duration::from_secs(2));
     assert_eq!(clock.now_ms(), Timer::now_ms(timer.as_ref()));
-    // The timer survives `for_launch`.
     assert!(set.for_launch().clock().is_some());
 }
-
-// ---- handle defaults ----------------------------------------------------
 
 struct Bare;
 

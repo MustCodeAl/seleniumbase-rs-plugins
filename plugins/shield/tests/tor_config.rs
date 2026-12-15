@@ -106,7 +106,6 @@ fn a_misspelt_or_unknown_option_is_an_error() {
         error.to_string(),
         "plugin configuration: tor: unknown option `sock`"
     );
-    // A password is never an option value.
     let error = parse(json!({
         "control": "127.0.0.1:9051",
         "control_auth": { "password": "hunter2" },

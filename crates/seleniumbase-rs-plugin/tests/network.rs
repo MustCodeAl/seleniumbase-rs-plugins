@@ -112,8 +112,6 @@ fn intercept_all() -> NetworkInterest {
     NetworkInterest::none().intercept(RequestFilter::any())
 }
 
-// ---- filters ------------------------------------------------------------
-
 #[test]
 fn a_filter_that_says_nothing_matches_everything_and_each_field_narrows_it() {
     let image = RequestView::new("https://a.test/i.png", "get", ResourceKind::Image);
@@ -130,7 +128,6 @@ fn a_filter_that_says_nothing_matches_everything_and_each_field_narrows_it() {
             .kinds([ResourceKind::Script, ResourceKind::Font])
             .matches(&image)
     );
-    // Methods compare without regard to case.
     assert!(RequestFilter::any().methods(["GET"]).matches(&image));
     assert!(!RequestFilter::any().methods(["POST"]).matches(&image));
     assert!(
@@ -157,8 +154,6 @@ fn sensitive_headers_are_redacted_by_name_without_regard_to_case() {
     assert_eq!(view.headers["Set-Cookie"], REDACTED);
     assert_eq!(view.headers["Accept"], "text/html");
 }
-
-// ---- interest -----------------------------------------------------------
 
 fn full_interest() -> NetworkInterest {
     NetworkInterest::none()
@@ -214,17 +209,14 @@ fn interest_is_merged_with_blocking_rules_first() {
 fn interest_is_cut_down_to_what_each_plugin_may_use() {
     let log = log();
     let set = PluginSet::new()
-        // Nothing granted: nothing declared counts.
         .with(Net::new("none", &log).interest(full_interest()))
         .unwrap()
-        // Observe only, no bodies.
         .with(
             Net::new("observer", &log)
                 .caps([Capability::NetObserve])
                 .interest(full_interest()),
         )
         .unwrap()
-        // Observe with bodies.
         .with(
             Net::new("reader", &log)
                 .caps([Capability::NetObserve, Capability::NetBodies])
@@ -274,7 +266,6 @@ fn check_refuses_declarations_the_plugin_may_not_make() {
             matches!(&error, PluginError::Capability { capability, .. } if capability == needed),
             "{needed}: {error:?}"
         );
-        // Declared and granted: fine on CDP, refused on WebDriver.
         let capability: Capability = needed.parse().unwrap();
         let set = PluginSet::new()
             .with(
@@ -293,8 +284,6 @@ fn check_refuses_declarations_the_plugin_may_not_make() {
         );
     }
 }
-
-// ---- on_request ---------------------------------------------------------
 
 #[test]
 fn a_request_goes_through_when_no_plugin_blocks_it() {
@@ -482,8 +471,6 @@ fn set_headers_rules_are_merged_in_run_order() {
     let got = set.extra_headers(&get("https://x.test/"));
     assert_eq!(got, BTreeMap::from([("X-Mode".to_owned(), "b".to_owned())]));
 }
-
-// ---- on_response --------------------------------------------------------
 
 fn observer(name: &'static str, log: &Log, caps: &[Capability], max: Option<usize>) -> Net {
     let mut filter = RequestFilter::any().kinds([ResourceKind::Document]);

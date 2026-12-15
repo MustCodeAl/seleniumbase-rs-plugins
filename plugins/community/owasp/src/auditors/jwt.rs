@@ -153,7 +153,7 @@ pub fn decode_jwt(token: &str) -> Result<DecodedJwt> {
         .clone();
 
     let aud = match claims.get("aud") {
-        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::String(aud_str)) => vec![aud_str.clone()],
         Some(Value::Array(arr)) => arr
             .iter()
             .filter_map(Value::as_str)

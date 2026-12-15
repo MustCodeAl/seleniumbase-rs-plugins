@@ -283,9 +283,9 @@ impl Store {
     pub(crate) fn delete(&self) -> Result<bool> {
         match fs::remove_file(&self.file) {
             Ok(()) => Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(PluginError::other(format!(
-                "browser: failed to delete profile `{}`: {e}",
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(PluginError::other(format!(
+                "browser: failed to delete profile `{}`: {err}",
                 self.name
             ))),
         }
@@ -330,10 +330,10 @@ impl Store {
     fn read_bytes(&self) -> Result<Option<Vec<u8>>> {
         let mut file = match fs::File::open(&self.file) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
                 return Err(PluginError::other(format!(
-                    "browser: cannot read container `{}`: {e}",
+                    "browser: cannot read container `{}`: {err}",
                     self.file.display()
                 )));
             }

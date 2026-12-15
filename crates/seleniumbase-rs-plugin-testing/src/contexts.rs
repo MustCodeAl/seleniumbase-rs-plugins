@@ -202,7 +202,7 @@ impl PageHandle for CountedPage {
     async fn close(&self) -> Result<()> {
         self.page.close().await?;
         if !self.closed.swap(true, Ordering::SeqCst) {
-            // A tab of a disposed context was already counted out by `dispose`.
+            // Skip decrement if the owning context was already disposed so pages are not double-counted.
             let counted = self.open_pages.as_ref().is_none_or(|open| take_one(open));
             if counted {
                 self.world.close_pages(1);

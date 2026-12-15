@@ -123,11 +123,15 @@ impl Budgets {
     /// `on_request` 2 s, every other hook 10 s.
     #[must_use]
     pub fn default_for(hook: &str) -> Duration {
+        const LAUNCH_OR_TEARDOWN_SECS: u64 = 30;
+        const BEFORE_NAVIGATE_SECS: u64 = 5;
+        const ON_REQUEST_SECS: u64 = 2;
+        const DEFAULT_HOOK_SECS: u64 = 10;
         Duration::from_secs(match hook {
-            "before_launch" | "on_test_end" => 30,
-            "before_navigate" => 5,
-            "on_request" => 2,
-            _ => 10,
+            "before_launch" | "on_test_end" => LAUNCH_OR_TEARDOWN_SECS,
+            "before_navigate" => BEFORE_NAVIGATE_SECS,
+            "on_request" => ON_REQUEST_SECS,
+            _ => DEFAULT_HOOK_SECS,
         })
     }
 
@@ -181,6 +185,8 @@ pub struct Metadata {
     pub seals: Seals,
     /// Time limits.
     pub budgets: Budgets,
+    /// Declared configuration options accepted by this plugin.
+    pub options: Vec<OptionSpec>,
 }
 
 impl Metadata {
@@ -200,6 +206,7 @@ impl Metadata {
             phase: None,
             seals: Seals::empty(),
             budgets: Budgets::default(),
+            options: Vec::new(),
         }
     }
 
@@ -301,6 +308,92 @@ impl Metadata {
     #[must_use]
     pub fn budget(mut self, budgets: Budgets) -> Self {
         self.budgets = budgets;
+        self
+    }
+
+    /// Declares one configuration option accepted by this plugin.
+    #[must_use]
+    pub fn option(mut self, spec: OptionSpec) -> Self {
+        self.options.push(spec);
+        self
+    }
+
+    /// Declares several configuration options accepted by this plugin.
+    #[must_use]
+    pub fn options(mut self, specs: impl IntoIterator<Item = OptionSpec>) -> Self {
+        self.options.extend(specs);
+        self
+    }
+}
+
+/// Expected value type of a declared plugin configuration option.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum OptionType {
+    /// A boolean (`true` or `false`).
+    Bool,
+    /// A signed or unsigned integer.
+    Integer,
+    /// A floating-point number.
+    Float,
+    /// A text string.
+    String,
+    /// One of a fixed set of string values.
+    Enum(Vec<Cow<'static, str>>),
+    /// A list of strings or paths.
+    StringList,
+    /// A nested configuration table or object.
+    Object,
+}
+
+/// Schema for one configuration option accepted by a [`Configurable`](crate::Configurable) plugin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct OptionSpec {
+    /// Option key name (for example `"level"` or `"worker_timeout_secs"`).
+    pub name: Cow<'static, str>,
+    /// Expected value type.
+    pub kind: OptionType,
+    /// Default value rendered as a human-readable string, if any.
+    pub default: Option<Cow<'static, str>>,
+    /// Whether the option must be provided by the caller.
+    pub required: bool,
+    /// Short description of what the option controls.
+    pub description: Cow<'static, str>,
+}
+
+impl OptionSpec {
+    /// Declares an optional configuration field named `name` with type `kind`.
+    #[must_use]
+    pub fn new(name: impl Into<Cow<'static, str>>, kind: OptionType) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            default: None,
+            required: false,
+            description: Cow::Borrowed(""),
+        }
+    }
+
+    /// Records a human-readable default value for documentation and `sbrs plugin info`.
+    #[must_use]
+    pub fn default_value(mut self, default: impl Into<Cow<'static, str>>) -> Self {
+        self.default = Some(default.into());
+        self
+    }
+
+    /// Marks whether callers must supply this option.
+    #[must_use]
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// Records a short human-readable description of what the option controls.
+    #[must_use]
+    pub fn description(mut self, description: impl Into<Cow<'static, str>>) -> Self {
+        self.description = description.into();
         self
     }
 }

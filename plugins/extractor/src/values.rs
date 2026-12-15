@@ -372,20 +372,20 @@ mod tests {
 
     #[test]
     fn a_type_is_inferred_only_when_every_sample_fits() {
-        let s = |items: &[&str]| items.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
-        assert_eq!(infer_type(&s(&["$5", "$6.50"])), FieldType::Money);
-        assert_eq!(infer_type(&s(&["5", "6.50"])), FieldType::Number);
-        assert_eq!(infer_type(&s(&["$5", "6.50"])), FieldType::Text);
+        let owned = |items: &[&str]| items.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
+        assert_eq!(infer_type(&owned(&["$5", "$6.50"])), FieldType::Money);
+        assert_eq!(infer_type(&owned(&["5", "6.50"])), FieldType::Number);
+        assert_eq!(infer_type(&owned(&["$5", "6.50"])), FieldType::Text);
         assert_eq!(
-            infer_type(&s(&["2025-01-01", "2025-02-03"])),
+            infer_type(&owned(&["2025-01-01", "2025-02-03"])),
             FieldType::Date
         );
         assert_eq!(
-            infer_type(&s(&["https://a.test/1", "https://a.test/2"])),
+            infer_type(&owned(&["https://a.test/1", "https://a.test/2"])),
             FieldType::Url
         );
-        assert_eq!(infer_type(&s(&["Widget", "Gadget"])), FieldType::Text);
-        assert_eq!(infer_type(&s(&["", "  "])), FieldType::Text);
+        assert_eq!(infer_type(&owned(&["Widget", "Gadget"])), FieldType::Text);
+        assert_eq!(infer_type(&owned(&["", "  "])), FieldType::Text);
         assert_eq!(infer_type(&[]), FieldType::Text);
     }
 

@@ -71,7 +71,7 @@ impl Module {
     /// data behind it.
     pub fn packed(self, export: &str, pointer: u32, length: u32) -> Self {
         let value = (u64::from(pointer) << 32) | u64::from(length);
-        // WAT reads an i64 constant as a signed number or as hex.
+        // Format as hex because WAT accepts hex literals for unsigned 64-bit bit patterns.
         self.fields(&format!(
             "(func (export \"{export}\") (result i64) (i64.const {value:#x}))"
         ))

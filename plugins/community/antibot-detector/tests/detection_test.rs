@@ -19,10 +19,6 @@ fn clean_page_returns_no_detections() {
     assert!(page_results.is_empty());
 }
 
-// ---------------------------------------------------------------------------
-// 1. Cloudflare
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_cloudflare_turnstile_iframe() {
     let detector = AntibotDetector::new();
@@ -81,7 +77,7 @@ fn detect_cloudflare_cookies() {
     let cf = &results[0];
     assert_eq!(cf.provider, BotProtectionKind::Cloudflare);
     assert_eq!(cf.category, ProtectionCategory::BotManagement);
-    assert!(!cf.is_blocked); // Cookies alone don't block
+    assert!(!cf.is_blocked);
     assert_eq!(cf.signals.len(), 2);
     assert!(cf.signals.iter().any(|s| s.name == "cf_clearance"));
     assert!(cf.signals.iter().any(|s| s.name == "__cf_bm"));
@@ -108,10 +104,6 @@ fn detect_cloudflare_waiting_room() {
     assert!(cf.is_blocked);
     assert!(cf.description.contains("Waiting Room"));
 }
-
-// ---------------------------------------------------------------------------
-// 2. DataDome
-// ---------------------------------------------------------------------------
 
 #[test]
 fn detect_datadome_cookie_and_cid() {
@@ -177,10 +169,6 @@ fn detect_datadome_scripts_and_geetest() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 3. Akamai Bot Manager
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_akamai_cookies() {
     let detector = AntibotDetector::new();
@@ -234,10 +222,6 @@ fn detect_akamai_telemetry_beacon_and_access_denied() {
             .any(|s| s.name.contains("Akamai Access Denied"))
     );
 }
-
-// ---------------------------------------------------------------------------
-// 4. Kasada
-// ---------------------------------------------------------------------------
 
 #[test]
 fn detect_kasada_149e9513_ips_and_kpsdk() {
@@ -293,10 +277,6 @@ fn detect_kasada_challenge_blocked() {
     assert!(ks.is_blocked);
 }
 
-// ---------------------------------------------------------------------------
-// 5. PerimeterX / HUMAN Security
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_perimeterx_cookies_and_client_js() {
     let detector = AntibotDetector::new();
@@ -351,10 +331,6 @@ fn detect_perimeterx_captcha_challenge() {
     assert!(px.signals.iter().any(|s| s.name == "px_captcha_iframe"));
 }
 
-// ---------------------------------------------------------------------------
-// 6. Imperva / Incapsula
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_imperva_cookies_and_resource_loader() {
     let detector = AntibotDetector::new();
@@ -401,10 +377,6 @@ fn detect_imperva_incident_block_page() {
     assert!(imp.is_blocked);
 }
 
-// ---------------------------------------------------------------------------
-// 7. AWS WAF
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_aws_waf_token_and_scripts() {
     let detector = AntibotDetector::new();
@@ -449,10 +421,6 @@ fn detect_aws_waf_captcha_iframe_and_headers() {
     assert!(aws.signals.iter().any(|s| s.name == "x-amzn-waf-action"));
 }
 
-// ---------------------------------------------------------------------------
-// 8. FingerprintJS
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_fingerprintjs_library_and_visitor_id() {
     let detector = AntibotDetector::new();
@@ -475,7 +443,7 @@ fn detect_fingerprintjs_library_and_visitor_id() {
     let fp = &results[0];
     assert_eq!(fp.provider, BotProtectionKind::FingerprintJs);
     assert_eq!(fp.category, ProtectionCategory::Fingerprinting);
-    assert!(!fp.is_blocked); // Fingerprinting libraries don't block by themselves
+    assert!(!fp.is_blocked);
     assert!(
         fp.signals
             .iter()
@@ -484,10 +452,6 @@ fn detect_fingerprintjs_library_and_visitor_id() {
     assert!(fp.signals.iter().any(|s| s.name.contains("OpenFPCDN")));
     assert!(fp.signals.iter().any(|s| s.name.contains("visitorId")));
 }
-
-// ---------------------------------------------------------------------------
-// 9. Supplementary CAPTCHAs (reCAPTCHA & hCaptcha)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn detect_recaptcha_and_hcaptcha() {
@@ -518,14 +482,9 @@ fn detect_recaptcha_and_hcaptcha() {
     assert_eq!(hc.category, ProtectionCategory::Captcha);
 }
 
-// ---------------------------------------------------------------------------
-// 10. Multi-Vendor Protection Stack
-// ---------------------------------------------------------------------------
-
 #[test]
 fn detect_multi_vendor_stack() {
     let detector = AntibotDetector::new();
-    // A site with Cloudflare edge + FingerprintJS telemetry + reCAPTCHA fallback
     let html = r#"
         <html>
             <head>
@@ -546,7 +505,6 @@ fn detect_multi_vendor_stack() {
     let results = detector.detect(&page).expect("detection should succeed");
 
     assert_eq!(results.len(), 2);
-    // Blocked (Cloudflare) should sort ahead of non-blocked (FingerprintJS)
     assert_eq!(results[0].provider, BotProtectionKind::Cloudflare);
     assert!(results[0].is_blocked);
     assert_eq!(results[1].provider, BotProtectionKind::FingerprintJs);

@@ -264,6 +264,7 @@ impl Configurable for Tor {
 
     fn describe() -> Metadata {
         use Capability::{Contexts, HostFsRead, HostNet, LaunchNetwork, LaunchPrefs, LaunchProxy};
+        use seleniumbase_rs_plugin::{OptionSpec, OptionType};
         Metadata::new(Category::Privacy)
             .version(env!("CARGO_PKG_VERSION"))
             .summary(
@@ -277,10 +278,27 @@ impl Configurable for Tor {
                 Contexts,
                 HostNet(NetScope::Loopback),
             ])
-            // Read only when a control port is configured with a cookie file;
-            // `metadata()` of a configured plugin names that file.
+            // Declare empty path scope so capability checks enforce explicit control cookie path registration.
             .optional(HostFsRead(PathScope::Declared(Vec::new())))
             .seal(Seals::PROXY | Seals::CONTEXT_PROXY | Seals::WEBRTC)
+            .options([
+                OptionSpec::new("socks", OptionType::String)
+                    .default_value("127.0.0.1:9050")
+                    .description("Loopback address of Tor's SocksPort"),
+                OptionSpec::new("control", OptionType::String)
+                    .description("Loopback address of Tor's ControlPort"),
+                OptionSpec::new("control_auth", OptionType::Object)
+                    .description("ControlPort authentication (cookie_path or password_env)"),
+                OptionSpec::new(
+                    "isolation",
+                    OptionType::Enum(vec!["per-context".into(), "shared".into()]),
+                )
+                .default_value("per-context")
+                .description("Circuit isolation strategy across browser contexts"),
+                OptionSpec::new("require_bootstrapped", OptionType::Bool)
+                    .default_value("true")
+                    .description("Refuse to launch until Tor reports bootstrapped=100%"),
+            ])
     }
 
     fn configure(value: &serde_json::Value) -> Result<Self> {
@@ -334,8 +352,7 @@ impl Plugin for Tor {
         }
         launch.disable_quic = true;
         launch.webrtc_policy = Some(WebRtcPolicy::DisableNonProxiedUdp);
-        // 2 is NetworkPredictionOptions::kDisabled: no preconnect or prefetch
-        // that would start a connection the user did not ask for.
+        // Set 2 (`NetworkPredictionOptions::kDisabled`) to prevent Chromium from opening speculative preconnect/prefetch connections outside Tor.
         launch
             .prefs
             .insert("net.network_prediction_options".to_owned(), json!(2));

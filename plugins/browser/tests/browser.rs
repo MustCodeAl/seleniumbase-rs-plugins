@@ -21,16 +21,19 @@ fn cdp_ctx() -> LaunchContext {
 
 #[test]
 fn one_line_container_and_country_constructors_build_strict_sets() {
-    let a = BrowserSession::container("acct-1").unwrap();
-    let set = PluginSet::strict().with(a).unwrap();
+    let container_plugin = BrowserSession::container("acct-1").unwrap();
+    let set = PluginSet::strict().with(container_plugin).unwrap();
     set.check(&cdp_ctx()).unwrap();
     assert_eq!(set.names(), ["browser"]);
 
-    let b = BrowserSession::for_country("acct-de", "de").unwrap();
-    assert_eq!(b.config().country.as_deref(), Some("DE"));
-    assert_eq!(b.config().effective_locale(), Some("de-DE"));
-    assert_eq!(b.config().effective_timezone(), Some("Europe/Berlin"));
-    assert!(b.config().effective_geolocation().is_some());
+    let country_plugin = BrowserSession::for_country("acct-de", "de").unwrap();
+    assert_eq!(country_plugin.config().country.as_deref(), Some("DE"));
+    assert_eq!(country_plugin.config().effective_locale(), Some("de-DE"));
+    assert_eq!(
+        country_plugin.config().effective_timezone(),
+        Some("Europe/Berlin")
+    );
+    assert!(country_plugin.config().effective_geolocation().is_some());
 }
 
 #[test]
@@ -46,7 +49,6 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
         .build()
         .unwrap();
 
-    // Run 1: navigate, capture cookies + storage + open tabs, and persist on before_close.
     let plugin1 = BrowserSession::new(cfg.clone()).unwrap();
     let mut launch1 = LaunchSettings::default();
     block_on(plugin1.before_launch(&mut launch1)).unwrap();
@@ -89,7 +91,6 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
     let saved_file = dir.path().join("shop-user.json");
     assert!(saved_file.is_file());
 
-    // Run 2: fresh instance restores cookies, storage hydration init script, and open tabs.
     let plugin2 = BrowserSession::new(cfg).unwrap();
     let mut launch2 = LaunchSettings::default();
     block_on(plugin2.before_launch(&mut launch2)).unwrap();
@@ -369,7 +370,6 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
     assert!(disk.starts_with(b"SBRSBRW1"));
     assert!(!disk.windows(14).any(|w| w == b"secret-session"));
 
-    // Wrong or missing encryption key fails closed.
     let no_key = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")
@@ -380,7 +380,6 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
     .unwrap();
     assert!(block_on(no_key.load_profile(&RecordingBrowser::new())).is_err());
 
-    // Restoring with right key restores cookies, fingerprint, and saved referrer policy.
     let loader = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")
@@ -470,4 +469,163 @@ fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
     assert_eq!(saved_paths.len(), 8);
     let plugins = set.into_plugins().unwrap();
     assert_eq!(plugins.len(), 8);
+}
+
+#[test]
+fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs() {
+    use seleniumbase_rs_plugin_browser::TargetBrowser;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = SessionConfig::builder()
+        .session("ff-acct")
+        .session_dir(dir.path())
+        .browser(TargetBrowser::Firefox)
+        .country("DE")
+        .user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:157.0) Gecko/20100101 Firefox/157.0",
+        )
+        .proxy("http://eu.proxy.example:8080")
+        .build()
+        .unwrap();
+
+    let plugin = BrowserSession::new(cfg.clone()).unwrap();
+    let ff_ctx = LaunchContext {
+        engine: Engine::WebDriver,
+        family: BrowserFamily::Firefox,
+        headless: true,
+        connecting: false,
+    };
+    let set = PluginSet::strict().with(plugin).unwrap();
+    set.check_with(&ff_ctx, &HostInfo::webdriver(BrowserFamily::Firefox))
+        .expect("Firefox BrowserSession must pass strict WebDriver host checks");
+
+    let plugin = BrowserSession::new(cfg).unwrap();
+    let mut launch = LaunchSettings::default();
+    block_on(plugin.before_launch(&mut launch)).unwrap();
+    assert!(
+        !launch.args.iter().any(|a| a.starts_with("--lang=")),
+        "Firefox launch must not receive Chromium --lang switch: {:?}",
+        launch.args
+    );
+    assert_eq!(
+        launch.prefs.get("intl.accept_languages"),
+        Some(&json!("de-DE"))
+    );
+    assert_eq!(
+        launch.prefs.get("intl.locale.requested"),
+        Some(&json!("de-DE"))
+    );
+    assert_eq!(
+        launch.prefs.get("general.useragent.override"),
+        Some(&json!(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:157.0) Gecko/20100101 Firefox/157.0"
+        ))
+    );
+    assert_eq!(
+        launch.proxy.as_deref(),
+        Some("http://eu.proxy.example:8080")
+    );
+
+    let ff_browser = RecordingBrowser::of(Engine::WebDriver, BrowserFamily::Firefox);
+    let ff_page = RecordingPage::on(Engine::WebDriver)
+        .at("https://shop.example/ff")
+        .evaluating(
+            "localStorage",
+            json!({
+                "origin": "https://shop.example",
+                "local_storage": { "lang": "de" },
+                "session_storage": {}
+            }),
+        );
+    block_on(plugin.on_browser(&ff_browser)).unwrap();
+    block_on(plugin.on_page_created(&ff_page)).unwrap();
+    assert!(
+        ff_page.calls().iter().any(|c| matches!(
+            c,
+            Call::InitScript(s) if s.contains("de-DE") && s.contains("Firefox/157.0")
+        )),
+        "Firefox WebDriver page should receive identity preload script: {:?}",
+        ff_page.calls()
+    );
+    block_on(plugin.after_navigate(
+        &ff_page,
+        &NavOutcome::new("https://shop.example/ff").status(200),
+    ))
+    .unwrap();
+    let saved = block_on(plugin.save_profile(&ff_browser)).unwrap();
+    assert_eq!(saved.cookies, 0);
+    assert_eq!(saved.storage_origins, 1);
+    assert_eq!(saved.tabs, 1);
+
+    let restored = BrowserSession::for_firefox("ff-acct").unwrap();
+    let _ = restored;
+    let reloaded = BrowserSession::new(
+        SessionConfig::builder()
+            .session("ff-acct")
+            .session_dir(dir.path())
+            .browser(TargetBrowser::Firefox)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(block_on(reloaded.load_profile(&ff_browser)).unwrap());
+    let ff_page2 = RecordingPage::on(Engine::WebDriver);
+    block_on(reloaded.on_page_created(&ff_page2)).unwrap();
+    assert!(
+        ff_page2.calls().iter().any(|c| matches!(
+            c,
+            Call::InitScript(s) if s.contains("localStorage.setItem") && s.contains("lang")
+        )),
+        "Firefox page should restore saved Web Storage via init script"
+    );
+}
+
+#[test]
+fn safari_and_chromium_fork_aliases_configure_cleanly() {
+    use seleniumbase_rs_plugin_browser::TargetBrowser;
+
+    let safari = BrowserSession::for_safari("safari-acct").unwrap();
+    let safari_ctx = LaunchContext {
+        engine: Engine::WebDriver,
+        family: BrowserFamily::Safari,
+        headless: false,
+        connecting: false,
+    };
+    let set = PluginSet::strict().with(safari).unwrap();
+    set.check_with(&safari_ctx, &HostInfo::webdriver(BrowserFamily::Safari))
+        .expect("Safari BrowserSession must pass strict WebDriver host checks");
+
+    let safari_geo = BrowserSession::new(
+        SessionConfig::builder()
+            .browser(TargetBrowser::Safari)
+            .country("US")
+            .proxy("http://proxy.example:8080")
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let mut launch = LaunchSettings::default();
+    block_on(safari_geo.before_launch(&mut launch)).unwrap();
+    assert!(launch.args.is_empty());
+    assert!(launch.prefs.is_empty());
+    assert!(launch.proxy.is_none());
+
+    for alias in ["chrome", "chromium", "edge", "brave", "opera", "vivaldi"] {
+        let configured = BrowserSession::configure(&json!({ "browser": alias })).unwrap();
+        assert_eq!(configured.config().browser, TargetBrowser::Chromium);
+    }
+    assert_eq!(
+        BrowserSession::configure(&json!({ "browser": "firefox" }))
+            .unwrap()
+            .config()
+            .browser,
+        TargetBrowser::Firefox
+    );
+    assert_eq!(
+        BrowserSession::configure(&json!({ "browser": "safari" }))
+            .unwrap()
+            .config()
+            .browser,
+        TargetBrowser::Safari
+    );
 }

@@ -62,7 +62,6 @@ fn options_are_read_with_kebab_case_names() {
     assert_eq!(config.level, Level::Strict);
     assert_eq!(config.webrtc, WebRtcMode::RelayOnly);
     assert!(!config.block_third_party_cookies);
-    // Host names are stored lower case.
     assert_eq!(config.extra_block_hosts, ["tracker.example.com"]);
 }
 
@@ -92,7 +91,6 @@ fn the_options_that_do_nothing_yet_are_refused_when_turned_on() {
         let error = Shield::configure(&json!({ option: true })).unwrap_err();
         assert!(error.is_config(), "{option}: {error:?}");
         assert!(error.to_string().contains(option), "{error}");
-        // Off is the same as not saying it.
         assert_eq!(
             shield(&json!({ option: false })).config(),
             &ShieldConfig::default()
@@ -172,7 +170,6 @@ fn a_strict_set_accepts_every_level_and_webrtc_mode() {
             let options = json!({ "level": level, "webrtc": webrtc });
             let set = PluginSet::strict().with(shield(&options)).unwrap();
             set.check(&context(BrowserFamily::Chromium)).unwrap();
-            // The set verifies every change against the capabilities the plugin declares.
             let mut launch = LaunchSettings::default();
             block_on(set.before_launch(&mut launch)).unwrap_or_else(|e| panic!("{options}: {e}"));
         }
@@ -196,7 +193,6 @@ fn the_registry_builds_it_by_name() {
 
 #[test]
 fn a_pooled_browser_gets_its_own_instance() {
-    // That the fresh instance starts with no origins is a unit test in `src/lib.rs`.
     let shield = shield(&Value::Null);
     let set = PluginSet::strict().with(shield).unwrap();
     assert_eq!(set.for_launch().names(), ["shield"]);
@@ -270,11 +266,9 @@ fn basic_sets_switches_features_prefs_and_the_webrtc_policy_but_no_host_rules() 
     ] {
         assert_eq!(launch.prefs[key], json!(false), "{key}");
     }
-    // 1 is CookieControlsMode::kBlockThirdParty.
     assert_eq!(launch.prefs["profile.cookie_controls_mode"], json!(1));
-    // Basic sets no Safe Browsing preference or rule (what Chromium's own
-    // `--disable-background-networking` does to it is not verified), and it does not set the
-    // proxy or headless mode.
+    // Basic leaves Safe Browsing unset because Chromium's own `--disable-background-networking`
+    // interaction with it is unverified.
     assert!(!launch.prefs.contains_key("safebrowsing.enabled"));
     assert_eq!(launch.proxy, None);
     assert!(!launch.headless);
@@ -288,14 +282,12 @@ fn strict_adds_one_resolver_rule_per_browser_host() {
         .map(|h| format!("MAP {h} ^NOTFOUND"))
         .collect();
     assert_eq!(launch.host_resolver_rules, expected);
-    // Safe Browsing is not blocked by a level.
     assert!(
         launch
             .host_resolver_rules
             .iter()
             .all(|r| !r.contains("safebrowsing"))
     );
-    // The rules go through the structured field; the plugin never writes the raw switch.
     assert!(
         launch
             .args
@@ -351,7 +343,6 @@ fn it_keeps_what_other_plugins_set() {
         .insert("intl.accept_languages".into(), json!("de"));
     block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap();
     assert!(launch.args.contains(&"--lang=de".to_owned()));
-    // A switch that was already there is not added twice.
     assert_eq!(
         launch
             .args
@@ -363,7 +354,6 @@ fn it_keeps_what_other_plugins_set() {
     assert_eq!(launch.disable_features[0], "Translate");
     assert_eq!(launch.prefs["intl.accept_languages"], json!("de"));
 
-    // Running twice adds nothing new.
     let once = launch.clone();
     block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap();
     assert_eq!(launch, once);
@@ -375,7 +365,6 @@ fn a_persistent_profile_is_refused() {
     launch.set_profile(ProfileView::Persistent("/tmp/my-profile".into()));
     let error = block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap_err();
     assert!(error.to_string().contains("persistent profile"), "{error}");
-    // It refused before it changed anything.
     assert_eq!(launch.args, Vec::<String>::new());
 
     let set = PluginSet::strict().with(shield(&Value::Null)).unwrap();
@@ -503,7 +492,6 @@ fn origins_are_remembered_without_paths_or_credentials() {
             "https://example.com:8443",
         ]
     );
-    // Taking them empties the list.
     assert!(shield.take_origins().is_empty());
 }
 
@@ -517,7 +505,6 @@ fn an_origin_has_one_spelling_whatever_the_default_port() {
         "http://example.com:80/x",
         "http://example.com/",
         "http://example.com:8080/",
-        // An empty port is the default port.
         "https://example.com:/",
     ] {
         shield.remember_origin(url);
@@ -540,6 +527,5 @@ fn the_origin_list_is_bounded() {
     }
     assert!(shield.dropped_origins() >= 5_000 - 1_024);
     assert!(shield.take_origins().len() <= 1_024);
-    // Taking the origins starts the count again.
     assert_eq!(shield.dropped_origins(), 0);
 }

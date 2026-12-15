@@ -104,7 +104,7 @@ fn detect_block_indicators(
     signals: &[DetectionSignal],
     is_blocked: &mut bool,
 ) {
-    // Kasada returns HTTP 429 or 403 when issuing an active challenge/block.
+    // Treat HTTP 429/403 as blocked because Kasada responds with those codes for active challenges.
     let has_block_status = matches!(
         ctx.status_code,
         Some(HTTP_STATUS_TOO_MANY_REQUESTS | HTTP_STATUS_FORBIDDEN)

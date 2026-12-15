@@ -51,7 +51,6 @@ fn the_name_reaches_tor_unresolved_with_the_isolation_credentials() {
             read_n(&mut client, 10).await,
             [5, 0, 0, 1, 0, 0, 0, 0, 0, 0]
         );
-        // The tunnel carries bytes both ways.
         client.write_all(b"ping").await.unwrap();
         assert_eq!(read_n(&mut client, 4).await, b"ping");
 
@@ -317,7 +316,6 @@ fn garbage_and_truncated_handshakes_never_stop_the_forwarder_or_leak_connections
         })
         .await;
 
-        // Still serving.
         let mut client = open(forwarder.local_addr()).await;
         client
             .write_all(&request_name("ok.example", 80))
@@ -343,7 +341,6 @@ fn a_connection_that_does_not_finish_its_handshake_is_closed() {
         expect_closed(&mut silent).await;
         assert!(started.elapsed() < Duration::from_secs(3));
 
-        // Greeting sent, request never: the same limit applies.
         let mut stalled = open(forwarder.local_addr()).await;
         expect_closed(&mut stalled).await;
         wait_for("the connections to be released", || {
@@ -381,7 +378,6 @@ fn a_connection_over_the_limit_is_closed_at_once_and_a_freed_slot_is_reused() {
         expect_closed(&mut ninth).await;
         assert_eq!(forwarder.active_connections(), 8);
 
-        // The held connections still work.
         held[0].write_all(&[5, 1, 0]).await.unwrap();
         assert_eq!(read_n(&mut held[0], 2).await, [5, 0]);
 

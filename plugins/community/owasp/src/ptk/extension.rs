@@ -120,7 +120,6 @@ impl PtkExtensionConfig {
                     reason: "expected an unpacked directory, found a file".to_owned(),
                 });
             }
-            // Support PTK artifact root containing a `chromium-unpacked` folder.
             if !real.join("manifest.json").is_file()
                 && real.join("chromium-unpacked/manifest.json").is_file()
             {
@@ -313,7 +312,7 @@ fn validate_mv3_manifest(dir: &Path) -> Result<PtkManifestInfo> {
         path: manifest_path.clone(),
         source,
     })?;
-    // Strip UTF-8 BOM produced by some Windows/JSON editors.
+    // Strip UTF-8 BOM because some Windows JSON editors emit it and serde_json rejects leading BOMs.
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     let value: Value = serde_json::from_slice(text).map_err(|source| OwaspError::Json {
         context: format!("parsing {}", manifest_path.display()),

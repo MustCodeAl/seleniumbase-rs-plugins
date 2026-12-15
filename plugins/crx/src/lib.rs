@@ -36,7 +36,7 @@ use std::time::Duration;
 use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin::{
     BrowserHandle, Budgets, Capability, Category, Configurable, LaunchSettings, Metadata,
-    PathScope, Plugin, PluginError, Requirements, Result, async_trait,
+    OptionSpec, OptionType, PathScope, Plugin, PluginError, Requirements, Result, async_trait,
 };
 use tempfile::TempDir;
 
@@ -125,6 +125,26 @@ impl Configurable for CrxExtensions {
             .capability(Capability::LaunchExtensions)
             .optional(Capability::HostFsWrite(PathScope::Temp))
             .optional(Capability::Clock)
+            .options([
+                OptionSpec::new("files", OptionType::StringList)
+                    .default_value("[]")
+                    .description("Legacy alias for .crx/.zip archive paths"),
+                OptionSpec::new("extension_zip", OptionType::StringList)
+                    .default_value("[]")
+                    .description("Packed .crx and .zip extension archives"),
+                OptionSpec::new("extension_dir", OptionType::StringList)
+                    .default_value("[]")
+                    .description("Unpacked Manifest V3 extension folders"),
+                OptionSpec::new("wait_for_workers", OptionType::Bool)
+                    .default_value("false")
+                    .description("Wait in on_browser until extension service workers are running"),
+                OptionSpec::new("worker_timeout_secs", OptionType::Integer)
+                    .default_value("10")
+                    .description("Timeout in seconds (1..=30) for wait_for_workers"),
+                OptionSpec::new("require_manifest_v3", OptionType::Bool)
+                    .default_value("true")
+                    .description("Enforce manifest_version == 3 on every loaded extension"),
+            ])
     }
 
     /// Options: `files`, `extension_zip`, `extension_dir`, `wait_for_workers`,

@@ -148,12 +148,13 @@ impl OwaspConfig {
 
     /// Validates configuration invariants before building [`OwaspPlugin`].
     pub(crate) fn check(&self) -> PluginResult<()> {
-        if !(1..=100_000).contains(&self.max_observed_responses) {
+        const MAX_CONFIG_LIMIT: usize = 100_000;
+        if !(1..=MAX_CONFIG_LIMIT).contains(&self.max_observed_responses) {
             return Err(PluginError::Config(
                 "owasp: `max_observed_responses` must be 1 to 100000".to_owned(),
             ));
         }
-        if !(1..=100_000).contains(&self.max_findings) {
+        if !(1..=MAX_CONFIG_LIMIT).contains(&self.max_findings) {
             return Err(PluginError::Config(
                 "owasp: `max_findings` must be 1 to 100000".to_owned(),
             ));
@@ -338,9 +339,9 @@ impl AuditSession {
             .clone();
         let ctx = CookieAuditContext::from_url(url.as_deref());
         let mut findings = Vec::new();
-        for (k, v) in headers {
-            if k.eq_ignore_ascii_case("set-cookie") {
-                for line in v.lines() {
+        for (header_name, header_val) in headers {
+            if header_name.eq_ignore_ascii_case("set-cookie") {
+                for line in header_val.lines() {
                     if !line.trim().is_empty() {
                         findings.extend(audit_set_cookie(line, &ctx));
                     }

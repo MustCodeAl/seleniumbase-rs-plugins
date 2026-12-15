@@ -74,7 +74,7 @@ impl<'a> TaskContext<'a> {
 
 impl fmt::Debug for TaskContext<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The input can hold a password or a cookie, and the handles are trait objects.
+        // Omit `input` and handles because input may contain secrets and handles are trait objects.
         f.debug_struct("TaskContext")
             .field("plugins", &self.plugins.names())
             .finish_non_exhaustive()

@@ -72,7 +72,7 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
     let mut tally = Tally::default();
     let mut pending = Vec::with_capacity(jobs.len());
     for (index, job) in jobs.iter().enumerate() {
-        // Validate any `run_at` schedule upfront before launching browser contexts.
+        // Validate `run_at` schedules upfront so invalid jobs fail before launching any browser context.
         let _ = RunAt::from_job(job)?;
         let key = job::job_key(&config.runner, job);
         if resume.as_ref().is_some_and(|log| log.is_done(&key)) {
@@ -109,7 +109,7 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
         let done = run
             .chunk(&*context, number, chunk, &mut resume, &mut tally)
             .await;
-        // The context is ours: close it, and its tabs, whatever happened.
+        // Dispose the context unconditionally because this run owns it even if the chunk fails.
         let _ = context.dispose().await;
         done?;
     }
@@ -212,7 +212,7 @@ impl Run<'_, '_> {
             if !done.is_ok() {
                 continue;
             }
-            // After the line: a crash in between runs the job again.
+            // Record resume progress only after the sink line so a crash in between retries the job.
             if let (Some(log), Ok(at)) = (
                 resume.as_mut(),
                 chunk.binary_search_by_key(&done.index, |pending| pending.index),
@@ -256,8 +256,10 @@ impl Run<'_, '_> {
             }
             let error = match self.attempt(context, pending.job).await {
                 Ok(result) => {
+                    const HTTP_TOO_MANY_REQUESTS: u64 = 429;
                     if let (Some(queue), Some(host)) = (&self.host_queue, host.as_deref())
-                        && result.get("status").and_then(Value::as_u64) == Some(429)
+                        && result.get("status").and_then(Value::as_u64)
+                            == Some(HTTP_TOO_MANY_REQUESTS)
                         && attempts <= u32::from(self.config.retries)
                     {
                         let retry_after = retry_after_from_value(&result);
@@ -271,7 +273,8 @@ impl Run<'_, '_> {
             match job::next_step(&error) {
                 Next::Abort => return Err(error),
                 Next::Retry if attempts <= u32::from(self.config.retries) => {
-                    let entropy = (pending.index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    const SPLITMIX64_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+                    let entropy = (pending.index as u64).wrapping_mul(SPLITMIX64_GAMMA);
                     self.cx
                         .clock
                         .sleep(self.config.backoff_with_jitter(attempts, entropy))
@@ -303,7 +306,7 @@ impl Run<'_, '_> {
             .clock
             .timeout(self.config.job_timeout(), self.work(&*page, job))
             .await;
-        // The tab is ours: close it whatever happened.
+        // Close the tab unconditionally because this attempt owns it even on error or timeout.
         let _ = page.close().await;
         timed.and_then(|inner| inner)
     }

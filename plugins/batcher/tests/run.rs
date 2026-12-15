@@ -23,8 +23,6 @@ fn config_error(result: Result<Value, PluginError>) -> String {
     }
 }
 
-// ---- concurrency, chunks, order ------------------------------------------------
-
 #[test]
 fn ten_jobs_at_concurrency_two_write_ten_records_and_never_hold_more_than_two_tabs() {
     let worker = Worker::new("worker", Mode::Echo);
@@ -110,8 +108,6 @@ fn a_chunk_is_a_context_of_its_own_and_chunks_run_one_after_the_other() {
     let sizes: Vec<usize> = contexts.iter().map(|c| c.pages().len()).collect();
     assert_eq!(sizes, [3, 3, 1]);
     assert!(contexts.iter().all(|c| c.disposed()));
-    // A context is made with no proxy of its own: privacy plugins set theirs
-    // in `before_context`.
     let made = rig
         .browser
         .calls()
@@ -142,8 +138,6 @@ fn records_come_in_the_order_the_jobs_finish_unless_ordered_asks_for_the_input_o
         assert_eq!(indexes(&rig.sink.lines()), expected, "ordered = {ordered}");
     }
 }
-
-// ---- retries, denials, limits ------------------------------------------------------
 
 #[test]
 fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
@@ -176,7 +170,6 @@ fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
             assert!(line["outcome"].get("denied").is_none());
             assert_eq!(summary["failed"], 1);
         }
-        // Every try had a tab of its own, and every tab was closed.
         assert_eq!(rig.browser.pages_made(), attempts as usize);
         assert_eq!(rig.browser.live_pages(), 0);
     }
@@ -349,7 +342,6 @@ fn a_run_with_more_jobs_than_max_jobs_or_a_bad_input_opens_no_context() {
         assert_eq!(rig.browser.contexts_made(), 0);
         assert!(rig.sink.lines().is_empty());
     }
-    // Exactly max_jobs is fine.
     Rig::new().run(&set, &jobs(3, 0)).unwrap();
 }
 
@@ -372,8 +364,6 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
     let error = plain.run(&set, &jobs(1, 0)).unwrap_err();
     assert!(matches!(error, PluginError::NotSupported(_)), "{error:?}");
 }
-
-// ---- runners -------------------------------------------------------------------------
 
 #[test]
 fn the_open_runner_opens_each_address_and_records_its_title_and_url() {
@@ -438,7 +428,6 @@ fn a_runner_by_name_is_found_in_the_set_or_the_run_does_not_start() {
 #[test]
 fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only() {
     let worker = Worker::new("worker", Mode::Evaluate);
-    // With everything the worker declares the job runs.
     let set = set_with(json!({ "runner": "worker" }), &[&worker]);
     let rig = Rig::new();
     rig.run(&set, &jobs(1, 0)).unwrap();
@@ -447,7 +436,6 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
         json!({ "value": null })
     );
 
-    // Without `page.evaluate` its tab refuses the script, and the run stops.
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::PageNavigate);
     let set = PluginSet::strict()
@@ -478,8 +466,6 @@ fn the_fetcher_is_reached_by_name_and_its_tab_visits_the_site_first() {
     let rig = Rig::new();
     let input = json!({ "jobs": [{ "url": "https://a.test/api/1" }] });
     let summary = rig.run(&set, &input).unwrap();
-    // The fake tab has no page to answer the fetch: the fetcher's own error
-    // comes back as the record.
     assert_eq!(summary["failed"], 1);
     let error = rig.sink.lines()[0]["outcome"]["error"]
         .as_str()
@@ -498,7 +484,6 @@ fn the_fetcher_is_reached_by_name_and_its_tab_visits_the_site_first() {
 #[test]
 fn warm_up_visits_the_site_of_a_job_when_asked_and_not_otherwise() {
     let cases = [
-        // (options, expected navigations)
         (json!({ "runner": "worker" }), vec![]),
         (
             json!({ "runner": "worker", "warm_up": true }),
@@ -525,7 +510,6 @@ fn warm_up_visits_the_site_of_a_job_when_asked_and_not_otherwise() {
             .collect();
         assert_eq!(navigations, expected, "{options}");
     }
-    // A job whose address cannot be visited fails that job, not the run.
     let worker = Worker::new("worker", Mode::Echo);
     let set = set_with(json!({ "runner": "worker", "warm_up": true }), &[&worker]);
     let rig = Rig::new();
@@ -647,11 +631,11 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
     #[async_trait]
     impl JobRunner for RateLimitOnceRunner {
         async fn run_job(&self, _page: &dyn PageHandle, job: &Value) -> Result<Value, PluginError> {
-            let n = self.calls.fetch_add(1, Ordering::SeqCst);
-            if n == 0
+            let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+            if call_index == 0
                 && job["url"]
                     .as_str()
-                    .is_some_and(|u| u.contains("shop.example"))
+                    .is_some_and(|url| url.contains("shop.example"))
             {
                 Ok(json!({
                     "status": 429,

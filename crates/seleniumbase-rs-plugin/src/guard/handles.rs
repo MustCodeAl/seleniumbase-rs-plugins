@@ -236,8 +236,7 @@ impl<H: PageHandle + ?Sized> PageHandle for Guarded<'_, H> {
         match self.rules.vet_send(method, &params)? {
             Vet::Forward => self.inner.send(method, params).await,
             Vet::BlockUrls(patterns) => match self.inner.block_urls(&patterns).await {
-                // A tab that keeps no list per plugin: send the command, as
-                // before the guard.
+                // Fall back to direct send because this tab does not track per-plugin block lists.
                 Err(PluginError::NotSupported(_)) => self.inner.send(method, params).await,
                 other => other.map(|()| json!({})),
             },

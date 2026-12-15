@@ -99,10 +99,11 @@ impl Report {
             sections.push(format!("{heading}\n{}", unreached.join("\n")));
         }
         if self.no_console_errors && self.js_errors_total > 0 {
+            const MAX_REPORTED_JS_ERRORS: usize = 10;
             let mut lines: Vec<String> = self
                 .js_errors
                 .iter()
-                .take(10)
+                .take(MAX_REPORTED_JS_ERRORS)
                 .map(|e| match &e.page {
                     Some(page) => format!("{page}: {}", e.message),
                     None => e.message.clone(),
@@ -126,8 +127,8 @@ impl Report {
         }
 
         if sections.is_empty() {
-            let s = if self.pages == 1 { "" } else { "s" };
-            return format!("Crawled {} page{s}: no broken links", self.pages);
+            let plural = if self.pages == 1 { "" } else { "s" };
+            return format!("Crawled {} page{plural}: no broken links", self.pages);
         }
         sections.join("\n")
     }

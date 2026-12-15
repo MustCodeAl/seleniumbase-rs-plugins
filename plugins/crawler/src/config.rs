@@ -252,8 +252,9 @@ pub(crate) fn check_address(option: &str, url: &str) -> Result<()> {
 
 /// A host is a name or an address without scheme, port or path.
 fn check_host(host: &str) -> Result<()> {
+    const MAX_DNS_HOST_LEN: usize = 253;
     let ok = !host.is_empty()
-        && host.len() <= 253
+        && host.len() <= MAX_DNS_HOST_LEN
         && host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));

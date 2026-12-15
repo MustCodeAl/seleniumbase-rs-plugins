@@ -208,11 +208,13 @@ pub(crate) fn origin(url: &str) -> Result<String> {
     if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(bad("has a space or control character"));
     }
+    const HTTPS_SCHEME: &str = "https://";
+    const HTTP_SCHEME: &str = "http://";
     let lower = url.to_ascii_lowercase();
-    let scheme_len = if lower.starts_with("https://") {
-        8
-    } else if lower.starts_with("http://") {
-        7
+    let scheme_len = if lower.starts_with(HTTPS_SCHEME) {
+        HTTPS_SCHEME.len()
+    } else if lower.starts_with(HTTP_SCHEME) {
+        HTTP_SCHEME.len()
     } else {
         return Err(bad("is not an http or https address"));
     };

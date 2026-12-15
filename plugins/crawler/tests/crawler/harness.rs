@@ -12,8 +12,6 @@ use seleniumbase_rs_plugin_crawler::Crawler;
 use seleniumbase_rs_plugin_testing::{ManualTimer, VecSink, block_on};
 use serde_json::{Value, json};
 
-// ---- the fake site ---------------------------------------------------------
-
 #[derive(Clone, Default)]
 pub struct SitePage {
     pub status: Option<u16>,
@@ -175,8 +173,6 @@ impl BrowserHandle for Browser {
         Ok(Value::Null)
     }
 }
-
-// ---- the harness -----------------------------------------------------------
 
 pub struct Harness {
     pub set: PluginSet,

@@ -289,9 +289,10 @@ impl Fetcher {
             html_str
         };
 
+        const SYNTHETIC_STATUS_OK: u16 = 200;
         let mut out = serde_json::Map::new();
         out.insert("url".to_owned(), json!(job.url));
-        out.insert("status".to_owned(), json!(200));
+        out.insert("status".to_owned(), json!(SYNTHETIC_STATUS_OK));
         out.insert("mime".to_owned(), json!("text/html"));
         out.insert("text".to_owned(), json!(text));
         out.insert("truncated".to_owned(), json!(truncated));
@@ -467,7 +468,7 @@ impl Task for Fetcher {
                 break;
             }
         }
-        // The tab is ours: close it whatever happened.
+        // Close the tab unconditionally because this task owns it even if fetching fails.
         let _ = page.close().await;
         outcome?;
         Ok(json!({

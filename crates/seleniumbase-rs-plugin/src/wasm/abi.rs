@@ -375,7 +375,6 @@ mod tests {
         ] {
             assert!(!is_host(bad), "{bad:?}");
         }
-        // The longest host: 253 bytes in labels of at most 63.
         let longest = [
             &"a".repeat(63),
             &"b".repeat(63),
@@ -434,7 +433,6 @@ mod tests {
                 "{flag}"
             );
         }
-        // Similar but different switches pass.
         assert!(check_switch("--no-sandbox-for-fun").is_ok());
         assert!(check_switch("--disable-gpu").is_ok());
     }

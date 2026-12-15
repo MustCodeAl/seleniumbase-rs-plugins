@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 
 use crate::harness::{Harness, Site, SitePage, config, shop, urls};
 
-// ---- options ---------------------------------------------------------------
-
 fn config_error(config: Value) -> String {
     match Crawler::configure(&config) {
         Err(ref error) if error.is_config() => {
@@ -172,15 +170,13 @@ fn a_state_file_adds_its_own_file_access_and_nothing_wider() {
     );
 }
 
-// ---- the crawl -------------------------------------------------------------
-
 #[test]
 fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
-    let h = Harness::new(config(&["https://a.test/"], json!({})), shop());
-    let summary = h.go(&json!({})).unwrap();
+    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    let summary = harness.go(&json!({})).unwrap();
 
     assert_eq!(
-        h.navigated(),
+        harness.navigated(),
         urls(&[
             "/",
             "/about",
@@ -206,7 +202,7 @@ fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
         "Broken link detected:\nhttps://a.test/missing"
     );
 
-    let lines = h.lines();
+    let lines = harness.lines();
     assert_eq!(lines.len(), 8);
     assert_eq!(
         lines[0],
@@ -220,32 +216,40 @@ fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
     assert_eq!(lines[3]["from"], "https://a.test/");
     assert_eq!(lines[7]["depth"], 3);
     assert_eq!(lines[7]["index"], 7);
-    assert!(h.browser.site.lock().closed, "the tab is closed at the end");
-    assert_eq!(h.browser.site.lock().opened, 1, "one tab for the crawl");
+    assert!(
+        harness.browser.site.lock().closed,
+        "the tab is closed at the end"
+    );
+    assert_eq!(
+        harness.browser.site.lock().opened,
+        1,
+        "one tab for the crawl"
+    );
 }
 
 #[test]
 fn a_link_outside_the_scope_is_never_navigated() {
-    let h = Harness::new(config(&["https://a.test/"], json!({})), shop());
-    h.go(&json!({})).unwrap();
+    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    harness.go(&json!({})).unwrap();
     assert!(
-        h.navigated()
+        harness
+            .navigated()
             .iter()
             .all(|u| u.starts_with("https://a.test/")),
         "{:?}",
-        h.navigated()
+        harness.navigated()
     );
 }
 
 #[test]
 fn max_depth_stops_the_crawl_a_level_early() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({ "max_depth": 1 })),
         shop(),
     );
-    let summary = h.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).unwrap();
     assert_eq!(
-        h.navigated(),
+        harness.navigated(),
         urls(&["/", "/about", "/products", "/missing"])
     );
     assert_eq!(summary["pages"], 4);
@@ -261,12 +265,12 @@ fn max_depth_stops_the_crawl_a_level_early() {
 
 #[test]
 fn max_pages_stops_the_crawl_and_says_so() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({ "max_pages": 3 })),
         shop(),
     );
-    let summary = h.go(&json!({})).unwrap();
-    assert_eq!(h.navigated(), urls(&["/", "/about", "/products"]));
+    let summary = harness.go(&json!({})).unwrap();
+    assert_eq!(harness.navigated(), urls(&["/", "/about", "/products"]));
     assert_eq!(summary["pages"], 3);
     assert_eq!(summary["truncated"], true);
 }
@@ -355,12 +359,12 @@ fn the_scope_decides_which_hosts_are_visited() {
             ],
         ),
     ] {
-        let h = Harness::new(
+        let harness = Harness::new(
             config(&["https://a.test/"], json!({ "scope": scope })),
             scope_site(),
         );
-        h.go(&json!({})).unwrap();
-        assert_eq!(h.navigated(), want, "{scope}");
+        harness.go(&json!({})).unwrap();
+        assert_eq!(harness.navigated(), want, "{scope}");
     }
 }
 
@@ -380,19 +384,18 @@ fn spellings_of_one_address_are_visited_once() {
             ],
         )
         .page("https://a.test/about", 200, "About", &[]);
-    let h = Harness::new(config(&["https://a.test/"], json!({})), site);
-    let summary = h.go(&json!({})).unwrap();
-    assert_eq!(h.navigated(), urls(&["/", "/about"]));
+    let harness = Harness::new(config(&["https://a.test/"], json!({})), site);
+    let summary = harness.go(&json!({})).unwrap();
+    assert_eq!(harness.navigated(), urls(&["/", "/about"]));
     assert_eq!(summary["edges"], 1);
 }
 
 #[test]
 fn the_start_addresses_come_from_the_input_or_the_options() {
-    let h = Harness::new(config(&["https://a.test/about"], json!({})), shop());
-    h.go(&json!({})).unwrap();
-    assert_eq!(h.navigated()[0], "https://a.test/about");
+    let harness = Harness::new(config(&["https://a.test/about"], json!({})), shop());
+    harness.go(&json!({})).unwrap();
+    assert_eq!(harness.navigated()[0], "https://a.test/about");
 
-    // The input wins; several start addresses are all crawled, once.
     let input = Harness::new(config(&["https://a.test/about"], json!({})), shop());
     input
         .go(&json!({ "start": ["https://A.test/products/2", "https://a.test/products/2#x"] }))
@@ -407,7 +410,7 @@ fn a_bad_input_is_an_error_before_a_tab_is_opened() {
         config(&[], json!({ "scope": { "hosts": ["a.test"] } })),
         shop(),
     );
-    for (h, input, want) in [
+    for (harness, input, want) in [
         (&nothing, json!({}), "give `start` addresses"),
         (&nothing, Value::Null, "give `start` addresses"),
         (
@@ -427,30 +430,29 @@ fn a_bad_input_is_an_error_before_a_tab_is_opened() {
             "the start address `https://other.test/` is outside the crawl scope",
         ),
     ] {
-        let error = h.go(&input).unwrap_err();
+        let error = harness.go(&input).unwrap_err();
         assert!(
             error.is_config() && error.to_string().contains(want),
             "{input}: {error}"
         );
-        assert_eq!(h.browser.site.lock().opened, 0);
+        assert_eq!(harness.browser.site.lock().opened, 0);
     }
 }
 
 #[test]
 fn a_page_that_cannot_be_opened_is_broken_like_a_404_in_python() {
-    let h = Harness::new(
+    let harness = Harness::new(
         config(&["https://a.test/"], json!({})),
         shop().failing("https://a.test/about"),
     );
-    let summary = h.go(&json!({})).unwrap();
-    let line = &h.lines()[1];
+    let summary = harness.go(&json!({})).unwrap();
+    let line = &harness.lines()[1];
     assert_eq!(line["url"], "https://a.test/about");
     assert_eq!(line["error"], "net::ERR_NAME_NOT_RESOLVED");
     assert!(line.get("status").is_none());
     assert!(summary["broken"].as_array().unwrap().contains(
         &json!({ "url": "https://a.test/about", "from": "https://a.test/", "status": 404 })
     ));
-    // The crawl went on.
     assert_eq!(summary["pages"], 8);
 }
 
@@ -513,17 +515,16 @@ fn redirects_in_scope_are_followed_once_and_redirects_out_are_not_followed_at_al
         )
         .page("https://a.test/leaf", 200, "Leaf", &[])
         .page("https://a.test/after", 200, "After", &[]);
-    let h = Harness::new(
+    let harness = Harness::new(
         config(
             &["https://a.test/"],
             json!({ "expect": { "must_reach": ["https://a.test/new"] } }),
         ),
         site,
     );
-    let summary = h.go(&json!({})).unwrap();
-    // /new is queued from the home page but /old already ended up on it.
-    assert_eq!(h.navigated(), urls(&["/", "/go", "/old", "/leaf"]));
-    let lines = h.lines();
+    let summary = harness.go(&json!({})).unwrap();
+    assert_eq!(harness.navigated(), urls(&["/", "/go", "/old", "/leaf"]));
+    let lines = harness.lines();
     assert_eq!(lines[1]["final_url"], "https://other.test/landing");
     assert_eq!(
         lines[1]["error"],

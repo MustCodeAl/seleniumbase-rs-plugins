@@ -268,7 +268,7 @@ fn render_table(table: &ElementRef, out: &mut String) {
 
             if !cells.is_empty() {
                 if !has_header {
-                    // Markdown tables require a header row even when the HTML table omits `<th>`.
+                    // Synthesize a header row because Markdown tables require one even when HTML omits `<th>`.
                     out.push('|');
                     for (idx, _) in cells.iter().enumerate() {
                         out.push_str(&format!(" Col {} |", idx + 1));

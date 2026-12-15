@@ -281,7 +281,6 @@ fn explore_page_dispatches_cdp_mouse_wheel_key_events_and_traverses_same_origin_
     assert!(!report.steps.is_empty());
     assert!(report.steps.len() <= 10);
 
-    // Verify unsafe selectors were never targeted, while benign search input and pricing link were.
     assert!(report.target_selectors.contains(&"#search-docs".to_owned()));
     assert!(report.target_selectors.contains(&"#nav-pricing".to_owned()));
     assert!(
@@ -300,7 +299,6 @@ fn explore_page_dispatches_cdp_mouse_wheel_key_events_and_traverses_same_origin_
             .contains(&"https://external.other.org/post".to_owned())
     );
 
-    // Verify reconstructed typed text matches the configured benign sample even if typos occurred.
     assert_eq!(
         reconstruct_field_texts(&report.sample.events),
         vec!["getting started".to_owned()]
@@ -316,7 +314,6 @@ fn explore_page_dispatches_cdp_mouse_wheel_key_events_and_traverses_same_origin_
     assert_eq!(report.sample.action_path, report.action_path);
     assert_eq!(report.sample.target_selectors, report.target_selectors);
 
-    // Verify real CDP Input.dispatchMouseEvent (move, press, release, wheel) and Input.dispatchKeyEvent calls.
     let calls = page.calls();
     let mut saw_mouse_move = false;
     let mut saw_mouse_press = false;
@@ -386,7 +383,6 @@ fn explore_page_falls_back_cleanly_on_webdriver_non_cdp_pages() {
             .any(|s| s.target_role == Some(ElementRole::TextInput))
     );
 
-    // No CDP Send calls should be emitted on a WebDriver page; JS evaluate fallbacks are used instead.
     assert!(
         !page.calls().iter().any(|c| matches!(c, Call::Send(_, _))),
         "unexpected CDP calls on WebDriver handle: {:?}",
@@ -449,7 +445,6 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
     assert!(!live_sample.action_path.is_empty());
     assert!(!live_sample.target_selectors.is_empty());
 
-    // Capability enforcement: withholding cdp:Input rejects live CDP dispatch while still closing the tab.
     let page2 = RecordingPage::new()
         .at("about:blank")
         .evaluating("__sbrs_discover_site_elements__", home_dom_snapshot());

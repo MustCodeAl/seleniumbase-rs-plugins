@@ -44,7 +44,8 @@ impl std::error::Error for CrxError {}
 pub fn archive(crx: &[u8]) -> std::result::Result<&[u8], CrxError> {
     let word = |at: usize| -> std::result::Result<usize, CrxError> {
         crx.get(at..at + CRX_WORD_BYTES)
-            .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(|word: [u8; 4]| u32::from_le_bytes(word) as usize)
             .ok_or_else(|| CrxError::NotCrx("the header is cut short".into()))
     };
     if crx.get(..CRX_MAGIC.len()) != Some(CRX_MAGIC) {

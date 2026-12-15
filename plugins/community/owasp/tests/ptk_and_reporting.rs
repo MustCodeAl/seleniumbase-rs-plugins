@@ -85,7 +85,6 @@ fn ptk_extension_config_validates_mv3_unpacked_and_chromium_unpacked_layout() {
     )
     .unwrap();
 
-    // Point at the artifact root containing `chromium-unpacked`
     let cfg = PtkExtensionConfig::new()
         .extension_dir(tmp.path())
         .require_ptk_manifest(true);
@@ -231,13 +230,11 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
         vec!["WSTG-CONF-07".to_owned(), "WSTG-SESS-10".to_owned()]
     );
 
-    // Markdown output
     let md = report.to_markdown();
     assert!(md.contains("# OWASP Passive Security Audit Report"));
     assert!(md.contains("OWASP-JWT-ALG-NONE"));
     assert!(md.contains("WSTG-SESS-10"));
 
-    // Bidirectional PTK round-trip
     let ptk_json = report.to_ptk_json_pretty().unwrap();
     let imported = PtkScanResult::from_json_str(&ptk_json).unwrap();
     assert_eq!(imported.scan_mode, "passive");
@@ -249,7 +246,6 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
     assert_eq!(roundtrip_findings[0].cwe, Some(347));
     assert_eq!(roundtrip_findings[0].wstg.as_deref(), Some("WSTG-SESS-10"));
 
-    // Import upstream camelCase PTK export envelope
     let upstream = r#"{
         "target": "https://portal.example.org",
         "scanEngine": "sast_passive",
@@ -279,7 +275,6 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
     );
     assert_eq!(parsed_upstream.findings[0].cwe.as_deref(), Some("CWE-79"));
 
-    // Parse window.PTK_AGENT bridge payload
     let bridge_json = serde_json::json!({
         "scanStatus": { "ok": true, "sessionId": "sess-1", "status": "completed" },
         "findingsResponse": {
@@ -310,7 +305,6 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
     assert_eq!(agent.findings.len(), 1);
     assert_eq!(agent.findings[0].id, "ptk-passive-1");
 
-    // SARIF v2.1.0 schema verification
     let sarif = report.to_sarif();
     assert_eq!(sarif["$schema"], SARIF_SCHEMA_URL);
     assert_eq!(sarif["version"], "2.1.0");

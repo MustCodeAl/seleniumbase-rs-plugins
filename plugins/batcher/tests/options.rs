@@ -144,7 +144,6 @@ fn a_named_runner_becomes_a_dependency() {
     let plugin = Batcher::configure(&json!({ "runner": "fetcher" })).unwrap();
     let meta = plugin.metadata();
     assert_eq!(meta.requires, ["fetcher"]);
-    // A set without the runner refuses to start.
     let set = PluginSet::strict().with(plugin).unwrap();
     let error = set.check(&cdp()).unwrap_err();
     assert!(
@@ -164,7 +163,6 @@ fn a_resume_file_is_declared_as_a_file_the_plugin_reads_and_writes() {
             .covers(&Capability::HostFsRead(scope.clone()))
     );
     assert!(meta.capabilities.covers(&Capability::HostFsWrite(scope)));
-    // Without the option the plugin touches no file.
     let plain = Batcher::configure(&Value::Null).unwrap().metadata();
     assert!(
         !plain

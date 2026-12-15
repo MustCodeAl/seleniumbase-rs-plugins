@@ -43,8 +43,6 @@ fn firefox() -> LaunchContext {
     }
 }
 
-// ---- a module that works -------------------------------------------------
-
 #[test]
 fn a_module_with_every_export_becomes_a_working_plugin() {
     let module = Module::named("demo")
@@ -180,8 +178,6 @@ fn a_failing_command_names_the_plugin_and_the_hook() {
     );
 }
 
-// ---- the ABI version and the shape of the exports -------------------------
-
 #[test]
 fn another_abi_version_is_refused() {
     for found in [0, 2, -1, i32::MAX] {
@@ -198,7 +194,6 @@ fn another_abi_version_is_refused() {
 
 #[test]
 fn the_version_is_checked_before_anything_else_is_looked_at() {
-    // No memory and no name: a version 2 module is still told its version is wrong.
     let module =
         Module::without_memory(r#"(func (export "sbrs_abi_version") (result i32) (i32.const 2))"#);
     assert!(matches!(
@@ -299,8 +294,6 @@ fn an_unknown_sbrs_export_is_an_error_not_silence() {
     );
 }
 
-// ---- what is not a module, and modules that ask for too much ---------------
-
 #[test]
 fn bytes_that_are_not_a_module_are_refused() {
     for bytes in [&b""[..], b"hello", b"\0asm", b"\0asm\x01\0\0\0\xff\xff\xff"] {
@@ -311,7 +304,7 @@ fn bytes_that_are_not_a_module_are_refused() {
 
 #[test]
 fn the_text_format_is_not_accepted() {
-    // The host takes binary modules only: no WAT parser runs on untrusted input.
+    // Reject text format because the host must not run a WAT parser on untrusted input.
     let error = WasmPlugin::from_bytes(b"(module)").unwrap_err();
     assert!(matches!(error, WasmError::InvalidModule(_)), "{error}");
 }
@@ -322,7 +315,6 @@ fn a_module_larger_than_the_limit_is_refused() {
     let limits = Limits::builder().max_module_bytes(wasm.len() - 1).build();
     let error = WasmPlugin::from_bytes_with(&wasm, &limits).unwrap_err();
     assert!(matches!(error, WasmError::ModuleTooLarge { .. }), "{error}");
-    // One byte more is fine.
     let limits = Limits::builder().max_module_bytes(wasm.len()).build();
     assert!(WasmPlugin::from_bytes_with(&wasm, &limits).is_ok());
 }
@@ -355,7 +347,6 @@ fn a_module_with_imports_is_refused() {
 
 #[test]
 fn a_module_that_starts_with_too_much_memory_is_refused() {
-    // 1000 pages are 65 MB; the limit is 16 MiB.
     let module = Module::without_memory(
         r#"(memory (export "memory") 1000)
            (func (export "sbrs_abi_version") (result i32) (i32.const 1))
@@ -364,7 +355,6 @@ fn a_module_that_starts_with_too_much_memory_is_refused() {
     let error = refused(&module);
     assert!(matches!(error, WasmError::MemoryTooLarge { .. }), "{error}");
 
-    // The same module is fine when the limit allows it.
     let limits = Limits::builder().max_memory_bytes(1000 * 65_536).build();
     let error = WasmPlugin::from_bytes_with(&module.build(), &limits).unwrap_err();
     assert!(
@@ -381,7 +371,6 @@ fn a_memory_of_the_biggest_allowed_size_is_fine() {
            (func (export "sbrs_abi_version") (result i32) (i32.const 1))
            (func (export "sbrs_name") (result i64) (i64.const 4))"#,
     );
-    // 256 pages are exactly 16 MiB.
     assert_eq!(load(&module).unwrap().name(), "ok");
 }
 
@@ -400,7 +389,6 @@ fn a_private_memory_that_starts_too_big_is_never_allocated() {
 
 #[test]
 fn growing_the_memory_past_the_limit_fails_and_does_not_trap() {
-    // memory.grow returns -1 when the host says no; the module then names itself.
     let denied = Module::bare().version(1).bytes_at(16, b"\"ok\"").fields(
         r#"(func (export "sbrs_name") (result i64)
              (if (result i64) (i32.eq (memory.grow (i32.const 1000)) (i32.const -1))
@@ -409,7 +397,6 @@ fn growing_the_memory_past_the_limit_fails_and_does_not_trap() {
     );
     assert_eq!(load(&denied).unwrap().name(), "ok");
 
-    // Growing within the limit works: it returns the old size, one page.
     let allowed = Module::bare().version(1).bytes_at(16, b"\"ok\"").fields(
         r#"(func (export "sbrs_name") (result i64)
              (if (result i64) (i32.eq (memory.grow (i32.const 1)) (i32.const 1))
@@ -432,7 +419,7 @@ fn a_module_with_two_memories_is_refused() {
 
 #[test]
 fn a_64_bit_memory_is_refused() {
-    // Pointers in the ABI are 32 bits: a memory64 module cannot speak it.
+    // Reject memory64 because ABI pointers are 32-bit.
     let module = Module::without_memory(
         r#"(memory (export "memory") i64 1)
            (func (export "sbrs_abi_version") (result i32) (i32.const 1))
@@ -443,7 +430,7 @@ fn a_64_bit_memory_is_refused() {
 
 #[test]
 fn a_memory_with_a_custom_page_size_is_refused() {
-    // A one-byte page would make every size check in the host wrong.
+    // Reject custom page sizes because host size checks assume standard 64 KiB pages.
     let module = Module::without_memory(
         r#"(memory (export "memory") 100 (pagesize 1))
            (func (export "sbrs_abi_version") (result i32) (i32.const 1))
@@ -465,7 +452,6 @@ fn a_table_that_starts_too_big_is_refused_and_one_cannot_grow_past_the_limit() {
         WasmError::Instantiate(_) | WasmError::InvalidModule(_)
     ));
 
-    // table.grow past the limit answers -1, as the WebAssembly specification says.
     let growing = Module::bare().version(1).bytes_at(16, b"\"ok\"").fields(
         r#"(table $t 1 funcref)
            (func (export "sbrs_name") (result i64)
@@ -476,8 +462,6 @@ fn a_table_that_starts_too_big_is_refused_and_one_cannot_grow_past_the_limit() {
     );
     assert_eq!(load(&growing).unwrap().name(), "ok");
 }
-
-// ---- runaway and crashing modules ------------------------------------------
 
 const FOREVER: &str = "(loop $again (br $again))";
 
@@ -592,8 +576,7 @@ fn each_call_gets_its_own_fuel() {
         "the loop costs fuel: {enough_for_one}"
     );
     assert!(!loads_with_fuel(&one_spender, enough_for_one - 1));
-    // Two calls that each fit the budget load, though together they spend twice
-    // the budget: the fuel is refilled for every call.
+    // Two calls each within the budget succeed because fuel refills per call.
     assert!(loads_with_fuel(&two_spenders, enough_for_one));
 }
 
@@ -642,18 +625,16 @@ fn an_out_of_bounds_access_inside_the_module_is_a_trap() {
     ));
 }
 
-// ---- pointers and lengths that lie -------------------------------------------
-
 #[test]
 fn a_range_outside_the_memory_is_refused() {
     let page = 65_536;
-    for (pointer, length) in [
-        (page, 4),           // starts after the end
-        (page - 2, 4),       // starts inside, ends after
-        (page + 1, 0),       // an empty range past the end is still outside
-        (u32::MAX, 1),       // the last address of a 4 GiB space
-        (u32::MAX - 15, 32), // pointer + length wraps around in 32 bits
-        (u32::MAX - 15, 16), // pointer + length is exactly 2^32
+    for (case, pointer, length) in [
+        ("starts after the end", page, 4),
+        ("starts inside, ends after", page - 2, 4),
+        ("empty range past the end", page + 1, 0),
+        ("last address of 4 GiB space", u32::MAX, 1),
+        ("pointer + length wraps 32 bits", u32::MAX - 15, 32),
+        ("pointer + length equals 2^32", u32::MAX - 15, 16),
     ] {
         let module = Module::bare()
             .version(1)
@@ -667,7 +648,7 @@ fn a_range_outside_the_memory_is_refused() {
                     ..
                 }
             ),
-            "pointer {pointer}, length {length}: {error}"
+            "{case} (pointer {pointer}, length {length}): {error}"
         );
     }
 }
@@ -705,8 +686,6 @@ fn an_empty_range_is_not_json() {
         }
     ));
 }
-
-// ---- JSON that is wrong ----------------------------------------------------
 
 fn name_module(json: &str) -> Module {
     Module::bare().version(1).json("sbrs_name", json)
@@ -773,7 +752,6 @@ fn a_name_that_is_not_a_plugin_name_is_refused() {
             "{json}: {error:?}"
         );
     }
-    // The longest allowed name, and the allowed characters.
     let longest = format!("\"{}\"", "a".repeat(64));
     assert_eq!(load(&name_module(&longest)).unwrap().name().len(), 64);
     assert_eq!(load(&name_module("\"0-a_b-9\"")).unwrap().name(), "0-a_b-9");
@@ -814,7 +792,6 @@ fn launch_args_that_are_not_a_list_of_switches_are_refused() {
         let error = refused(&with_optional("sbrs_launch_args", json));
         assert_bad_value(&error, "sbrs_launch_args", &json[..json.len().min(40)]);
     }
-    // The largest allowed list and switch.
     let longest = format!("[\"--{}\"]", "x".repeat(4096 - 2));
     assert!(load(&with_optional("sbrs_launch_args", &longest)).is_ok());
     let most = format!("[{}]", vec!["\"--lang=de\""; 256].join(","));
@@ -861,7 +838,6 @@ fn switches_that_run_programs_or_switch_protections_off_are_refused() {
             "{flag}: the message says why: {error}"
         );
     }
-    // Ordinary switches pass, including ones that only look similar.
     let plugin = load(&with_optional(
         "sbrs_launch_args",
         r#"["--lang=de","--mute-audio","--window-size=800,600","--disable-gpu","--no-first-run"]"#,
@@ -937,7 +913,6 @@ fn scripts_that_are_right_are_accepted() {
             Package::script("c()").everywhere(),
         ]
     );
-    // JavaScript is passed through byte for byte: quotes, newlines and unicode.
     let code = "console.log(\"hi\\n\", '\u{1F600}')\n// end";
     let json = serde_json::to_string(&[json!({"code": code, "hosts": "everywhere"})]).unwrap();
     let plugin = load(&with_optional("sbrs_scripts", &json)).unwrap();
@@ -966,8 +941,6 @@ fn blocked_urls_that_are_wrong_are_refused() {
     let longest = format!("[\"{}\"]", "a".repeat(2048));
     assert!(load(&with_optional("sbrs_blocked_urls", &longest)).is_ok());
 }
-
-// ---- files and error conversion ----------------------------------------------
 
 #[test]
 fn a_module_is_loaded_from_a_file() {
@@ -1026,8 +999,6 @@ fn the_error_messages_say_what_is_wrong() {
         assert!(error.to_string().contains(needle), "{error}");
     }
 }
-
-// ---- the plugin is data once it is loaded -------------------------------------
 
 #[test]
 fn a_loaded_plugin_can_be_shared_between_sets_and_threads() {

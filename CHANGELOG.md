@@ -5,6 +5,17 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
+### Added
+
+- **Typed `OptionSpec` metadata (`seleniumbase-rs-plugin`)**: Added `OptionSpec` (`name`, `kind`, `default_value`, `required`, `description`) and `Metadata::option` / `Metadata::options` across the plugin API crate and built-in plugins (`shield`, `browser`, etc.) so `sbrs plugin info` and MCP `plugin_info` can inspect plugin option schemas.
+- **Multi-browser support in `seleniumbase-rs-plugin-browser`**: Added `TargetBrowser` (`Chromium` with `chrome`/`edge`/`brave`/`opera`/`vivaldi` aliases, `Firefox`, `Safari`), `BrowserSession::{for_firefox, for_safari}`, Firefox `before_launch` locale/UA preferences, non-CDP WebDriver BiDi identity preload scripts, graceful cookie degradation on non-Chromium engines, and all 14 `OptionSpec` declarations.
+
+### Changed
+
+- **Workspace hygiene, CI, and tooling**: Cleared all `cargo deslopfy` and comment-hygiene findings across workspace crates, updated locked dependencies, expanded portable `mise.toml` tasks, and upgraded `.gitlab-ci.yml` to `mbx` + `cargo-nextest`.
+
 ## [0.13.0] - 2026-12-03
 
 ### Added

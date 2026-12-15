@@ -139,17 +139,24 @@ pub(crate) struct CronExpr {
 impl CronExpr {
     pub(crate) fn parse(expr: &str) -> Result<Self> {
         let parts: Vec<&str> = expr.split_whitespace().collect();
-        if parts.len() != CRON_FIELD_COUNT {
+        let [
+            minute_field,
+            hour_field,
+            day_field,
+            month_field,
+            weekday_field,
+        ] = parts.as_slice()
+        else {
             return Err(PluginError::Config(format!(
-                "batcher: invalid cron expression `{expr}` (expected 5 fields)"
+                "batcher: invalid cron expression `{expr}` (expected {CRON_FIELD_COUNT} fields)"
             )));
-        }
+        };
         Ok(Self {
-            minutes: parse_field(parts[0], 0, MAX_MINUTE_OF_HOUR)?,
-            hours: parse_field(parts[1], 0, MAX_HOUR_OF_DAY)?,
-            days: parse_field(parts[2], 1, MAX_DAY_OF_MONTH)?,
-            months: parse_field(parts[3], 1, MAX_MONTH_OF_YEAR)?,
-            weekdays: parse_field(parts[4], 0, MAX_WEEKDAY)?,
+            minutes: parse_field(minute_field, 0, MAX_MINUTE_OF_HOUR)?,
+            hours: parse_field(hour_field, 0, MAX_HOUR_OF_DAY)?,
+            days: parse_field(day_field, 1, MAX_DAY_OF_MONTH)?,
+            months: parse_field(month_field, 1, MAX_MONTH_OF_YEAR)?,
+            weekdays: parse_field(weekday_field, 0, MAX_WEEKDAY)?,
         })
     }
 
@@ -284,7 +291,6 @@ mod tests {
         let run_at = RunAt::from_job(&json!({"url": "https://a.test", "run_at": "*/15 * * * *"}))
             .unwrap()
             .expect("cron");
-        // 2026-01-01T00:05:00Z = 1767225900s -> next */15 tick is 00:15:00Z (+600s)
         let now_ms = 1_767_225_900_000_u64;
         assert_eq!(run_at.target_epoch_ms(now_ms), now_ms + 600_000);
     }

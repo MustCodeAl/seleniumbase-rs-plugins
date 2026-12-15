@@ -27,8 +27,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use seleniumbase_rs_plugin::{
-    Capability, Category, Configurable, HostScope, LaunchSettings, Metadata, Package, PageHandle,
-    Plugin, PluginError, ProfileView, Requirements, Result, WebRtcPolicy, async_trait,
+    Capability, Category, Configurable, HostScope, LaunchSettings, Metadata, OptionSpec,
+    OptionType, Package, PageHandle, Plugin, PluginError, ProfileView, Requirements, Result,
+    WebRtcPolicy, async_trait,
 };
 #[cfg(feature = "tor")]
 use seleniumbase_rs_plugin::{
@@ -252,9 +253,46 @@ impl Configurable for Shield {
                 LaunchNetwork,
                 PageScript(HostScope::Everywhere),
                 Cdp("Network".into()),
+            ])
+            .options([
+                OptionSpec::new(
+                    "level",
+                    OptionType::Enum(vec!["basic".into(), "strict".into()]),
+                )
+                .default_value("basic")
+                .description("How much browser background traffic to cut off"),
+                OptionSpec::new(
+                    "webrtc",
+                    OptionType::Enum(vec!["off".into(), "policy".into(), "relay-only".into()]),
+                )
+                .default_value("relay-only")
+                .description("WebRTC IP leak protection mode"),
+                OptionSpec::new("block_third_party_cookies", OptionType::Bool)
+                    .default_value("true")
+                    .description("Block third-party cookies"),
+                OptionSpec::new("ephemeral_profile", OptionType::Bool)
+                    .default_value("true")
+                    .description("Refuse to launch with a persistent profile directory"),
+                OptionSpec::new("sweep_stale_profiles", OptionType::Bool)
+                    .default_value("false")
+                    .description("Delete stale temporary profile directories from dead browsers"),
+                OptionSpec::new("clear_between_tests", OptionType::Bool)
+                    .default_value("false")
+                    .description("Clear storage of visited origins when a test ends"),
+                OptionSpec::new("extra_block_hosts", OptionType::StringList)
+                    .default_value("[]")
+                    .description("Additional host names and subdomains to block"),
+                OptionSpec::new("safe_browsing", OptionType::Bool)
+                    .default_value("true")
+                    .description("Keep Chrome Safe Browsing enabled"),
             ]);
         #[cfg(feature = "tor")]
         let meta = meta
+            .option(
+                OptionSpec::new("tor", OptionType::Object)
+                    .default_value("false")
+                    .description("Optional Tor SOCKS5 routing (bool or TorConfig table)"),
+            )
             .optional(Capability::LaunchProxy)
             .optional(Capability::Contexts)
             .optional(Capability::HostNet(NetScope::Loopback))

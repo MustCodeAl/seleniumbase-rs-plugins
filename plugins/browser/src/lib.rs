@@ -35,12 +35,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin::{
     BrowserHandle, Capability, Category, Configurable, ContextSettings, Engine, HostScope,
-    LaunchSettings, Metadata, NavOutcome, NetRule, NetworkInterest, PageHandle, PathScope, Plugin,
-    PluginError, RequestFilter, Requirements, Result, Task, TaskContext, async_trait,
+    LaunchSettings, Metadata, NavOutcome, NetRule, NetworkInterest, OptionSpec, OptionType,
+    PageHandle, PathScope, Plugin, PluginError, RequestFilter, Requirements, Result, Task,
+    TaskContext, async_trait,
 };
 use serde_json::{Value, json};
 
-pub use config::{ProfileReferrerRule, RotationMode, SessionConfig, SessionConfigBuilder};
+pub use config::{
+    ProfileReferrerRule, RotationMode, SessionConfig, SessionConfigBuilder, TargetBrowser,
+};
 pub use geo::GeoProfile;
 pub use profile_set::{BucketSignature, ProfileEntry, ProfileSet};
 pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
@@ -103,6 +106,36 @@ impl BrowserSession {
             .session(name)
             .country(country)
             .save_on_close(/* save = */ true)
+            .restore_tabs(/* restore = */ true)
+            .build()?;
+        Self::new(config)
+    }
+
+    /// One-line constructor for a Firefox persistent session (`TargetBrowser::Firefox`,
+    /// WebDriver BiDi preload scripts + Firefox locale/UA preferences).
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Config`] when `name` is invalid or persistence is unavailable.
+    pub fn for_firefox(name: impl Into<String>) -> Result<Self> {
+        let config = SessionConfig::builder()
+            .session(name)
+            .browser(TargetBrowser::Firefox)
+            .restore_tabs(/* restore = */ true)
+            .build()?;
+        Self::new(config)
+    }
+
+    /// One-line constructor for a Safari persistent session (`TargetBrowser::Safari`,
+    /// `safaridriver`-safe launch settings + storage/identity init scripts).
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Config`] when `name` is invalid or persistence is unavailable.
+    pub fn for_safari(name: impl Into<String>) -> Result<Self> {
+        let config = SessionConfig::builder()
+            .session(name)
+            .browser(TargetBrowser::Safari)
             .restore_tabs(/* restore = */ true)
             .build()?;
         Self::new(config)
@@ -386,14 +419,104 @@ impl BrowserSession {
     }
 }
 
+fn option_specs() -> [OptionSpec; 14] {
+    [
+        OptionSpec::new("session", OptionType::String)
+            .description("Persistent container name (alias: container)"),
+        OptionSpec::new(
+            "browser",
+            OptionType::Enum(vec!["chromium".into(), "firefox".into(), "safari".into()]),
+        )
+        .default_value("chromium")
+        .description("Target browser family (also accepts chrome, edge, brave, opera, vivaldi)"),
+        OptionSpec::new("save_on_close", OptionType::Bool)
+            .default_value("false")
+            .description("Persist cookies, storage, tabs, and identity before close (CDP)"),
+        OptionSpec::new("session_dir", OptionType::String)
+            .default_value(config::DEFAULT_SESSION_DIR)
+            .description("Directory storing <session>.json container files"),
+        OptionSpec::new("restore_tabs", OptionType::Bool)
+            .default_value("true")
+            .description("Reopen saved HTTP(S) tab URLs on restore"),
+        OptionSpec::new("ttl_secs", OptionType::Integer)
+            .description("Optional container expiry TTL in seconds (1..=2592000)"),
+        OptionSpec::new("country", OptionType::String)
+            .description("Two-letter ISO country code deriving locale, timezone, and coords"),
+        OptionSpec::new("locale", OptionType::String)
+            .description("Explicit BCP-47 locale override (for example de-DE)"),
+        OptionSpec::new("timezone", OptionType::String)
+            .description("Explicit IANA timezone override (for example Europe/Berlin)"),
+        OptionSpec::new("geolocation", OptionType::Object)
+            .description("Explicit [latitude, longitude] coordinates"),
+        OptionSpec::new("user_agent", OptionType::String)
+            .description("Explicit User-Agent override"),
+        OptionSpec::new("proxies", OptionType::StringList)
+            .description("Proxy URL pool for IP rotation"),
+        OptionSpec::new(
+            "rotation",
+            OptionType::Enum(vec![
+                "sticky".into(),
+                "round-robin".into(),
+                "per-context".into(),
+            ]),
+        )
+        .default_value("sticky")
+        .description("Proxy rotation policy across launches and contexts"),
+        OptionSpec::new("interactive", OptionType::Bool)
+            .default_value("false")
+            .description("Open headed browser for manual sign-in capture (CDP task)"),
+    ]
+}
+
+fn non_cdp_identity_script(identity: &ContainerIdentity) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(ref locale) = identity.locale
+        && let Ok(locale_js) = serde_json::to_string(locale)
+    {
+        let primary = locale.split('-').next().unwrap_or(locale);
+        let langs = if primary == locale {
+            vec![locale.as_str()]
+        } else {
+            vec![locale.as_str(), primary]
+        };
+        if let Ok(langs_js) = serde_json::to_string(&langs) {
+            parts.push(format!(
+                "Object.defineProperty(Object.getPrototypeOf(navigator), 'language', {{ get: () => {locale_js}, configurable: true }});\
+                 Object.defineProperty(Object.getPrototypeOf(navigator), 'languages', {{ get: () => Object.freeze({langs_js}), configurable: true }});"
+            ));
+        }
+    }
+    if let Some(ref ua) = identity.user_agent
+        && let Ok(ua_js) = serde_json::to_string(ua)
+    {
+        parts.push(format!(
+            "Object.defineProperty(Object.getPrototypeOf(navigator), 'userAgent', {{ get: () => {ua_js}, configurable: true }});"
+        ));
+    }
+    if let Some([lat, lon]) = identity.geolocation {
+        parts.push(format!(
+            "if (navigator.geolocation) {{ const _pos = {{ coords: {{ latitude: {lat}, longitude: {lon}, accuracy: 100, altitude: null, altitudeAccuracy: null, heading: null, speed: null }}, timestamp: Date.now() }}; \
+             navigator.geolocation.getCurrentPosition = (ok) => {{ if (typeof ok === 'function') ok(_pos); }}; }}"
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "(() => {{ try {{ {} }} catch (_) {{}} }})();",
+        parts.join("\n")
+    ))
+}
+
 fn declared() -> Metadata {
     Metadata::new(Category::Environment)
         .version(env!("CARGO_PKG_VERSION"))
         .summary(
-            "Containerized persistent browser sessions: cookies, Web Storage, open tabs, \
-             identity, TTL expiry, geolocation targeting, IP rotation, and dynamic SPA flows",
+            "Containerized persistent browser sessions across Chromium, Firefox, and Safari: \
+             cookies, Web Storage, open tabs, identity, TTL expiry, geolocation, IP rotation, and SPA flows",
         )
         .optional(Capability::LaunchArgs)
+        .optional(Capability::LaunchPrefs)
         .optional(Capability::LaunchProxy)
         .optional(Capability::Contexts)
         .optional(Capability::CookiesRead)
@@ -406,6 +529,7 @@ fn declared() -> Metadata {
         .optional(Capability::Clock)
         .optional(Capability::NetIntercept)
         .optional(Capability::Task)
+        .options(option_specs())
 }
 
 impl Configurable for BrowserSession {
@@ -490,9 +614,9 @@ impl Plugin for BrowserSession {
     }
 
     fn requirements(&self) -> Requirements {
-        let mut needs = Requirements::CHROMIUM_ONLY;
+        let mut needs = Requirements::empty();
         if self.config.interactive {
-            needs = needs | Requirements::HEADFUL;
+            needs = needs | Requirements::HEADFUL | Requirements::CHROMIUM_ONLY;
         }
         needs
     }
@@ -501,33 +625,43 @@ impl Plugin for BrowserSession {
         let mut meta = Metadata::new(Category::Environment)
             .version(env!("CARGO_PKG_VERSION"))
             .summary(
-                "Containerized persistent browser sessions: cookies, Web Storage, open tabs, \
-                 identity, TTL expiry, geolocation targeting, IP rotation, and dynamic SPA flows",
+                "Containerized persistent browser sessions across Chromium, Firefox, and Safari: \
+                 cookies, Web Storage, open tabs, identity, TTL expiry, geolocation, IP rotation, and SPA flows",
             )
-            .capability(Capability::Task)
             .capability(Capability::PageNavigate)
             .capability(Capability::PageEvaluate)
             .capability(Capability::PageScript(HostScope::Everywhere))
-            .capability(Capability::Clock);
+            .capability(Capability::Clock)
+            .options(option_specs());
 
-        if self.config.effective_locale().is_some()
-            || self.config.effective_timezone().is_some()
-            || self.config.effective_geolocation().is_some()
-        {
-            meta = meta
-                .capability(Capability::LaunchArgs)
-                .capability(Capability::Cdp("Emulation".into()));
-        }
-        if self.config.user_agent.is_some() {
-            meta = meta.capability(Capability::Cdp("Network".into()));
+        if self.config.browser.is_chromium() {
+            meta = meta.capability(Capability::Task);
+            if self.config.effective_locale().is_some()
+                || self.config.effective_timezone().is_some()
+                || self.config.effective_geolocation().is_some()
+            {
+                meta = meta
+                    .capability(Capability::LaunchArgs)
+                    .capability(Capability::Cdp("Emulation".into()));
+            }
+            if self.config.user_agent.is_some() {
+                meta = meta.capability(Capability::Cdp("Network".into()));
+            }
+            if !self.config.proxies.is_empty() {
+                meta = meta
+                    .capability(Capability::LaunchProxy)
+                    .capability(Capability::Contexts);
+            }
+        } else if self.config.browser == TargetBrowser::Firefox {
+            if self.config.effective_locale().is_some() || self.config.user_agent.is_some() {
+                meta = meta.capability(Capability::LaunchPrefs);
+            }
+            if !self.config.proxies.is_empty() {
+                meta = meta.capability(Capability::LaunchProxy);
+            }
         }
         if !self.effective_referrer_interest().is_empty() {
             meta = meta.capability(Capability::NetIntercept);
-        }
-        if !self.config.proxies.is_empty() {
-            meta = meta
-                .capability(Capability::LaunchProxy)
-                .capability(Capability::Contexts);
         }
         if let Some(ref store) = self.store {
             meta = meta
@@ -547,7 +681,10 @@ impl Plugin for BrowserSession {
     }
 
     fn task(&self) -> Option<&dyn Task> {
-        Some(self as &dyn Task)
+        self.config
+            .browser
+            .is_chromium()
+            .then_some(self as &dyn Task)
     }
 
     fn network(&self) -> NetworkInterest {
@@ -571,18 +708,43 @@ impl Plugin for BrowserSession {
         };
         let mut identity = self.build_identity(loaded.as_ref().map(|s| &s.identity));
 
-        if let Some(ref locale) = identity.locale {
-            let arg = format!("--lang={locale}");
-            if !launch.args.contains(&arg) {
-                launch.args.push(arg);
+        match self.config.browser {
+            TargetBrowser::Chromium => {
+                if let Some(ref locale) = identity.locale {
+                    let arg = format!("--lang={locale}");
+                    if !launch.args.contains(&arg) {
+                        launch.args.push(arg);
+                    }
+                }
+                if launch.proxy.is_none()
+                    && let Some((idx, proxy_url)) = self.next_proxy(ProxyTarget::Browser)
+                {
+                    launch.proxy = Some(proxy_url);
+                    identity.proxy_index = Some(idx);
+                }
             }
-        }
-
-        if launch.proxy.is_none()
-            && let Some((idx, proxy_url)) = self.next_proxy(ProxyTarget::Browser)
-        {
-            launch.proxy = Some(proxy_url);
-            identity.proxy_index = Some(idx);
+            TargetBrowser::Firefox => {
+                if let Some(ref locale) = identity.locale {
+                    launch
+                        .prefs
+                        .insert("intl.accept_languages".to_owned(), json!(locale));
+                    launch
+                        .prefs
+                        .insert("intl.locale.requested".to_owned(), json!(locale));
+                }
+                if let Some(ref ua) = identity.user_agent {
+                    launch
+                        .prefs
+                        .insert("general.useragent.override".to_owned(), json!(ua));
+                }
+                if launch.proxy.is_none()
+                    && let Some((idx, proxy_url)) = self.next_proxy(ProxyTarget::Browser)
+                {
+                    launch.proxy = Some(proxy_url);
+                    identity.proxy_index = Some(idx);
+                }
+            }
+            TargetBrowser::Safari => {}
         }
 
         let mut live = self.live();
@@ -692,6 +854,8 @@ impl Plugin for BrowserSession {
                     )
                     .await;
             }
+        } else if let Some(identity_script) = non_cdp_identity_script(&identity) {
+            page.add_init_script(&identity_script).await?;
         }
         Ok(())
     }

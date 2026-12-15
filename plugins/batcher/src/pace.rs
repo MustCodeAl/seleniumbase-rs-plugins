@@ -88,8 +88,11 @@ impl HostQueue {
     /// Record a `429` / rate-limit signal for `host`, backing off for
     /// `retry_after` (defaulting to 5 seconds when omitted).
     pub fn record_rate_limit(&self, host: &str, now_ms: u64, retry_after: Option<Duration>) {
+        const DEFAULT_RATE_LIMIT_WAIT_MS: u64 = 5_000;
         let wait_ms = retry_after
-            .map_or(5_000, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .map_or(DEFAULT_RATE_LIMIT_WAIT_MS, |duration| {
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+            })
             .max(1);
         let deadline_ms = now_ms.saturating_add(wait_ms);
         let mut map = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -167,14 +170,12 @@ mod tests {
         block_on(queue.acquire("shop.example", clock.clone()));
         assert_eq!(queue.tracked_hosts(), 1);
 
-        // Second request within the same 1s window pauses until window elapses.
         let mut fut = Box::pin(queue.acquire("shop.example", clock.clone()));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(fut.as_mut().poll(&mut cx).is_pending());
         timer.advance(Duration::from_secs(1));
         assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Ready(())));
 
-        // Cooldown from 429 Retry-After delays acquisition.
         queue.record_rate_limit("shop.example", clock.now_ms(), Some(Duration::from_secs(3)));
         let mut cooled = Box::pin(queue.acquire("shop.example", clock));
         assert!(cooled.as_mut().poll(&mut cx).is_pending());

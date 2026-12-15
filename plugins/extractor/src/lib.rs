@@ -537,7 +537,7 @@ impl Task for Extractor {
                 break;
             }
         }
-        // The tab is ours: close it whatever happened.
+        // Close the tab unconditionally because this task owns it even if extraction fails.
         let _ = page.close().await;
         outcome?;
         Ok(json!({

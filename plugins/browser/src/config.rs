@@ -164,6 +164,40 @@ pub(crate) fn check_referrer_policy(policy: &str) -> Result<String> {
     }
 }
 
+/// Browser family targeted by a [`BrowserSession`](crate::BrowserSession) plugin.
+///
+/// Controls launch settings (Chromium `--lang=` switches vs. Firefox `intl.*`
+/// preferences vs. Safari launch safety) and host capability declarations so
+/// the same persistent session plugin runs across Chrome, Edge, Brave, Opera,
+/// Vivaldi, Firefox (WebDriver BiDi), and Safari.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum TargetBrowser {
+    /// Chromium-family browsers (Chrome, Chromium, Edge, Brave, Opera, Vivaldi, Comet).
+    #[default]
+    #[serde(
+        alias = "chrome",
+        alias = "edge",
+        alias = "brave",
+        alias = "opera",
+        alias = "vivaldi"
+    )]
+    Chromium,
+    /// Mozilla Firefox (WebDriver / WebDriver BiDi).
+    Firefox,
+    /// Apple Safari (`safaridriver`).
+    Safari,
+}
+
+impl TargetBrowser {
+    /// Whether this target uses Chromium-specific switches and CDP task hooks.
+    #[must_use]
+    pub const fn is_chromium(self) -> bool {
+        matches!(self, Self::Chromium)
+    }
+}
+
 /// How exit proxies rotate across browser launches and isolated contexts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -191,6 +225,8 @@ pub struct SessionConfig {
     /// Also accepts `"container"` in JSON/TOML.
     #[serde(alias = "container")]
     pub session: Option<String>,
+    /// Target browser family (`chromium`, `firefox`, `safari`; aliases `chrome`, `edge`, `brave`, `opera`, `vivaldi`).
+    pub browser: TargetBrowser,
     /// Save cookies, storage, open tabs, and identity before close (`before_close`).
     pub save_on_close: bool,
     /// Folder storing container JSON bundles (default `saved_sessions`).
@@ -246,6 +282,7 @@ impl fmt::Debug for SessionConfig {
             .collect();
         f.debug_struct("SessionConfig")
             .field("session", &self.session)
+            .field("browser", &self.browser)
             .field("save_on_close", &self.save_on_close)
             .field("session_dir", &self.session_dir)
             .field("restore_tabs", &self.restore_tabs)
@@ -327,6 +364,13 @@ impl SessionConfigBuilder {
     #[must_use = "a builder does nothing until `build` is called"]
     pub fn session(mut self, name: impl Into<String>) -> Self {
         self.config.session = Some(name.into());
+        self
+    }
+
+    /// Sets the target browser family (`Chromium`, `Firefox`, or `Safari`).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn browser(mut self, browser: TargetBrowser) -> Self {
+        self.config.browser = browser;
         self
     }
 
@@ -580,6 +624,11 @@ impl SessionConfig {
         }
         if self.interactive && self.session.is_none() {
             return Err(bad("`interactive` requires `session` (or `container`)"));
+        }
+        if self.interactive && !self.browser.is_chromium() {
+            return Err(bad(
+                "`interactive` requires `browser = \"chromium\"` (pure CDP task runner)",
+            ));
         }
         if let Some(ref dir) = self.session_dir {
             let text = dir.to_string_lossy();
