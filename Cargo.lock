@@ -1967,8 +1967,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs"
-version = "0.17.1"
-source = "git+https://github.com/MustCodeAl/seleniumbase-rs?branch=main#03dad15ad0ed3196246106949155d05808fdd446"
+version = "0.17.2"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs?branch=main#1975a3c9007384e65273ea382b16c941beae7732"
 dependencies = [
  "anstream",
  "argon2",
