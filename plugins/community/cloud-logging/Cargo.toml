@@ -20,6 +20,5 @@ tokio = { workspace = true, features = ["fs"] }
 url = "2.5"
 
 [dev-dependencies]
-seleniumbase-rs-plugin-testing.workspace = true
 tempfile = "3.27"
 tokio = { workspace = true, features = ["rt", "macros"] }

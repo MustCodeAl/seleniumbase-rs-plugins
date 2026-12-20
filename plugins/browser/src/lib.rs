@@ -302,7 +302,7 @@ impl BrowserSession {
         let Some(snapshot) = self.load_store_async(store).await? else {
             return Ok(false);
         };
-        let _ = session::restore_cookies(browser, &snapshot.cookies).await?;
+        let _restored = session::restore_cookies(browser, &snapshot.cookies).await?;
         let mut live = self.live();
         live.storage_init_script = snapshot.storage_init_script();
         live.storage = snapshot.storage;
@@ -870,7 +870,7 @@ impl Plugin for BrowserSession {
             return Ok(());
         };
         if let Some(snapshot) = self.load_store_async(store).await? {
-            let _ = session::restore_cookies(browser, &snapshot.cookies).await?;
+            let _restored = session::restore_cookies(browser, &snapshot.cookies).await?;
             let tabs_to_open = if self.config.restore_tabs {
                 snapshot.tabs.clone()
             } else {
@@ -884,7 +884,9 @@ impl Plugin for BrowserSession {
                 live.identity = self.build_identity(Some(&snapshot.identity));
             }
             for url in tabs_to_open {
-                let _ = browser.new_page(Some(&url)).await;
+                if browser.new_page(Some(&url)).await.is_err() {
+                    // Best-effort tab restore: keep restoring remaining tabs if one fails to open.
+                }
             }
         }
         Ok(())
@@ -964,7 +966,7 @@ impl Plugin for BrowserSession {
 
     async fn before_close(&self, browser: &dyn BrowserHandle) -> Result<()> {
         if self.config.save_on_close && self.store.is_some() {
-            let _ = self.save_container(browser).await?;
+            drop(self.save_container(browser).await?);
         }
         Ok(())
     }

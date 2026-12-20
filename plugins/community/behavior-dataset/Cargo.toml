@@ -22,4 +22,3 @@ plugin = ["dep:seleniumbase-rs-plugin", "dep:async-trait"]
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }

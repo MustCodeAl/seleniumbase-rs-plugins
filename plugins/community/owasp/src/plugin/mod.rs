@@ -569,7 +569,9 @@ impl Task for OwaspPlugin {
         }
         .await;
 
-        let _ = page.close().await;
+        if page.close().await.is_err() {
+            // Best-effort tab cleanup; preserve audit_res as the returned outcome.
+        }
         let report = audit_res?;
 
         for finding in &report.findings {

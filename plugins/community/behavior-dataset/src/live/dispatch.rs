@@ -105,7 +105,7 @@ pub(crate) async fn dispatch_pointer_approach(
                 let fallback_js = format!(
                     "(() => {{ const el = document.querySelector({sel_json}); if (el) {{ if (typeof el.focus === 'function') el.focus(); if (typeof el.click === 'function') el.click(); }} return true; }})()"
                 );
-                let _ = page.evaluate(&fallback_js).await?;
+                drop(page.evaluate(&fallback_js).await?);
             }
         }
     } else {
@@ -116,7 +116,7 @@ pub(crate) async fn dispatch_pointer_approach(
             let fallback_js = format!(
                 "(() => {{ const el = document.querySelector({sel_json}); if (el) el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true }})); return true; }})()"
             );
-            let _ = page.evaluate(&fallback_js).await?;
+            drop(page.evaluate(&fallback_js).await?);
         }
     }
 
@@ -206,7 +206,7 @@ pub(crate) async fn dispatch_typing_sequence(
         let fallback_js = format!(
             "(() => {{ const el = document.querySelector({sel_json}); if (el && 'value' in el) {{ el.value = {val_json}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); }} return true; }})()"
         );
-        let _ = page.evaluate(&fallback_js).await?;
+        drop(page.evaluate(&fallback_js).await?);
     }
 
     Ok(used_cdp)
@@ -256,7 +256,7 @@ pub(crate) async fn dispatch_scroll_burst(
 
     if dispatch_live && !*cdp_supported {
         let fallback_js = format!("(() => {{ window.scrollBy(0, {dy:.2}); return true; }})()");
-        let _ = page.evaluate(&fallback_js).await?;
+        drop(page.evaluate(&fallback_js).await?);
     }
 
     Ok(used_cdp)

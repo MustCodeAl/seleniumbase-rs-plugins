@@ -260,10 +260,14 @@ impl Fetcher {
                     page.evaluate(&wait_js).await?;
                 } else if let Some(scroll_px) = action.get("scroll_y").and_then(Value::as_i64) {
                     let scroll_js = format!("window.scrollBy(0, {scroll_px})");
-                    let _ = page.evaluate(&scroll_js).await;
+                    if page.evaluate(&scroll_js).await.is_err() {
+                        // Best-effort scroll step while fetching.
+                    }
                 } else if let Some(wait_ms) = action.get("wait").and_then(Value::as_u64) {
                     let delay_js = format!(r#"(new Promise(r => setTimeout(r, {wait_ms})))"#);
-                    let _ = page.evaluate(&delay_js).await;
+                    if page.evaluate(&delay_js).await.is_err() {
+                        // Best-effort delay step while fetching.
+                    }
                 }
             }
         }
@@ -273,7 +277,9 @@ impl Fetcher {
                 window.scrollTo(0, document.body.scrollHeight);
                 await new Promise(r => setTimeout(r, 200));
             })()"#;
-            let _ = page.evaluate(scroll_script).await;
+            if page.evaluate(scroll_script).await.is_err() {
+                // Best-effort scroll before capturing HTML.
+            }
         }
 
         let html_val = page.evaluate("document.documentElement.outerHTML").await?;
@@ -469,7 +475,9 @@ impl Task for Fetcher {
             }
         }
         // Close the tab unconditionally because this task owns it even if fetching fails.
-        let _ = page.close().await;
+        if page.close().await.is_err() {
+            // Best-effort tab cleanup; preserve fetch outcome.
+        }
         outcome?;
         Ok(json!({
             "total": total,

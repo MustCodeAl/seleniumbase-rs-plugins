@@ -405,7 +405,9 @@ impl Crawler {
             .walk(&*page, cx, &matcher, &mut crawl, &hash, &input)
             .await;
         // Close the tab unconditionally because this crawl owns it even if walking fails.
-        let _ = page.close().await;
+        if page.close().await.is_err() {
+            // Best-effort tab cleanup; preserve walk/save outcomes.
+        }
         let saved = self.save_async(&crawl, &hash).await;
         walked?;
         saved?;

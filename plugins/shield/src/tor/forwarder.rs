@@ -187,7 +187,12 @@ async fn serve(mut client: TcpStream, shared: &Shared) {
         Ok(Ok(upstream)) => upstream,
         Ok(Err(_)) | Err(_) => return,
     };
-    let _ = copy_bidirectional(&mut client, &mut upstream).await;
+    if copy_bidirectional(&mut client, &mut upstream)
+        .await
+        .is_err()
+    {
+        // Either peer may reset or close the tunnel normally during teardown.
+    }
 }
 
 enum HandshakeAbort {

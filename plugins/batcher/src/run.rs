@@ -110,7 +110,9 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
             .chunk(&*context, number, chunk, &mut resume, &mut tally)
             .await;
         // Dispose the context unconditionally because this run owns it even if the chunk fails.
-        let _ = context.dispose().await;
+        if context.dispose().await.is_err() {
+            // Best-effort cleanup because this run owns the context even when the chunk fails.
+        }
         done?;
     }
     Ok(json!({
@@ -307,7 +309,9 @@ impl Run<'_, '_> {
             .timeout(self.config.job_timeout(), self.work(&*page, job))
             .await;
         // Close the tab unconditionally because this attempt owns it even on error or timeout.
-        let _ = page.close().await;
+        if page.close().await.is_err() {
+            // Best-effort cleanup because this attempt owns the tab even on error or timeout.
+        }
         timed.and_then(|inner| inner)
     }
 
