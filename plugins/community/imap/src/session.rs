@@ -76,7 +76,9 @@ impl ImapSource {
             .map_err(|error| failed(&format!("TLS handshake with {address} failed"), error))?;
         let mut client = Client::new(tls);
         // Drain the initial greeting because the server speaks first and `Client::new` leaves it unread.
-        let _ = client.read_response().await;
+        if client.read_response().await.is_err() {
+            // Best-effort greeting drain before login; login reports any transport failure.
+        }
         let mut session = client
             .login(&config.user, password.expose())
             .await
@@ -97,7 +99,9 @@ impl ImapSource {
 
     /// Says goodbye; a failure does not matter.
     pub(crate) async fn logout(mut self) {
-        let _ = self.session.logout().await;
+        if self.session.logout().await.is_err() {
+            // Best-effort goodbye; disconnect errors do not change fetched mail results.
+        }
     }
 }
 

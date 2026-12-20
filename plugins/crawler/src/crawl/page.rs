@@ -104,17 +104,23 @@ pub(crate) async fn visit_page(
                 return false;
             }})()"#
         );
-        let _ = page.evaluate(&wait_script).await;
+        if page.evaluate(&wait_script).await.is_err() {
+            // Best-effort wait before page extraction.
+        }
     }
 
     if let Some(scroll_px) = options.scroll_y {
         let scroll_script = format!("window.scrollBy(0, {scroll_px})");
-        let _ = page.evaluate(&scroll_script).await;
+        if page.evaluate(&scroll_script).await.is_err() {
+            // Best-effort scroll before page extraction.
+        }
     }
 
     if let Some(delay) = options.wait_ms {
         let delay_script = format!(r#"(new Promise(r => setTimeout(r, {delay})))"#);
-        let _ = page.evaluate(&delay_script).await;
+        if page.evaluate(&delay_script).await.is_err() {
+            // Best-effort settle delay before page extraction.
+        }
     }
 
     let req = json!({

@@ -196,7 +196,9 @@ impl Task for BehaviorDatasetPlugin {
             }
             .await;
 
-            let _ = page.close().await;
+            if page.close().await.is_err() {
+                // Best-effort tab cleanup; preserve live_outcome as the returned error.
+            }
             let report = live_outcome?;
 
             let mut samples = vec![report.sample.clone()];

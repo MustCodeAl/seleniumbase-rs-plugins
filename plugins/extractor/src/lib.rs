@@ -356,7 +356,9 @@ impl Extractor {
                 window.scrollTo(0, document.body.scrollHeight);
                 await new Promise(r => setTimeout(r, 200));
             })()"#;
-            let _ = page.evaluate(scroll_script).await;
+            if page.evaluate(scroll_script).await.is_err() {
+                // Best-effort scroll before extraction.
+            }
         }
         let mut notes = Vec::new();
         let schema = match plan {
@@ -538,7 +540,9 @@ impl Task for Extractor {
             }
         }
         // Close the tab unconditionally because this task owns it even if extraction fails.
-        let _ = page.close().await;
+        if page.close().await.is_err() {
+            // Best-effort tab cleanup; preserve extraction outcome.
+        }
         outcome?;
         Ok(json!({
             "total": requests.len(),

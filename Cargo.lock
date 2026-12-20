@@ -82,11 +82,9 @@ version = "0.14.1"
 dependencies = [
  "async-trait",
  "seleniumbase-rs-plugin",
- "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -1967,8 +1965,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs"
-version = "0.17.2"
-source = "git+https://github.com/MustCodeAl/seleniumbase-rs?branch=main#1975a3c9007384e65273ea382b16c941beae7732"
+version = "0.17.6"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs?branch=main#323ecdc7202b1810fc318bfa2e22bab3e529d5a1"
 dependencies = [
  "anstream",
  "argon2",
@@ -2047,7 +2045,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -2093,7 +2090,6 @@ dependencies = [
  "reqwest",
  "rustls",
  "seleniumbase-rs-plugin",
- "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
  "tempfile",
@@ -2177,7 +2173,6 @@ dependencies = [
  "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2232,7 +2227,6 @@ dependencies = [
  "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2280,10 +2274,8 @@ dependencies = [
  "reqwest",
  "rustls",
  "seleniumbase-rs-plugin",
- "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "url",
@@ -2304,7 +2296,6 @@ dependencies = [
  "seleniumbase-rs-plugin-proxy-health",
  "seleniumbase-rs-plugin-response-cache",
  "seleniumbase-rs-plugin-shield",
- "seleniumbase-rs-plugin-testing",
  "serde_json",
 ]
 
