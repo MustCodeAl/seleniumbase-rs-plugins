@@ -1,7 +1,7 @@
 //! Rate-limit-aware per-host scheduling (`HostQueue`) with `Retry-After` cooldowns.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::Clock;
@@ -41,7 +41,7 @@ impl HostQueue {
     pub async fn acquire(&self, host: &str, clock: Clock) {
         loop {
             let wait = {
-                let mut map = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut map = seleniumbase_rs_plugin::lock_unpoisoned(&self.hosts);
                 if !map.contains_key(host) && map.len() >= MAX_PACED_HOSTS {
                     map.clear();
                 }
@@ -95,7 +95,7 @@ impl HostQueue {
             })
             .max(1);
         let deadline_ms = now_ms.saturating_add(wait_ms);
-        let mut map = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut map = seleniumbase_rs_plugin::lock_unpoisoned(&self.hosts);
         if !map.contains_key(host) && map.len() >= MAX_PACED_HOSTS {
             map.clear();
         }
@@ -111,10 +111,7 @@ impl HostQueue {
     /// Number of hosts currently tracked (for diagnostics/tests).
     #[must_use]
     pub fn tracked_hosts(&self) -> usize {
-        self.hosts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.hosts).len()
     }
 }
 

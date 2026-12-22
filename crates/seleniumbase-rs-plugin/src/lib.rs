@@ -161,3 +161,18 @@ pub use set::{
     TestOutcome, TestVerdict,
 };
 pub use timer::{Clock, Timer};
+
+/// Acquires a [`std::sync::Mutex`] guard, recovering cleanly if another task panicked while
+/// holding the lock.
+///
+/// Centralized here so individual plugins do not scatter `PoisonError::into_inner` calls across
+/// hook implementations; every caller holds the guard only for short in-memory state updates.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "centralized single-operation lock helper so a panicking hook does not poison plugin state"
+)]
+pub fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

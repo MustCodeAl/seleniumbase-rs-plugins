@@ -1,7 +1,7 @@
 //! [`Crawler`] plugin implementation, breadth-first walk loop, and async state I/O.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::{
@@ -106,11 +106,11 @@ impl Crawler {
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {
-        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.live)
     }
 
     fn finished(&self) -> MutexGuard<'_, Option<Finished>> {
-        self.finished.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.finished)
     }
 
     /// Starts a crawl with `matcher`; one crawl runs at a time.

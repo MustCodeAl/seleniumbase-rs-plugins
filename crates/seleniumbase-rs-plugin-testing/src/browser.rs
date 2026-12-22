@@ -1,7 +1,7 @@
 //! Recording fake browser and builder.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
     BrowserFamily, BrowserHandle, Clock, ContextHandle, ContextId, ContextSettings, Engine,
@@ -158,7 +158,7 @@ impl BrowserHandle for RecordingBrowser {
     async fn extension_workers(&self) -> Result<Vec<ExtensionWorker>> {
         self.recorder.record(Call::ExtensionWorkers);
         self.recorder.answer("extension_workers")?;
-        let mut script = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut script = seleniumbase_rs_plugin::lock_unpoisoned(&self.workers);
         let Some(last) = script.snapshots.len().checked_sub(1) else {
             return Err(PluginError::unsupported("extension_workers"));
         };
@@ -244,19 +244,13 @@ impl RecordingBrowser {
     /// The contexts made so far, in order.
     #[must_use]
     pub fn contexts(&self) -> Vec<FakeContext> {
-        self.made_contexts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.made_contexts).clone()
     }
 
     /// The tabs opened outside any context, in order.
     #[must_use]
     pub fn pages(&self) -> Vec<RecordingPage> {
-        self.made_pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.made_pages).clone()
     }
 
     pub(crate) fn make_context(&self, settings: ContextSettings) -> Result<FakeContext> {
@@ -276,10 +270,7 @@ impl RecordingBrowser {
             disposed: Arc::default(),
             pages: Arc::default(),
         };
-        self.made_contexts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(context.clone());
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.made_contexts).push(context.clone());
         Ok(context)
     }
 
@@ -294,10 +285,7 @@ impl RecordingBrowser {
         let page = RecordingPage::builder()
             .id(PageId::new(format!("page-{serial}")))
             .build();
-        self.made_pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(page.clone());
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.made_pages).push(page.clone());
         Ok(Box::new(CountedPage {
             page,
             world: Arc::clone(world),

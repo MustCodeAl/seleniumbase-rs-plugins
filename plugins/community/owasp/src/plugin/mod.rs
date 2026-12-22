@@ -3,7 +3,7 @@
 mod config;
 mod helpers;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
@@ -100,10 +100,7 @@ impl OwaspPlugin {
     /// [`Self::validate_ptk`] has run.
     #[must_use]
     pub fn ptk_status(&self) -> Option<PtkExtensionStatus> {
-        self.ptk_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.ptk_status).clone()
     }
 
     /// Validates configured PTK extension directory/archive and `modules.json` catalog.
@@ -116,10 +113,7 @@ impl OwaspPlugin {
             return Ok(None);
         };
         let status = self.session.validate_ptk(ptk)?;
-        *self
-            .ptk_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(status.clone());
+        *seleniumbase_rs_plugin::lock_unpoisoned(&self.ptk_status) = Some(status.clone());
         Ok(Some(status))
     }
 
@@ -435,10 +429,7 @@ impl Plugin for OwaspPlugin {
         {
             launch.extensions.push(dir.clone());
         }
-        *self
-            .ptk_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(status);
+        *seleniumbase_rs_plugin::lock_unpoisoned(&self.ptk_status) = Some(status);
         Ok(())
     }
 

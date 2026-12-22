@@ -6,7 +6,7 @@
 //! that a plugin keeps to its concurrency limit and closes what it opens.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use seleniumbase_rs_plugin::{
     ContextHandle, ContextId, ContextSettings, Engine, PageHandle, PageId, Result, async_trait,
@@ -33,7 +33,7 @@ pub(crate) struct World {
 
 impl World {
     pub(crate) fn counts(&self) -> MutexGuard<'_, Counts> {
-        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.counts)
     }
 
     pub(crate) fn open_context(&self) -> usize {
@@ -86,10 +86,7 @@ impl FakeContext {
     /// The tabs opened in this context, in order.
     #[must_use]
     pub fn pages(&self) -> Vec<RecordingPage> {
-        self.pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.pages).clone()
     }
 
     /// What was asked of the context itself: [`Call::NewPage`] and
@@ -115,10 +112,7 @@ impl ContextHandle for FakeContext {
             .id(PageId::new(format!("{}-page-{serial}", self.id)))
             .build()
             .in_context(self.id.clone());
-        self.pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(page.clone());
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.pages).push(page.clone());
         Ok(Box::new(CountedPage {
             page,
             world: Arc::clone(&self.world),

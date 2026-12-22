@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use seleniumbase_rs_plugin::{
@@ -88,9 +88,7 @@ impl Worker {
 
     /// How often the runner was called for the job `job_index`.
     pub fn tries_of(&self, job_index: u64) -> usize {
-        self.tries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.tries)
             .get(&job_index)
             .copied()
             .unwrap_or(0)
@@ -119,7 +117,7 @@ impl JobRunner for Worker {
         self.total.fetch_add(1, Ordering::SeqCst);
         let job_index = job["n"].as_u64().unwrap_or(0);
         let tries = {
-            let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut tries = seleniumbase_rs_plugin::lock_unpoisoned(&self.tries);
             let entry = tries.entry(job_index).or_default();
             *entry += 1;
             *entry
