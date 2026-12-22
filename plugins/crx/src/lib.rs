@@ -30,7 +30,7 @@ mod source;
 mod workers;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::config::options;
@@ -107,11 +107,11 @@ impl CrxExtensions {
     }
 
     fn unpacked(&self) -> MutexGuard<'_, Vec<TempDir>> {
-        self.unpacked.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.unpacked)
     }
 
     fn workers(&self) -> MutexGuard<'_, Vec<source::Worker>> {
-        self.workers.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.workers)
     }
 }
 

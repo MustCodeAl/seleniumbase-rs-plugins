@@ -102,7 +102,7 @@ pub use config::{ControlAuth, Isolation, TorConfig};
 pub use forwarder::{Forwarder, IsolationToken, Limits};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::config::options;
@@ -249,7 +249,7 @@ impl Tor {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
     }
 }
 

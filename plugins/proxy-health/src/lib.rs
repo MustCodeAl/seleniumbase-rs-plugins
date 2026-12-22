@@ -3,7 +3,7 @@
 //! proxies per saved profile without discarding session state.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use seleniumbase_rs_plugin::{
@@ -196,13 +196,13 @@ impl ProxyHealth {
 
     /// Record a negative signal for `proxy` at `now_ms`, updating its backoff/ban state.
     pub fn record_signal_at(&self, proxy: &str, signal: SignalKind, now_ms: u64) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         self.apply_signal_locked(&mut state.records, proxy, signal, now_ms);
     }
 
     /// Record a successful response for `proxy`, clearing its consecutive failures.
     pub fn record_success(&self, proxy: &str) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         Self::apply_success_locked(&mut state.records, proxy);
     }
 
@@ -238,14 +238,14 @@ impl ProxyHealth {
     /// Returns the most recent negative [`SignalKind`] observed for `proxy`, if any.
     #[must_use]
     pub fn last_signal(&self, proxy: &str) -> Option<SignalKind> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         state.records.get(proxy).and_then(|rec| rec.last_signal)
     }
 
     /// Inspect the current health status of `proxy` at `now_ms`.
     #[must_use]
     pub fn status_at(&self, proxy: &str, now_ms: u64) -> ProxyHealthStatus {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         state
             .records
             .get(proxy)
@@ -261,7 +261,7 @@ impl ProxyHealth {
     /// Select the next healthy proxy (or least-recently-cooled if all are in backoff) at `now_ms`.
     #[must_use]
     pub fn next_healthy_at(&self, now_ms: u64) -> Option<String> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         let len = self.config.proxies.len();
         if len == 0 {
             return None;
@@ -302,16 +302,14 @@ impl ProxyHealth {
 
     /// Bind a saved profile `name` to a specific `proxy`.
     pub fn bind_profile(&self, profile: impl Into<String>, proxy: impl Into<String>) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         state.profile_proxies.insert(profile.into(), proxy.into());
     }
 
     /// Return the proxy currently bound to `profile`.
     #[must_use]
     pub fn proxy_for_profile(&self, profile: &str) -> Option<String> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
             .profile_proxies
             .get(profile)
             .cloned()
@@ -326,7 +324,7 @@ impl ProxyHealth {
         if len == 0 {
             return None;
         }
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         let mut picked = None;
         for offset in 0..len {
             let idx = (state.cursor + offset) % len;
@@ -361,9 +359,7 @@ impl ProxyHealth {
     /// Snapshot the per-response egress ledger (proxy credentials redacted).
     #[must_use]
     pub fn ledger(&self) -> Vec<EgressLedgerEntry> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
             .ledger
             .iter()
             .cloned()
@@ -373,7 +369,7 @@ impl ProxyHealth {
     /// Drain and return all entries from the per-response egress ledger.
     #[must_use]
     pub fn drain_ledger(&self) -> Vec<EgressLedgerEntry> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         Vec::from(std::mem::take(&mut state.ledger))
     }
 
@@ -504,7 +500,7 @@ impl Plugin for ProxyHealth {
     async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
         let signal = self.classify_response(response);
         let now = epoch_ms();
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         let state = &mut *guard;
         let Some(proxy) = state.active_proxy.as_deref() else {
             return Ok(());

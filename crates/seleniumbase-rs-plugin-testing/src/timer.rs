@@ -2,7 +2,7 @@
 
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -44,7 +44,7 @@ impl ManualTimer {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
     }
 
     /// Moves time forward and wakes every sleep that is due.
@@ -71,7 +71,7 @@ impl Timer for ManualTimer {
         let deadline = self.state().now + duration;
         let state = Arc::clone(&self.state);
         Box::pin(poll_fn(move |cx| {
-            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = seleniumbase_rs_plugin::lock_unpoisoned(&state);
             if state.now >= deadline {
                 Poll::Ready(())
             } else {

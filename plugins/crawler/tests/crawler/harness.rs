@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
@@ -44,7 +44,7 @@ fn origin_of(url: &str) -> String {
 
 impl Site {
     pub fn lock(&self) -> MutexGuard<'_, SiteState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
     }
 
     pub fn page(self, url: &str, status: u16, title: &str, links: &[&str]) -> Self {

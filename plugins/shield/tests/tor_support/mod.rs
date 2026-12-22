@@ -9,7 +9,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -87,10 +87,7 @@ impl FakeSocksUpstream {
     }
 
     pub fn seen(&self) -> Vec<Seen> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.seen).clone()
     }
 }
 
@@ -117,11 +114,7 @@ async fn serve_inner(
     answer: Answer,
     log: &Mutex<Vec<Seen>>,
 ) -> io::Result<()> {
-    let push = |entry: Seen| {
-        log.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(entry)
-    };
+    let push = |entry: Seen| seleniumbase_rs_plugin::lock_unpoisoned(log).push(entry);
     let mut greeting = read_vec(stream, 2).await?;
     let methods = read_vec(stream, usize::from(greeting[1])).await?;
     greeting.extend_from_slice(&methods);

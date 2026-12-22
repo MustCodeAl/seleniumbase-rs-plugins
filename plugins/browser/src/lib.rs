@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 
 use seleniumbase_rs_plugin::config::options;
@@ -69,7 +69,7 @@ impl<T> Future for BlockingOp<T> {
     type Output = std::thread::Result<T>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = seleniumbase_rs_plugin::lock_unpoisoned(&self.state);
         if let Some(result) = guard.result.take() {
             Poll::Ready(result)
         } else {
@@ -94,7 +94,7 @@ where
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
             let waker = {
-                let mut guard = worker_state.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut guard = seleniumbase_rs_plugin::lock_unpoisoned(&worker_state);
                 guard.result = Some(outcome);
                 guard.waker.take()
             };
@@ -337,7 +337,7 @@ impl BrowserSession {
     }
 
     fn live(&self) -> MutexGuard<'_, LiveState> {
-        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.live)
     }
 
     fn build_identity(&self, loaded: Option<&ContainerIdentity>) -> ContainerIdentity {

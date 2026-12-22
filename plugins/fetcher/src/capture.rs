@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use seleniumbase_rs_plugin::{Outcome, ResponseView};
@@ -107,7 +107,7 @@ impl CaptureLog {
     }
 
     fn records(&self) -> MutexGuard<'_, VecDeque<Captured>> {
-        self.records.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.records)
     }
 
     pub(crate) fn push(&self, record: Captured) {

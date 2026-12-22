@@ -5,6 +5,14 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-22
+
+### Changed
+
+- Updated `seleniumbase-rs` dependency to `0.17.7`.
+- Centralized mutex poison recovery into `seleniumbase_rs_plugin::lock_unpoisoned` with `clippy.toml` `disallowed-methods` enforcement, eliminating all 66 scattered `PoisonError::into_inner` calls across workspace crates (`deslop` static error count: `66 -> 0`).
+- Added a cached GitLab CI `deslop` job (`v0.5.0`) running `deslop check --severity error`.
+
 ## [0.14.1] - 2026-12-15
 
 ### Changed

@@ -5,7 +5,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use ring::hmac;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -93,10 +93,7 @@ impl FakeControlPort {
 
     /// Every command line received, in order.
     pub fn commands(&self) -> Vec<String> {
-        self.log
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.log).clone()
     }
 
     /// Whether any AUTHENTICATE arrived.
@@ -119,9 +116,7 @@ async fn serve(stream: TcpStream, script: Script, log: Arc<Mutex<Vec<String>>>) 
     let mut challenge: Option<Vec<u8>> = None;
     let mut authenticated = false;
     while let Ok(Some(line)) = lines.next_line().await {
-        log.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(line.clone());
+        seleniumbase_rs_plugin::lock_unpoisoned(&log).push(line.clone());
         let mut close = false;
         let reply = if line == "PROTOCOLINFO 1" {
             format!(

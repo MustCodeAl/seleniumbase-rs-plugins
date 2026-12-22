@@ -1,7 +1,7 @@
 //! Recording fake tab and call recorder.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
     ContextId, ContextSettings, Engine, PageHandle, PageId, PluginError, Result, async_trait,
@@ -49,43 +49,29 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     pub(crate) fn record(&self, call: Call) {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(call);
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.calls).push(call);
     }
 
     pub(crate) fn calls(&self) -> Vec<Call> {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.calls).clone()
     }
 
     pub(crate) fn set_failing(&self, method: &str) {
-        *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = Some(method.to_owned());
+        *seleniumbase_rs_plugin::lock_unpoisoned(&self.failing) = Some(method.to_owned());
     }
 
     pub(crate) fn set_reply(&self, method: &str, reply: Value) {
-        self.replies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(method.to_owned(), reply);
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.replies).insert(method.to_owned(), reply);
     }
 
     pub(crate) fn add_evaluation(&self, substring: &str, reply: Value) {
-        self.evaluations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.evaluations)
             .push((substring.to_owned(), reply));
     }
 
     pub(crate) fn evaluate(&self, expression: &str) -> Result<Value> {
         self.record(Call::Evaluate(expression.to_owned()));
-        let canned = self
-            .evaluations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let canned = seleniumbase_rs_plugin::lock_unpoisoned(&self.evaluations)
             .iter()
             .find(|(substring, _)| expression.contains(substring.as_str()))
             .map(|(_, reply)| reply.clone());
@@ -96,16 +82,13 @@ impl Recorder {
     }
 
     pub(crate) fn set_location(&self, url: &str) {
-        *self.location.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.to_owned());
+        *seleniumbase_rs_plugin::lock_unpoisoned(&self.location) = Some(url.to_owned());
     }
 
     pub(crate) fn current_url(&self) -> Result<String> {
         self.record(Call::Url);
         self.answer("url")?;
-        Ok(self
-            .location
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        Ok(seleniumbase_rs_plugin::lock_unpoisoned(&self.location)
             .clone()
             .unwrap_or_else(|| "about:blank".to_owned()))
     }
@@ -118,11 +101,11 @@ impl Recorder {
     }
 
     pub(crate) fn answer(&self, method: &str) -> Result<Value> {
-        let failing = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
+        let failing = seleniumbase_rs_plugin::lock_unpoisoned(&self.failing);
         if failing.as_deref() == Some(method) {
             return Err(PluginError::other(format!("{method} failed (fake)")));
         }
-        let replies = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+        let replies = seleniumbase_rs_plugin::lock_unpoisoned(&self.replies);
         Ok(replies.get(method).cloned().unwrap_or(Value::Null))
     }
 }

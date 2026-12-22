@@ -24,7 +24,7 @@ pub mod telemetry;
 pub mod tor;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, HostScope, LaunchSettings, Metadata, OptionSpec,
@@ -123,7 +123,7 @@ impl Shield {
         let Some(origin) = origin_of(url) else {
             return;
         };
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = seleniumbase_rs_plugin::lock_unpoisoned(&self.seen);
         if seen.origins.len() < MAX_ORIGINS || seen.origins.contains(&origin) {
             seen.origins.insert(origin);
         } else {
@@ -133,16 +133,13 @@ impl Shield {
 
     /// The remembered origins, sorted, and forgets them.
     pub fn take_origins(&self) -> Vec<String> {
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = seleniumbase_rs_plugin::lock_unpoisoned(&self.seen);
         std::mem::take(&mut *seen).origins.into_iter().collect()
     }
 
     /// How many origins [`remember_origin`](Self::remember_origin) dropped.
     pub fn dropped_origins(&self) -> usize {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .dropped
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.seen).dropped
     }
 
     /// The same options and an empty origin list, for one pooled browser.

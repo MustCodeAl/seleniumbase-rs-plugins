@@ -2,7 +2,7 @@
 //! streams them to a caller-supplied [`Sink`], and supports replay stubbing.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, Metadata, NetRule, NetworkInterest, Outcome, Plugin,
@@ -113,16 +113,13 @@ impl JsonCapture {
             mime: "application/json".to_owned(),
             body,
         };
-        self.stubs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(pattern, entry);
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.stubs).insert(pattern, entry);
     }
 
     /// Look up a replay stub matching `url`.
     #[must_use]
     pub fn stub_for(&self, url: &str) -> Option<CapturedJson> {
-        let stubs = self.stubs.lock().unwrap_or_else(PoisonError::into_inner);
+        let stubs = seleniumbase_rs_plugin::lock_unpoisoned(&self.stubs);
         if let Some(exact) = stubs.get(url) {
             return Some(exact.clone());
         }
@@ -134,12 +131,8 @@ impl JsonCapture {
 
     /// Promote all captured responses into replay stubs keyed by their URL.
     pub fn load_captured_into_replay(&self) -> usize {
-        let captured = self
-            .captured
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let mut stubs = self.stubs.lock().unwrap_or_else(PoisonError::into_inner);
+        let captured = seleniumbase_rs_plugin::lock_unpoisoned(&self.captured).clone();
+        let mut stubs = seleniumbase_rs_plugin::lock_unpoisoned(&self.stubs);
         let count = captured.len();
         for item in captured {
             stubs.insert(item.url.clone(), item);
@@ -150,16 +143,13 @@ impl JsonCapture {
     /// Snapshot all captured JSON records so far.
     #[must_use]
     pub fn captured(&self) -> Vec<CapturedJson> {
-        self.captured
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.captured).clone()
     }
 
     /// Drain and return all captured JSON records.
     #[must_use]
     pub fn drain_captured(&self) -> Vec<CapturedJson> {
-        let mut guard = self.captured.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = seleniumbase_rs_plugin::lock_unpoisoned(&self.captured);
         std::mem::take(&mut *guard)
     }
 
@@ -269,10 +259,7 @@ impl Plugin for JsonCapture {
                 "body": record.body,
             }))?;
         }
-        self.captured
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(record);
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.captured).push(record);
         Ok(())
     }
 }

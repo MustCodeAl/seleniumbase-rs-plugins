@@ -1,7 +1,7 @@
 //! Helpers that drive a [`PluginSet`] the way the host does, and a sink that
 //! keeps what a task records.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use seleniumbase_rs_plugin::{
     PluginError, PluginSet, RequestDecision, RequestView, ResponseView, Result, Sink,
@@ -40,19 +40,13 @@ impl VecSink {
     /// What was recorded, in order.
     #[must_use]
     pub fn lines(&self) -> Vec<Value> {
-        self.lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.lines).clone()
     }
 }
 
 impl Sink for VecSink {
     fn record(&self, line: &Value) -> Result<()> {
-        self.lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(line.clone());
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.lines).push(line.clone());
         Ok(())
     }
 }

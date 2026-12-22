@@ -145,10 +145,7 @@ impl Run<'_, '_> {
         };
         let interval = Duration::from_secs_f64(1.0 / f64::from(rps));
         let wait = {
-            let mut slot = self
-                .next_rate_slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut slot = seleniumbase_rs_plugin::lock_unpoisoned(&self.next_rate_slot);
             let now = Instant::now();
             let target = match *slot {
                 Some(next) if next > now => next,

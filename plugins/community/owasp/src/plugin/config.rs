@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use seleniumbase_rs_plugin::{PluginError, Result as PluginResult};
 use serde::{Deserialize, Serialize};
@@ -220,19 +220,15 @@ impl AuditSession {
     }
 
     fn responses_lock(&self) -> MutexGuard<'_, VecDeque<ObservedResponse>> {
-        self.responses
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.responses)
     }
 
     fn findings_lock(&self) -> MutexGuard<'_, Vec<Finding>> {
-        self.findings.lock().unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.findings)
     }
 
     pub(crate) fn components_lock(&self) -> MutexGuard<'_, Vec<DetectedComponent>> {
-        self.components
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        seleniumbase_rs_plugin::lock_unpoisoned(&self.components)
     }
 
     /// Records a passively observed HTTP response and updates `last_target_url`.
@@ -245,10 +241,7 @@ impl AuditSession {
     ) {
         self.observed_count.fetch_add(1, Ordering::Relaxed);
         {
-            let mut last = self
-                .last_target_url
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut last = seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url);
             if last.is_none() || mime.to_ascii_lowercase().contains("html") {
                 *last = Some(url.clone());
             }
@@ -332,11 +325,7 @@ impl AuditSession {
     }
 
     pub(crate) fn record_extra_cookies(&self, headers: &[(String, String)]) {
-        let url = self
-            .last_target_url
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let url = seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url).clone();
         let ctx = CookieAuditContext::from_url(url.as_deref());
         let mut findings = Vec::new();
         for (header_name, header_val) in headers {
@@ -392,21 +381,14 @@ impl AuditSession {
         self.components_lock().clear();
         self.observed_count.store(0, Ordering::Relaxed);
         self.dropped_findings.store(0, Ordering::Relaxed);
-        *self
-            .last_target_url
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+        *seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url) = None;
     }
 
     /// Compiles an [`OwaspAuditReport`] from the current session state.
     #[must_use]
     pub fn build_report(&self, target_url: Option<String>, deduplicate: bool) -> OwaspAuditReport {
-        let resolved_target = target_url.or_else(|| {
-            self.last_target_url
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
-        });
+        let resolved_target = target_url
+            .or_else(|| seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url).clone());
         OwaspAuditReport::from_parts(
             resolved_target,
             self.findings(),
