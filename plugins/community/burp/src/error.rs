@@ -1,7 +1,5 @@
 //! Typed errors for `seleniumbase-rs-plugin-burp`.
 
-use std::sync::Arc;
-
 use seleniumbase_rs_plugin::CertTrustError;
 use thiserror::Error;
 
@@ -32,7 +30,7 @@ pub enum BurpError {
     Http(#[from] reqwest::Error),
     /// Building the configured HTTP client failed.
     #[error("Burp HTTP client initialization failed: {0}")]
-    ClientInit(#[source] Arc<reqwest::Error>),
+    ClientInit(#[source] reqwest::Error),
     /// Burp returned a non-success HTTP status code.
     #[error("Burp endpoint `{endpoint}` returned HTTP {status}: {body}")]
     ApiStatus {
@@ -63,6 +61,17 @@ pub enum BurpError {
     /// Base64 decoding failed when round-tripping Burp XML items.
     #[error("invalid base64 payload: {0}")]
     InvalidBase64(#[from] base64::DecodeError),
+    /// Parsing an integer field inside a Burp XML element failed.
+    #[error("invalid Burp XML <{tag}> `{value}`: {source}")]
+    InvalidXmlInt {
+        /// XML element tag whose text failed integer parsing.
+        tag: &'static str,
+        /// Raw text inside the XML element.
+        value: String,
+        /// Underlying integer parse error.
+        #[source]
+        source: std::num::ParseIntError,
+    },
     /// Parsing a Burp XML document failed.
     #[error("invalid Burp XML: {0}")]
     InvalidXml(String),

@@ -1,7 +1,7 @@
 //! Async Burp CA certificate fetcher and optional loopback Burp REST / Montoya API client.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -18,7 +18,7 @@ use crate::error::{BurpError, Result};
 const CONNECT_TIMEOUT_CAP_SECS: u64 = 10;
 const ERROR_BODY_PREVIEW_CHARS: usize = 256;
 const HEADER_AUTHORIZATION: &str = "Authorization";
-const HEADER_BURP_API_KEY: &str = "X-Burp-Api-Key";
+const BURP_AUTH_HEADER_NAME: &str = "X-Burp-Api-Key";
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const JSON_MIME: &str = "application/json";
 
@@ -156,9 +156,7 @@ pub async fn fetch_burp_ca_bytes(
         let proxy = Proxy::all(proxy_url)?;
         builder = builder.proxy(proxy);
     }
-    let client = builder
-        .build()
-        .map_err(|err| BurpError::ClientInit(Arc::new(err)))?;
+    let client = builder.build().map_err(BurpError::ClientInit)?;
     let resp = client.get(target).send().await?;
     let status = resp.status().as_u16();
     let bytes = resp.bytes().await?;
@@ -212,7 +210,11 @@ impl BurpClient {
     /// Returns [`BurpError::InvalidUrl`], [`BurpError::NonLoopbackApi`],
     /// [`BurpError::InvalidConfig`], or [`BurpError::ClientInit`].
     pub fn new(base_url: &str, api_key: Option<String>, timeout: Duration) -> Result<Self> {
-        let parsed = validate_http_url(base_url, "invalid Burp API base URL")?;
+        let mut parsed = validate_http_url(base_url, "invalid Burp API base URL")?;
+        if !parsed.path().ends_with('/') {
+            let normalized = format!("{}/", parsed.path());
+            parsed.set_path(&normalized);
+        }
         if !is_loopback_url(&parsed) {
             return Err(BurpError::NonLoopbackApi(base_url.to_owned()));
         }
@@ -228,7 +230,7 @@ impl BurpClient {
             .connect_timeout(connect_timeout)
             .timeout(timeout)
             .build()
-            .map_err(|err| BurpError::ClientInit(Arc::new(err)))?;
+            .map_err(BurpError::ClientInit)?;
         let cleaned_key = api_key.filter(|val| !val.trim().is_empty());
         Ok(Self {
             base_url: parsed,
@@ -352,9 +354,10 @@ impl BurpClient {
     }
 
     fn endpoint_url(&self, path: &str, params: &[(&str, &str)]) -> Result<Url> {
+        let relative = path.trim_start_matches('/');
         let mut url = self
             .base_url
-            .join(path)
+            .join(relative)
             .map_err(|source| BurpError::InvalidUrl {
                 context: "failed to join Burp API endpoint path",
                 source,
@@ -372,7 +375,7 @@ impl BurpClient {
         let mut req = self.http.get(url);
         if let Some(key) = &self.api_key {
             req = req
-                .header(HEADER_BURP_API_KEY, key)
+                .header(BURP_AUTH_HEADER_NAME, key)
                 .header(HEADER_AUTHORIZATION, format!("Bearer {key}"));
         }
         let resp = req.send().await?;
@@ -388,7 +391,7 @@ impl BurpClient {
             .body(body);
         if let Some(key) = &self.api_key {
             req = req
-                .header(HEADER_BURP_API_KEY, key)
+                .header(BURP_AUTH_HEADER_NAME, key)
                 .header(HEADER_AUTHORIZATION, format!("Bearer {key}"));
         }
         let resp = req.send().await?;

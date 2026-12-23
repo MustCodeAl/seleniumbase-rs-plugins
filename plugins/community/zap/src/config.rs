@@ -232,10 +232,16 @@ impl ZapConfig {
         self
     }
 
-    /// Sets the per-request HTTP timeout.
+    /// Sets the per-request HTTP timeout (non-zero sub-second durations are clamped up to 1 second).
     #[must_use]
     pub const fn with_http_timeout(mut self, timeout: Duration) -> Self {
-        self.http_timeout_secs = timeout.as_secs();
+        self.http_timeout_secs = if timeout.is_zero() {
+            0
+        } else if timeout.as_secs() == 0 {
+            1
+        } else {
+            timeout.as_secs()
+        };
         self
     }
 
@@ -258,7 +264,7 @@ impl ZapConfig {
         Duration::from_secs(self.http_timeout_secs)
     }
 
-    /// Returns the passive scan polling interval as a [`Duration`].
+    /// Wait cadence between consecutive `/JSON/pscan/view/recordsToScan/` polls (millisecond precision).
     #[must_use]
     pub const fn passive_scan_poll_interval(&self) -> Duration {
         Duration::from_millis(self.passive_scan_poll_interval_ms)

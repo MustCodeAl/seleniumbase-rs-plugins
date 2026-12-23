@@ -1,7 +1,5 @@
 //! Typed errors for `seleniumbase-rs-plugin-zap`.
 
-use std::sync::Arc;
-
 use seleniumbase_rs_plugin::CertTrustError;
 use thiserror::Error;
 
@@ -32,7 +30,7 @@ pub enum ZapError {
     Http(#[from] reqwest::Error),
     /// Building the configured HTTP client failed.
     #[error("ZAP HTTP client initialization failed: {0}")]
-    ClientInit(#[source] Arc<reqwest::Error>),
+    ClientInit(#[source] reqwest::Error),
     /// ZAP returned a non-success HTTP status code.
     #[error("ZAP API `{endpoint}` returned HTTP {status}: {body}")]
     ApiStatus {
@@ -50,6 +48,19 @@ pub enum ZapError {
         endpoint: String,
         /// Diagnostic message from ZAP or response parser.
         message: String,
+    },
+    /// Parsing an integer field from a ZAP JSON payload failed.
+    #[error("ZAP API `{endpoint}` invalid integer in `{field}` (`{value}`): {source}")]
+    InvalidInteger {
+        /// Requested ZAP endpoint path.
+        endpoint: String,
+        /// Field name inside the ZAP response.
+        field: &'static str,
+        /// Raw string value returned by ZAP.
+        value: String,
+        /// Underlying integer parse error.
+        #[source]
+        source: std::num::ParseIntError,
     },
     /// Serializing or deserializing JSON payloads failed.
     #[error("JSON error: {0}")]

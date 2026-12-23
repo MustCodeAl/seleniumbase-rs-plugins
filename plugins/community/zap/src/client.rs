@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
@@ -16,7 +16,7 @@ use crate::config::{ZapConfig, validate_http_url};
 use crate::error::{Result, ZapError};
 use crate::report::{ZapAlert, ZapConfidence, ZapReport, ZapRisk};
 
-const HEADER_ZAP_API_KEY: &str = "X-ZAP-API-Key";
+const ZAP_AUTH_HEADER_NAME: &str = "X-ZAP-API-Key";
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const FORM_URLENCODED_MIME: &str = "application/x-www-form-urlencoded";
 const CONNECT_TIMEOUT_CAP_SECS: u64 = 10;
@@ -210,7 +210,11 @@ impl ZapClient {
     ///
     /// Returns [`ZapError::InvalidUrl`], [`ZapError::InvalidConfig`], or [`ZapError::ClientInit`].
     pub fn new(base_url: &str, api_key: Option<String>, timeout: Duration) -> Result<Self> {
-        let parsed = validate_http_url(base_url, "invalid ZAP API base URL")?;
+        let mut parsed = validate_http_url(base_url, "invalid ZAP API base URL")?;
+        if !parsed.path().ends_with('/') {
+            let normalized = format!("{}/", parsed.path());
+            parsed.set_path(&normalized);
+        }
         if timeout.is_zero() {
             return Err(ZapError::InvalidConfig(
                 "ZAP client timeout must be greater than zero".to_owned(),
@@ -223,7 +227,7 @@ impl ZapClient {
             .connect_timeout(connect_timeout)
             .timeout(timeout)
             .build()
-            .map_err(|err| ZapError::ClientInit(Arc::new(err)))?;
+            .map_err(ZapError::ClientInit)?;
         let cleaned_key = api_key.filter(|value| !value.trim().is_empty());
         Ok(Self {
             base_url: parsed,
@@ -279,7 +283,7 @@ impl ZapClient {
         let url = self.endpoint_url(ENDPOINT_ROOT_CERT, &[])?;
         let mut req = self.http.get(url);
         if let Some(key) = &self.api_key {
-            req = req.header(HEADER_ZAP_API_KEY, key);
+            req = req.header(ZAP_AUTH_HEADER_NAME, key);
         }
         let resp = req.send().await?;
         let status = resp.status().as_u16();
@@ -498,9 +502,10 @@ impl ZapClient {
     }
 
     fn endpoint_url(&self, path: &str, params: &[(&str, &str)]) -> Result<Url> {
+        let relative = path.trim_start_matches('/');
         let mut url = self
             .base_url
-            .join(path)
+            .join(relative)
             .map_err(|source| ZapError::InvalidUrl {
                 context: "failed to join ZAP endpoint path",
                 source,
@@ -518,7 +523,7 @@ impl ZapClient {
         let url = self.endpoint_url(endpoint, params)?;
         let mut req = self.http.get(url);
         if let Some(key) = &self.api_key {
-            req = req.header(HEADER_ZAP_API_KEY, key);
+            req = req.header(ZAP_AUTH_HEADER_NAME, key);
         }
         let resp = req.send().await?;
         decode_zap_json_response(endpoint, resp).await
@@ -532,7 +537,7 @@ impl ZapClient {
             .header(HEADER_CONTENT_TYPE, FORM_URLENCODED_MIME)
             .body(form_body);
         if let Some(key) = &self.api_key {
-            req = req.header(HEADER_ZAP_API_KEY, key);
+            req = req.header(ZAP_AUTH_HEADER_NAME, key);
         }
         let resp = req.send().await?;
         decode_zap_json_response(endpoint, resp).await
@@ -595,7 +600,7 @@ fn parse_import_result(endpoint: &str, value: &Value) -> Result<ZapImportResult>
     })
 }
 
-fn parse_u64_field(endpoint: &str, value: &Value, field: &str) -> Result<u64> {
+fn parse_u64_field(endpoint: &str, value: &Value, field: &'static str) -> Result<u64> {
     let raw = value.get(field).ok_or_else(|| ZapError::ApiResponse {
         endpoint: endpoint.to_owned(),
         message: format!("missing `{field}` field"),
@@ -607,9 +612,11 @@ fn parse_u64_field(endpoint: &str, value: &Value, field: &str) -> Result<u64> {
         return text
             .trim()
             .parse::<u64>()
-            .map_err(|_| ZapError::ApiResponse {
+            .map_err(|source| ZapError::InvalidInteger {
                 endpoint: endpoint.to_owned(),
-                message: format!("`{field}` value `{text}` is not an unsigned integer"),
+                field,
+                value: text.to_owned(),
+                source,
             });
     }
     Err(ZapError::ApiResponse {

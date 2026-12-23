@@ -88,7 +88,9 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockBurpState
                 "application/json",
                 json!({"error": "unauthorized"}).to_string().into_bytes(),
             )
-        } else if req.target.starts_with("/v0.1/scope") {
+        } else if req.target.starts_with("/v0.1/scope")
+            || req.target.starts_with("/burp-api/v0.1/scope")
+        {
             let in_scope = req.target.contains("app.example.test");
             (
                 200,
@@ -466,4 +468,70 @@ async fn burp_loopback_api_client_and_export_task_work_offline() {
             && req.body.contains("\"requestBase64\"")
             && req.body.contains("\"tabName\":\"Login Check\"")
     }));
+}
+
+#[tokio::test]
+async fn burp_handles_self_closing_xml_tags_subpath_prefix_and_subsecond_timeout() {
+    let self_closing_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<items burpVersion="2024.11" exportTime="2026-12-23T20:05:00Z">
+  <item>
+    <time>2026-12-23T20:00:00Z</time>
+    <url>https://app.example.test/</url>
+    <host ip="203.0.113.10">app.example.test</host>
+    <port>443</port>
+    <protocol>https</protocol>
+    <method>GET</method>
+    <path>/</path>
+    <extension/>
+    <request base64="true">R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGFwcC5leGFtcGxlLnRlc3QNCg0K</request>
+    <status>200</status>
+    <responselength>17</responselength>
+    <mimetype>HTML</mimetype>
+    <response base64="true">SFRUUC8xLjEgMjAwIE9LDQoNCm9r</response>
+    <comment/>
+  </item>
+</items>"#;
+
+    let parsed = BurpXmlExport::from_xml(self_closing_xml).expect("parse self-closing XML tags");
+    assert_eq!(parsed.items.len(), 1);
+    assert_eq!(parsed.items[0].extension, None);
+    assert_eq!(parsed.items[0].comment, "");
+
+    let ftp_err = BurpHttpItem::from_exchange(
+        "2026-12-23T20:00:00Z",
+        "GET",
+        "ftp://files.example.test/archive.tar",
+        Vec::new(),
+        200,
+        "application/octet-stream",
+        Vec::new(),
+    );
+    assert!(matches!(ftp_err, Err(BurpError::InvalidConfig(_))));
+
+    let cfg = BurpConfig::new()
+        .with_pinned_spki(EC_PIN)
+        .with_http_timeout(Duration::from_millis(500));
+    assert_eq!(cfg.http_timeout_secs, 1);
+    cfg.validate().expect("sub-second timeout clamps to 1s");
+
+    let state = Arc::new(Mutex::new(MockBurpState::default()));
+    let base_url = spawn_mock_burp(Arc::clone(&state)).await;
+    let prefixed_client = BurpClient::new(
+        &format!("{base_url}/burp-api"),
+        None,
+        Duration::from_secs(5),
+    )
+    .expect("prefixed BurpClient");
+    let scope = prefixed_client
+        .check_scope("https://app.example.test/page")
+        .await
+        .expect("prefixed scope check");
+    assert!(scope.in_scope);
+    let recorded = state.lock().expect("state").requests.clone();
+    assert!(
+        recorded
+            .iter()
+            .any(|req| req.target.starts_with("/burp-api/v0.1/scope")),
+        "expected preserved /burp-api subpath, got {recorded:?}"
+    );
 }

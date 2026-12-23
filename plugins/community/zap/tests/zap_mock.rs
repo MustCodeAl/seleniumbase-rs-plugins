@@ -83,7 +83,11 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockZapState>
                 "application/json",
                 json!({"code": "bad_api_key", "message": "Invalid ZAP API key"}).to_string(),
             )
-        } else if req.target.starts_with("/OTHER/core/other/rootcert/") {
+        } else if req.target.starts_with("/OTHER/core/other/rootcert/")
+            || req
+                .target
+                .starts_with("/zap-prefix/OTHER/core/other/rootcert/")
+        {
             (200u16, "application/x-pem-file", EC_CA_PEM.to_owned())
         } else if req.target.starts_with("/JSON/exim/action/importHar/") {
             (
@@ -471,4 +475,35 @@ async fn zap_task_refuses_active_scan_in_passive_only_mode_and_exports_sarif() {
 
     let bad_client = ZapClient::new("http://127.0.0.1:8080", None, Duration::ZERO);
     assert!(matches!(bad_client, Err(ZapError::InvalidConfig(_))));
+}
+
+#[tokio::test]
+async fn zap_preserves_api_subpath_prefix_and_clamps_subsecond_timeout() {
+    let cfg = ZapConfig::new()
+        .with_pinned_spki(EC_PIN)
+        .with_http_timeout(Duration::from_millis(500));
+    assert_eq!(cfg.http_timeout_secs, 1);
+    cfg.validate().expect("sub-second timeout clamps to 1s");
+
+    let state = Arc::new(Mutex::new(MockZapState::default()));
+    let base_url = spawn_mock_zap(Arc::clone(&state)).await;
+    let client = ZapClient::new(
+        &format!("{base_url}/zap-prefix"),
+        None,
+        Duration::from_secs(5),
+    )
+    .expect("prefixed ZapClient");
+    let pin = client
+        .fetch_root_ca_spki_pin()
+        .await
+        .expect("fetch CA via subpath prefix");
+    assert_eq!(pin, EC_PIN);
+
+    let recorded = state.lock().expect("state").requests.clone();
+    assert!(
+        recorded
+            .iter()
+            .any(|req| req.target == "/zap-prefix/OTHER/core/other/rootcert/"),
+        "expected preserved /zap-prefix subpath, got {recorded:?}"
+    );
 }

@@ -17,6 +17,8 @@ pub const NETSCAPE_COOKIE_HEADER: &str = "# Netscape HTTP Cookie File";
 
 const DEFAULT_HTTP_PORT: u16 = 80;
 const DEFAULT_HTTPS_PORT: u16 = 443;
+const HTTP_CRLF_HEADER_SEP: &[u8] = b"\r\n\r\n";
+const HTTP_LF_HEADER_SEP: &[u8] = b"\n\n";
 
 /// One captured HTTP request/response exchange suitable for Burp XML and HAR 1.2 export.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +63,8 @@ impl BurpHttpItem {
     ///
     /// # Errors
     ///
-    /// Returns [`BurpError::InvalidUrl`] when `url` cannot be parsed as an HTTP(S) URL.
+    /// Returns [`BurpError::InvalidUrl`] when `url` cannot be parsed or
+    /// [`BurpError::InvalidConfig`] when `url` is not an HTTP(S) URL with a host.
     pub fn from_exchange(
         time: impl Into<String>,
         method: impl Into<String>,
@@ -71,10 +74,7 @@ impl BurpHttpItem {
         mime_type: impl Into<String>,
         response: Vec<u8>,
     ) -> Result<Self> {
-        let parsed = Url::parse(url).map_err(|source| BurpError::InvalidUrl {
-            context: "invalid Burp item URL",
-            source,
-        })?;
+        let parsed = crate::config::validate_http_url(url, "invalid Burp item URL")?;
         let protocol = parsed.scheme().to_owned();
         let host = parsed
             .host_str()
@@ -523,13 +523,13 @@ fn sanitize_cookie_field(raw: &str) -> String {
 
 fn parse_raw_http_headers_and_body(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
     let split = raw
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .map(|pos| (pos, 4usize))
+        .windows(HTTP_CRLF_HEADER_SEP.len())
+        .position(|window| window == HTTP_CRLF_HEADER_SEP)
+        .map(|pos| (pos, HTTP_CRLF_HEADER_SEP.len()))
         .or_else(|| {
-            raw.windows(2)
-                .position(|window| window == b"\n\n")
-                .map(|pos| (pos, 2usize))
+            raw.windows(HTTP_LF_HEADER_SEP.len())
+                .position(|window| window == HTTP_LF_HEADER_SEP)
+                .map(|pos| (pos, HTTP_LF_HEADER_SEP.len()))
         });
 
     let (head_bytes, body_bytes) = match split {
@@ -611,6 +611,9 @@ fn extract_tag<'xml>(block: &'xml str, tag: &str) -> Result<(String, &'xml str)>
         .find('>')
         .ok_or_else(|| BurpError::InvalidXml(format!("unterminated <{tag}> tag")))?;
     let open_tag = &block[open_start..open_start + prefix.len() + open_end_rel + 1];
+    if open_tag.ends_with("/>") {
+        return Ok((open_tag.to_owned(), ""));
+    }
     let inner_start = open_start + prefix.len() + open_end_rel + 1;
     let closing = format!("</{tag}>");
     let inner_end_rel = block[inner_start..]
@@ -638,11 +641,19 @@ fn parse_item_block(block: &str) -> Result<BurpHttpItem> {
     let port = port_raw
         .trim()
         .parse::<u16>()
-        .map_err(|_| BurpError::InvalidXml(format!("invalid <port>: `{port_raw}`")))?;
+        .map_err(|source| BurpError::InvalidXmlInt {
+            tag: "port",
+            value: port_raw.to_owned(),
+            source,
+        })?;
     let status = status_raw
         .trim()
         .parse::<u16>()
-        .map_err(|_| BurpError::InvalidXml(format!("invalid <status>: `{status_raw}`")))?;
+        .map_err(|source| BurpError::InvalidXmlInt {
+            tag: "status",
+            value: status_raw.to_owned(),
+            source,
+        })?;
 
     let request = decode_payload_tag(&req_tag, req_raw)?;
     let response = decode_payload_tag(&resp_tag, resp_raw)?;

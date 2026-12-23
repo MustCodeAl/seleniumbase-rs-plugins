@@ -204,10 +204,16 @@ impl BurpConfig {
         self
     }
 
-    /// Sets the per-request HTTP timeout.
+    /// Sets the per-request HTTP timeout (non-zero sub-second durations are clamped up to 1 second).
     #[must_use]
     pub const fn with_http_timeout(mut self, timeout: Duration) -> Self {
-        self.http_timeout_secs = timeout.as_secs();
+        self.http_timeout_secs = if timeout.is_zero() {
+            0
+        } else if timeout.as_secs() == 0 {
+            1
+        } else {
+            timeout.as_secs()
+        };
         self
     }
 
