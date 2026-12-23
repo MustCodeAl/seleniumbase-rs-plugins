@@ -19,6 +19,7 @@ members = [
     "plugins/community/antibot-detector",
     "plugins/community/behavior-dataset",
     "plugins/community/block-resources",
+    "plugins/community/burp",
     "plugins/community/checkout",
     "plugins/community/cloud-logging",
     "plugins/community/imap",
@@ -26,6 +27,7 @@ members = [
     "plugins/community/ocr",
     "plugins/community/owasp",
     "plugins/community/visual-cloud",
+    "plugins/community/zap",
 ]
 exclude = ["template"]
 

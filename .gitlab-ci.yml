@@ -49,7 +49,7 @@ variables:
   MISE_VERSION: "v2026.12.0"
   MISE_INSTALL_PATH: /usr/local/bin/mise
   MBX_VERSION: "v2.0.1"
-  DESLOP_VERSION: "v0.5.0"
+  DESLOP_VERSION: "v0.6.0"
 
 .rules_automatic:
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"

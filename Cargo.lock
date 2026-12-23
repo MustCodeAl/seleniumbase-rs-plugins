@@ -2070,6 +2070,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "seleniumbase-rs-plugin-burp"
+version = "0.14.2"
+dependencies = [
+ "async-trait",
+ "base64",
+ "reqwest",
+ "rustls",
+ "seleniumbase-rs-plugin",
+ "seleniumbase-rs-plugin-testing",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "seleniumbase-rs-plugin-checkout"
 version = "0.14.2"
 dependencies = [
@@ -2276,6 +2294,23 @@ dependencies = [
  "seleniumbase-rs-plugin",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "seleniumbase-rs-plugin-zap"
+version = "0.14.2"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "rustls",
+ "seleniumbase-rs-plugin",
+ "seleniumbase-rs-plugin-testing",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "url",
