@@ -1,9 +1,11 @@
 //! Launch settings, packages, and interaction descriptors.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::cert_trust::{self, CertTrustError};
 use crate::handles::{BrowserFamily, Engine, PageId};
 
 /// What the set checks a plugin against before a browser starts.
@@ -34,6 +36,10 @@ pub struct LaunchSettings {
     pub extensions: Vec<PathBuf>,
     /// The proxy server, such as `http://127.0.0.1:8080`.
     pub proxy: Option<String>,
+    /// Validated 44-character standard Base64 SHA-256 SPKI pins for additional trusted CA
+    /// certificates (translated by the host into Chromium's `--ignore-certificate-errors-spki-list`).
+    /// Requires [`Capability::LaunchCertTrust`](crate::Capability::LaunchCertTrust).
+    pub trusted_ca_spkis: Vec<String>,
     /// Whether the browser runs without a window.
     pub headless: bool,
     /// Host-resolver rules; the host joins them into one switch.
@@ -59,6 +65,52 @@ impl LaunchSettings {
     /// Sets the profile. For the host, before plugins run.
     pub fn set_profile(&mut self, profile: ProfileView) {
         self.profile = profile;
+    }
+
+    /// Validates and appends a 44-character standard Base64 SHA-256 SPKI pin to
+    /// [`Self::trusted_ca_spkis`] without inserting duplicates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CertTrustError::InvalidSpkiPin`] when `pin` is not a canonical
+    /// 44-character standard Base64 SHA-256 hash.
+    pub fn trust_ca_spki(&mut self, pin: impl Into<String>) -> Result<(), CertTrustError> {
+        let pin = pin.into();
+        cert_trust::validate_spki_sha256_pin(&pin)?;
+        if !self.trusted_ca_spkis.contains(&pin) {
+            self.trusted_ca_spkis.push(pin);
+        }
+        Ok(())
+    }
+
+    /// Computes a validated SHA-256 SPKI pin from PEM or DER X.509 certificate
+    /// bytes, appends it to [`Self::trusted_ca_spkis`], and returns the pin.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CertTrustError`] when `cert_bytes` is empty or is not a valid
+    /// PEM or DER X.509 certificate.
+    pub fn trust_ca_cert_bytes(&mut self, cert_bytes: &[u8]) -> Result<String, CertTrustError> {
+        let pin = cert_trust::spki_sha256_pin_from_cert_bytes(cert_bytes)?;
+        self.trust_ca_spki(pin.clone())?;
+        Ok(pin)
+    }
+
+    /// Computes a validated 44-character standard Base64 SHA-256 SPKI pin from
+    /// PEM or DER X.509 certificate bytes without mutating launch settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CertTrustError`] when `cert_bytes` is empty or is not a valid
+    /// PEM or DER X.509 certificate.
+    pub fn spki_pin_from_cert_bytes(cert_bytes: &[u8]) -> Result<String, CertTrustError> {
+        cert_trust::spki_sha256_pin_from_cert_bytes(cert_bytes)
+    }
+
+    /// Deterministically sorts and deduplicates [`Self::trusted_ca_spkis`].
+    pub fn normalize_trusted_ca_spkis(&mut self) {
+        let unique: BTreeSet<String> = self.trusted_ca_spkis.drain(..).collect();
+        self.trusted_ca_spkis.extend(unique);
     }
 }
 

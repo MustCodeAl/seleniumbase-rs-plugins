@@ -24,6 +24,14 @@ pub struct AuditRow {
     pub enforcement: Enforcement,
 }
 
+impl AuditRow {
+    /// Human-readable consent and risk justification for [`Self::capability`].
+    #[must_use]
+    pub fn consent_summary(&self) -> &'static str {
+        self.capability.consent_summary()
+    }
+}
+
 /// Checks what a plugin declares outside its metadata: network interest and
 /// a task need the matching capability, granted and offered by the host.
 pub(super) fn verify_declarations(

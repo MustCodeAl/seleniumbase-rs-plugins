@@ -118,6 +118,7 @@
 //! ```
 
 mod capability;
+mod cert_trust;
 pub mod config;
 mod error;
 mod guard;
@@ -137,6 +138,11 @@ pub use async_trait::async_trait;
 pub use capability::{
     Capability, CapabilitySet, Enforcement, HostScope, NetScope, ParseCapabilityError, PathScope,
     RawKind, Risk,
+};
+pub use cert_trust::{
+    CertTrustError, SPKI_SHA256_PIN_LEN, is_valid_spki_sha256_pin, merge_spki_pins,
+    spki_sha256_pin_from_cert_bytes, spki_sha256_pin_from_der, spki_sha256_pin_from_pem,
+    validate_spki_sha256_pin,
 };
 pub use config::{Configurable, Descriptor, PluginSpec, Registry};
 pub use error::{PluginError, Result};
