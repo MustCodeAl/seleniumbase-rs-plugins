@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::{
-    Capability, Category, Clock, JobRunner, Metadata, NoPrompt, NullSink, PageHandle, Plugin,
-    PluginError, PluginSet, Prompt, Result, Sink, Task, TaskContext, Timer, async_trait,
+    ArtifactWriter, Capability, Category, Clock, DirArtifactWriter, JobRunner,
+    MemoryArtifactWriter, Metadata, NoPrompt, NullSink, PageHandle, Plugin, PluginError, PluginSet,
+    Prompt, Result, Sink, Task, TaskContext, Timer, async_trait, validate_artifact_path,
 };
 use seleniumbase_rs_plugin_testing::{
     Call, ManualTimer, RecordingBrowser, RecordingPage, VecSink, block_on,
@@ -238,4 +239,66 @@ fn a_sleep_ends_when_the_timer_reaches_it_and_now_follows_the_timer() {
         timer.sleep(Duration::ZERO).as_mut().poll(&mut cx),
         Poll::Ready(())
     );
+}
+
+#[test]
+fn task_context_artifacts_enforces_capability_and_path_safety() {
+    let set = PluginSet::new()
+        .with(Worker {
+            caps: vec![Capability::Task, Capability::ArtifactsWrite],
+            ..Worker::new("writer")
+        })
+        .unwrap()
+        .with(Worker::new("no-cap"))
+        .unwrap();
+    let timer = Arc::new(ManualTimer::new());
+    let clock = Clock::new(timer);
+    let browser = RecordingBrowser::new();
+    let sink = VecSink::new();
+    let input = Value::Null;
+
+    let without_writer = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
+    assert!(!without_writer.has_artifacts());
+    assert!(matches!(
+        without_writer.artifacts("writer").err().unwrap(),
+        PluginError::NotSupported(_)
+    ));
+    assert!(matches!(
+        without_writer.artifacts("no-cap").err().unwrap(),
+        PluginError::Capability { capability, .. } if capability == "artifacts.write"
+    ));
+
+    let mem = Arc::new(MemoryArtifactWriter::new());
+    let with_writer = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
+        .with_artifacts(mem.clone());
+    assert!(with_writer.has_artifacts());
+    let writer = with_writer.artifacts("writer").unwrap();
+    writer.write("nested/report.json", br#"{"ok":1}"#).unwrap();
+    assert_eq!(mem.get("nested/report.json").unwrap(), br#"{"ok":1}"#);
+
+    for bad in [
+        "",
+        ".",
+        "..",
+        "../escape",
+        "/etc/passwd",
+        "a/../../b",
+        "a\0b",
+        "a\\b",
+    ] {
+        assert!(
+            validate_artifact_path(bad).is_err(),
+            "expected invalid path `{bad}`"
+        );
+        assert!(writer.write(bad, b"x").is_err(), "{bad}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let dir_writer = DirArtifactWriter::new(dir.path());
+    dir_writer.write("sub/out.txt", b"hello").unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("sub/out.txt")).unwrap(),
+        b"hello"
+    );
+    assert!(dir_writer.write("../escape.txt", b"bad").is_err());
 }

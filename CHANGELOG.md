@@ -3,6 +3,30 @@
 All notable changes to the crates in this repository. The crates share one
 version across all published plugins and plugin crates.
 
+## [0.16.0] - 2026-12-24
+
+### Added
+
+- **Synthetic response fulfillment in `seleniumbase-rs-plugin`**: Added `FulfilledResponse` and `RequestDecision::Fulfill(FulfilledResponse)` gated by `Capability::NetFulfill` (`net.fulfill`) in `PluginSet::on_request` with deny-overrides semantics (any `Block` still wins, ungranted `Fulfill` blocks the request, and the first granted `Fulfill` wins otherwise), plus `RequestFilter::documents()` for document-only filtering.
+- **Scoped task artifact writers in `seleniumbase-rs-plugin`**: Added `ArtifactWriter`, `DirArtifactWriter`, `MemoryArtifactWriter`, and `validate_artifact_path`, wired onto `TaskContext` via `with_artifacts`, `has_artifacts`, and `artifacts(plugin)` (enforcing `Capability::ArtifactsWrite`), along with accessor methods (`browser()`, `input()`, `sink()`, `plugins()`, `clock()`, `prompt()`) on `TaskContext`.
+- **Configurable WASM plugins & unified switch policy (`seleniumbase-rs-plugin`, `wasm` feature)**: Implemented `Configurable` (`"wasm"`) for `WasmPlugin` (`path`, `allowed_capabilities`, `max_module_bytes`, `max_memory_bytes`, `fuel_per_call`, `max_value_bytes`) with capability enforcement, and unified `wasm::constants::FORBIDDEN_FLAGS` directly with `switch_policy::REFUSED_SWITCHES`.
+- **WebDriver test-hook support & legacy deprecation warning (`seleniumbase-rs-plugin`)**: Updated `HostInfo::supports` to allow `Capability::TestHooks` on `HostKind::WebDriverChromium` and `HostKind::WebDriverOther`, and added a once-per-plugin `tracing::warn!` deprecation log when a non-strict `PluginSet` checks or runs a plugin using `Metadata::legacy()`.
+- **`seleniumbase-rs-plugin-shield`**: Added opt-in `sweep_stale_profiles` (safe temporary browser profile sweeping on `before_launch` that skips symlinks, active `SingletonLock` PIDs, recent profiles, and unrelated directories) and `clear_between_tests` (tracks visited document origins across `after_navigate`/`on_response` and clears cookies and origin storage on `on_test_end` via CDP or JS storage fallback on non-CDP engines).
+- **`seleniumbase-rs-plugin-crawler`**: Added `use_sitemaps` (`<origin>/sitemap.xml` discovery and in-scope URL enqueueing) and scoped artifact persistence via `TaskContext::artifacts` (`report_output` JSON report, `warc_output` ISO 28500 WARC archive, and `graph_output` JSON `LinkGraphStore`).
+- **`seleniumbase-rs-plugin-extractor`**: Added `auto_save` configuration and task-input support to persist per-page extraction JSON artifacts (`extractor/page-NNNN.json`) via `TaskContext::artifacts` (`Capability::ArtifactsWrite`).
+- **`seleniumbase-rs-plugin-response-cache` & `seleniumbase-rs-plugin-json-capture`**: Wired `RequestDecision::Fulfill(FulfilledResponse)` with `Capability::NetFulfill` for in-flight cache hits (`block_on_cache_hit`) and registered replay stubs (`block_live_on_replay`), and extracted `response-cache`'s disk store into `src/store.rs`.
+- **Community plugin `Configurable` & `Task` integrations**:
+  - `antibot-detector`: implemented `Configurable` (`"antibot-detector"`) with strict option validation.
+  - `seleniumbase-rs-plugin-checkout`: implemented `Task` (`src/task.rs`) for `store_profile`, `load_profile`, `verify_profile`, and `list_profiles` with encrypted profile storage (`key_hex`).
+  - `seleniumbase-rs-plugin-langchain`: implemented `Configurable`, `Plugin`, and `Task` (`LangChainPlugin`, `LangChainConfig`) for `load`, `load_page`, `load_url`, and agent `ToolInput` execution.
+  - `seleniumbase-rs-plugin-ocr`: added pinned SHA-256 model verification (`verify_models_dir`, `OcrError::ModelDigestMismatch`) and external `tesseract` CLI execution (`run_tesseract`, `resolve_tesseract_bin`, `TESSERACT_BIN_ENV`, `OcrExtraction`, `OcrLine`) with TSV line/confidence parsing.
+
+### Changed
+
+- Updated `seleniumbase-rs` workspace dependency from `0.17.7` to `0.18.0` (`branch = "main"`).
+- Bumped workspace and internal crate versions from `0.15.0` to `0.16.0`.
+- Modularized `crates/seleniumbase-rs-plugin/src/network`, `plugins/crawler/src/crawl`, `plugins/extractor/src`, and `plugins/shield/src`, reduced end-of-crawl cloning via `Crawl::into_report`, and documented `# Errors` on all fallible `Plugin` trait hooks.
+
 ## [0.15.0] - 2026-12-23
 
 ### Added

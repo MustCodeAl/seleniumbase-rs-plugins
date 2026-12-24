@@ -160,6 +160,7 @@ pub(crate) struct TaskInput {
     jobs: Vec<Request>,
     extract: Request,
     delay_ms: u64,
+    auto_save: Option<bool>,
 }
 
 impl TaskInput {
@@ -186,6 +187,10 @@ impl TaskInput {
 
     pub(crate) fn delay(&self) -> Duration {
         Duration::from_millis(self.delay_ms)
+    }
+
+    pub(crate) fn auto_save(&self) -> Option<bool> {
+        self.auto_save
     }
 
     /// One request per page.

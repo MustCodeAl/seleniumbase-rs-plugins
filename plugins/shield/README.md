@@ -45,8 +45,8 @@ let plugins = PluginSet::strict().with(shield)?;
 | `extra_block_hosts` | `[]` | Plain host names (no scheme, port, path, or `*`) |
 | `safe_browsing` | `true` | `false` disables Safe Browsing via prefs |
 | `tor` | unset | `true` (default `127.0.0.1:9050`, `per-context` isolation), `false`, or `[plugins.shield.tor]` table (`socks`, `isolation`, `control`, `control_auth`, `require_bootstrapped`, `probe_timeout_ms`). Requires the `tor` feature. |
-| `sweep_stale_profiles` | `false` | Not implemented; `true` returns a config error |
-| `clear_between_tests` | `false` | Not implemented; `true` returns a config error |
+| `sweep_stale_profiles` | `false` | `true` sweeps stale `sb-cdp-*` / Chromium temp profiles from dead PIDs on launch |
+| `clear_between_tests` | `false` | `true` tracks visited origins and clears cookies/storage on test end |
 
 ```toml
 [plugins.shield]

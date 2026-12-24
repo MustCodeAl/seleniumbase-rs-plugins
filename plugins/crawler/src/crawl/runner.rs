@@ -1,54 +1,41 @@
-//! [`Crawler`] plugin implementation, breadth-first walk loop, and async state I/O.
+//! [`Crawler`] state, breadth-first walk loop, sitemap seeding, and async state I/O.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use seleniumbase_rs_plugin::{
-    BrowserHandle, Capability, Category, Configurable, Metadata, NavDecision, Navigation,
-    NetworkInterest, PageHandle, PathScope, Plugin, PluginError, ProtocolEvent, RequestFilter,
-    Requirements, ResourceKind, ResponseView, Result, Task, TaskContext, TestInfo, TestOutcome,
-    TestVerdict, async_trait, config::options,
-};
+use seleniumbase_rs_plugin::{BrowserHandle, PageHandle, PluginError, Result, TaskContext};
 use serde_json::{Value, json};
 
 use crate::config::{CrawlerConfig, NAME, bad};
 use crate::nav::robots::Robots;
 use crate::nav::scope::Matcher;
-use crate::report::{JsError, MAX_JS_ERRORS, Report};
+use crate::report::{JsError, Report};
 use crate::state::{self, Loaded};
 use crate::url::{WebUrl, normalise};
 
-use super::page::{fetch_robots_page, record_landed, visit_page};
+use super::artifacts::persist_artifacts;
+use super::page::{fetch_robots_page, fetch_sitemap_page, record_landed, visit_page};
 use super::types::{Crawl, MAX_STARTS, SAVE_EVERY, TaskInput, Visit, VisitOptions};
-
-/// The DevTools events the plugin reads console errors from.
-static EVENTS: [&str; 2] = ["Runtime.exceptionThrown", "Log.entryAdded"];
-
-/// The most document statuses kept while a crawl runs.
-const MAX_STATUSES: usize = 10_000;
-
-/// The longest console message kept.
-const MAX_MESSAGE_CHARS: usize = 500;
 
 /// What the hooks know about the crawl that is running.
 #[derive(Debug, Default)]
-struct Live {
-    active: bool,
+pub(super) struct Live {
+    pub(super) active: bool,
     /// The address the crawl is on, for console errors.
-    current: Option<String>,
-    matcher: Option<Arc<Matcher>>,
+    pub(super) current: Option<String>,
+    pub(super) matcher: Option<Arc<Matcher>>,
     /// The statuses of the documents the host reported.
-    statuses: HashMap<String, u16>,
-    js_errors: Vec<JsError>,
-    js_total: usize,
+    pub(super) statuses: HashMap<String, u16>,
+    pub(super) js_errors: Vec<JsError>,
+    pub(super) js_total: usize,
 }
 
 /// The report of the last crawl, and whether a test has been judged by it.
 #[derive(Debug)]
-struct Finished {
-    report: Report,
-    judged: bool,
+pub(super) struct Finished {
+    pub(super) report: Report,
+    pub(super) judged: bool,
 }
 
 /// Marks the crawl as over when dropped, however the run ended.
@@ -105,11 +92,11 @@ impl Crawler {
         self.live().active
     }
 
-    fn live(&self) -> MutexGuard<'_, Live> {
+    pub(super) fn live(&self) -> MutexGuard<'_, Live> {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.live)
     }
 
-    fn finished(&self) -> MutexGuard<'_, Option<Finished>> {
+    pub(super) fn finished(&self) -> MutexGuard<'_, Option<Finished>> {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.finished)
     }
 
@@ -135,200 +122,7 @@ impl Crawler {
     fn recorded_status(&self, url: &str) -> Option<u16> {
         self.live().statuses.get(url).copied()
     }
-}
 
-#[async_trait]
-impl Plugin for Crawler {
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn requirements(&self) -> Requirements {
-        Requirements::CHROMIUM_ONLY
-    }
-
-    /// The metadata of [`Configurable::describe`], plus read and write access
-    /// to the `state_file` (and the temporary file beside it) when there is one.
-    fn metadata(&self) -> Metadata {
-        let mut metadata = Self::describe();
-        if let Some(path) = &self.config.state_file {
-            let paths = vec![path.clone(), state::temp_path(path)];
-            metadata = metadata
-                .capability(Capability::HostFsRead(PathScope::Declared(vec![
-                    path.clone(),
-                ])))
-                .capability(Capability::HostFsWrite(PathScope::Declared(paths)));
-        }
-        metadata
-    }
-
-    fn network(&self) -> NetworkInterest {
-        NetworkInterest::none().observe(RequestFilter::any().kinds([ResourceKind::Document]))
-    }
-
-    fn protocol_events(&self) -> &[&str] {
-        &EVENTS
-    }
-
-    fn task(&self) -> Option<&dyn Task> {
-        Some(self)
-    }
-
-    /// While a crawl runs, cancels a navigation to an address outside the
-    /// scope. Outside a crawl it lets everything through.
-    async fn before_navigate(
-        &self,
-        _page: &dyn PageHandle,
-        navigation: &Navigation,
-    ) -> Result<NavDecision> {
-        // Ignore `about:blank` because fresh tabs start on it before any real crawl navigation.
-        if navigation.url == "about:blank" {
-            return Ok(NavDecision::Continue);
-        }
-
-        let matcher = {
-            let live = self.live();
-            if !live.active {
-                return Ok(NavDecision::Continue);
-            }
-            live.matcher.clone()
-        };
-        let allowed = matcher.is_some_and(|matcher| {
-            normalise(&navigation.url).is_some_and(|url| matcher.host_allows(&url))
-        });
-        Ok(if allowed {
-            NavDecision::Continue
-        } else {
-            NavDecision::Cancel(format!("{} is outside the crawl scope", navigation.url))
-        })
-    }
-
-    /// Keeps the status of the documents loaded during a crawl, for pages whose
-    /// navigation timing does not say.
-    async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
-        if response.request.kind != ResourceKind::Document || response.status == 0 {
-            return Ok(());
-        }
-        let Some(url) = normalise(&response.request.url) else {
-            return Ok(());
-        };
-        let mut live = self.live();
-        if live.active && (live.statuses.len() < MAX_STATUSES || live.statuses.contains_key(&url)) {
-            live.statuses.insert(url, response.status);
-        }
-        Ok(())
-    }
-
-    /// Records the console errors of a crawl.
-    async fn on_protocol_event(
-        &self,
-        _browser: &dyn BrowserHandle,
-        event: &ProtocolEvent,
-    ) -> Result<()> {
-        let message = match event.method.as_str() {
-            "Runtime.exceptionThrown" => {
-                let details = &event.params["exceptionDetails"];
-                details["exception"]["description"]
-                    .as_str()
-                    .or_else(|| details["text"].as_str())
-                    .map(str::to_owned)
-            }
-            "Log.entryAdded" => {
-                let entry = &event.params["entry"];
-                if entry["level"] == "error" {
-                    entry["text"]
-                        .as_str()
-                        .map(|text| match entry["url"].as_str() {
-                            Some(url) if !url.is_empty() => format!("{text} ({url})"),
-                            _ => text.to_owned(),
-                        })
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let Some(message) = message else {
-            return Ok(());
-        };
-        let mut live = self.live();
-        if !live.active {
-            return Ok(());
-        }
-        live.js_total += 1;
-        if live.js_errors.len() < MAX_JS_ERRORS {
-            let page = live.current.clone();
-            live.js_errors.push(JsError {
-                page,
-                message: message.chars().take(MAX_MESSAGE_CHARS).collect(),
-            });
-        }
-        Ok(())
-    }
-
-    /// Fails the test with [`Report::summary`] if the last crawl, which no test
-    /// has been judged by yet, did not pass.
-    async fn on_test_end(
-        &self,
-        _test: &TestInfo,
-        _outcome: &TestOutcome,
-        _page: Option<&dyn PageHandle>,
-    ) -> Result<TestVerdict> {
-        let mut finished = self.finished();
-        Ok(match finished.as_mut() {
-            Some(done) if !done.judged => {
-                done.judged = true;
-                if done.report.passed() {
-                    TestVerdict::Keep
-                } else {
-                    TestVerdict::Fail(done.report.summary())
-                }
-            }
-            _ => TestVerdict::Keep,
-        })
-    }
-}
-
-#[async_trait]
-impl Task for Crawler {
-    /// Crawls from `{"start": [...]}` (else the `start` option) and returns the
-    /// report as JSON, with `resumed`. See the [crate documentation](crate) for
-    /// the lines written to the sink.
-    ///
-    /// # Errors
-    ///
-    /// [`PluginError::Config`] for a bad input, no start address or a start
-    /// address outside the scope; an error if a crawl is already running, the
-    /// state file cannot be read or written, or a capability is missing. A page
-    /// that fails does not stop the crawl.
-    async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        self.crawl(cx).await
-    }
-}
-
-impl Configurable for Crawler {
-    const NAME: &'static str = NAME;
-
-    fn describe() -> Metadata {
-        Metadata::new(Category::Testing)
-            .version(env!("CARGO_PKG_VERSION"))
-            .summary("Crawls a site you may test from its links and reports broken pages and console errors")
-            .capabilities([
-                Capability::Task,
-                Capability::PageNavigate,
-                Capability::PageEvaluate,
-                Capability::NetObserve,
-                Capability::TestHooks,
-            ])
-    }
-
-    /// Options: see [`CrawlerConfig`].
-    fn configure(value: &Value) -> Result<Self> {
-        Self::new(options(NAME, value)?)
-    }
-}
-
-impl Crawler {
     /// The start addresses of this run, normalised and without duplicates.
     fn starts(&self, input: &TaskInput) -> Result<Vec<String>> {
         let given = if input.start.is_empty() {
@@ -359,7 +153,7 @@ impl Crawler {
 
     /// The task: crawls from the start addresses and returns the report.
     pub(crate) async fn crawl(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let input = TaskInput::parse(cx.input)?;
+        let input = TaskInput::parse(cx.input())?;
         let starts = self.starts(&input)?;
         let matcher = Arc::new(Matcher::new(&self.config, &starts));
         for start in &starts {
@@ -369,6 +163,14 @@ impl Crawler {
                 )));
             }
         }
+        let needs_artifacts = self.config.report_output.is_some()
+            || self.config.warc_output.is_some()
+            || self.config.graph_output.is_some();
+        let artifacts = if needs_artifacts {
+            Some(cx.artifacts(NAME)?)
+        } else {
+            None
+        };
         let hash = state::config_hash(&json!({
             "start": starts,
             "scope": self.config.scope,
@@ -399,10 +201,10 @@ impl Crawler {
         // Save before opening a browser so an unwritable state path fails immediately instead of after crawling.
         self.save_async(&crawl, &hash).await?;
 
-        let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
+        let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
         let page = browser.new_page(None).await?;
         let walked = self
-            .walk(&*page, cx, &matcher, &mut crawl, &hash, &input)
+            .walk(&*page, cx, &matcher, &mut crawl, &hash, &input, &starts)
             .await;
         // Close the tab unconditionally because this crawl owns it even if walking fails.
         if page.close().await.is_err() {
@@ -416,7 +218,18 @@ impl Crawler {
             let live = self.live();
             (live.js_errors.clone(), live.js_total)
         };
-        let report = crawl.report(&self.config, js_errors, js_total);
+        let (report, statuses, warc_pages) = crawl.into_report(&self.config, js_errors, js_total);
+        if let Some(writer) = artifacts {
+            const MS_PER_SECOND: u64 = 1_000;
+            persist_artifacts(
+                &self.config,
+                writer,
+                &report,
+                &statuses,
+                &warc_pages,
+                cx.clock().now_ms() / MS_PER_SECOND,
+            )?;
+        }
         let mut summary = report.to_json();
         summary["resumed"] = json!(did_resume);
         if let Some(why) = ignored {
@@ -442,13 +255,17 @@ impl Crawler {
     /// Waits `delay` unless this is the first navigation.
     async fn pause(&self, cx: &TaskContext<'_>, navigations: &mut usize, delay: Duration) {
         if *navigations > 0 && !delay.is_zero() {
-            cx.clock.sleep(delay).await;
+            cx.clock().sleep(delay).await;
         }
         *navigations += 1;
     }
 
     /// Takes the frontier address by address until it is empty or the page
     /// limit is reached.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal crawl loop splits frontier, matcher, and start URLs cleanly"
+    )]
     async fn walk(
         &self,
         page: &dyn PageHandle,
@@ -457,12 +274,25 @@ impl Crawler {
         crawl: &mut Crawl,
         hash: &str,
         input: &TaskInput,
+        starts: &[String],
     ) -> Result<()> {
         let config = &self.config;
         let base_delay = Duration::from_millis(config.delay_ms);
         let mut robots: HashMap<String, Robots> = HashMap::new();
         let mut navigations = 0_usize;
         let mut unsaved = 0_usize;
+        if config.use_sitemaps && config.max_depth >= 1 {
+            self.seed_sitemaps(
+                page,
+                cx,
+                matcher,
+                crawl,
+                starts,
+                base_delay,
+                &mut navigations,
+            )
+            .await?;
+        }
         let visit_opts = VisitOptions {
             wait_for: input
                 .wait_for
@@ -494,7 +324,7 @@ impl Crawler {
                 }
                 if !rules.allows(&parsed.path_and_query()) {
                     crawl.record_blocked(&item.url);
-                    cx.sink.record(&json!({
+                    cx.sink().record(&json!({
                         "url": item.url,
                         "depth": item.depth,
                         "from": item.from,
@@ -531,7 +361,7 @@ impl Crawler {
                     record_landed(crawl, matcher, &self.config, status, &item, index, *landed)
                 }
             };
-            cx.sink.record(&line)?;
+            cx.sink().record(&line)?;
 
             if config.state_file.is_some() {
                 unsaved += 1;
@@ -539,6 +369,37 @@ impl Crawler {
                     self.save_async(crawl, hash).await?;
                     unsaved = 0;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal sitemap seeding helper forwards shared crawl state"
+    )]
+    async fn seed_sitemaps(
+        &self,
+        page: &dyn PageHandle,
+        cx: &TaskContext<'_>,
+        matcher: &Matcher,
+        crawl: &mut Crawl,
+        starts: &[String],
+        base_delay: Duration,
+        navigations: &mut usize,
+    ) -> Result<()> {
+        let mut origins = BTreeSet::new();
+        for start in starts {
+            if let Some(parsed) = WebUrl::parse(start) {
+                origins.insert(parsed.origin());
+            }
+        }
+        for origin in origins {
+            self.pause(cx, navigations, base_delay).await;
+            let sitemap_url = format!("{origin}/sitemap.xml");
+            self.set_current(Some(&sitemap_url));
+            for discovered in fetch_sitemap_page(page, &origin).await? {
+                crawl.enqueue_discovered(matcher, &self.config, &discovered, 1, &sitemap_url);
             }
         }
         Ok(())

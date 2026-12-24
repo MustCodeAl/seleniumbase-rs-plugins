@@ -78,10 +78,10 @@ pub struct ShieldConfig {
     /// sets one fails with a message instead of keeping state on disk.
     pub ephemeral_profile: bool,
     /// Delete the profile folders of dead browsers that earlier runs left in
-    /// the temporary folder. Default `false`. **Not active yet**: `true` is refused.
+    /// the temporary folder. Default `false`.
     pub sweep_stale_profiles: bool,
-    /// Clear the storage of every origin a test visited when the test ends.
-    /// Default `false`. **Not active yet**: `true` is refused.
+    /// Clear cookies and origin storage of every origin a test visited when
+    /// the test ends. Default `false`.
     pub clear_between_tests: bool,
     /// Host names whose requests pages may not make, with their subdomains,
     /// such as `tracker.example.com`. Host names only: no scheme, port, path or `*`.
@@ -190,20 +190,8 @@ impl ShieldConfig {
     /// # Errors
     ///
     /// [`PluginError::Config`] when a host name in `extra_block_hosts` is not a
-    /// plain ASCII host name, when `sweep_stale_profiles` or
-    /// `clear_between_tests` is on, or when `tor` options are invalid.
+    /// plain ASCII host name or when `tor` options are invalid.
     pub(crate) fn normalized(mut self) -> Result<Self, PluginError> {
-        for (name, on) in [
-            ("sweep_stale_profiles", self.sweep_stale_profiles),
-            ("clear_between_tests", self.clear_between_tests),
-        ] {
-            if on {
-                return Err(PluginError::Config(format!(
-                    "shield: `{name}` is not implemented yet (the plugin API has no hook for it); \
-                     leave it off"
-                )));
-            }
-        }
         for host in &mut self.extra_block_hosts {
             *host = normalize_host(host)?;
         }

@@ -1,6 +1,6 @@
 //! Crawl queue state, task input parsing, and visit result types.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::Deserialize;
@@ -65,7 +65,7 @@ impl TaskInput {
         if input.is_null() {
             return Ok(Self::default());
         }
-        serde_json::from_value(input.clone())
+        Self::deserialize(input)
             .map_err(|error| PluginError::config_source("crawler: bad task input", error))
     }
 }
@@ -95,20 +95,24 @@ pub(crate) struct Crawl {
     pages: usize,
     truncated: bool,
     records: Vec<Value>,
+    statuses: BTreeMap<String, u16>,
+    warc_pages: Vec<WarcPage>,
+}
+
+/// Captured page summary stored for WARC archive generation.
+#[derive(Clone, Debug)]
+pub(crate) struct WarcPage {
+    pub(crate) url: String,
+    pub(crate) status: u16,
+    pub(crate) body: String,
 }
 
 impl Crawl {
     /// A crawl that starts at `starts`.
     pub(crate) fn fresh(starts: &[String]) -> Self {
         let mut crawl = Self::default();
-        for url in starts {
-            if crawl.queued.insert(url.clone()) {
-                crawl.frontier.push_back(Item {
-                    url: url.clone(),
-                    depth: 0,
-                    from: None,
-                });
-            }
+        for url in starts.iter().cloned() {
+            crawl.push_frontier(url, 0, None);
         }
         crawl
     }
@@ -126,15 +130,19 @@ impl Crawl {
         crawl.queued.extend(crawl.blocked.iter().cloned());
         crawl.visited = state.visited;
         for (url, depth) in state.frontier {
-            if crawl.queued.insert(url.clone()) {
-                crawl.frontier.push_back(Item {
-                    url,
-                    depth,
-                    from: None,
-                });
-            }
+            crawl.push_frontier(url, depth, None);
         }
         crawl
+    }
+
+    /// Inserts `url` into the dedup set and frontier if not already queued.
+    fn push_frontier(&mut self, url: String, depth: u32, from: Option<String>) -> bool {
+        if self.queued.insert(url.clone()) {
+            self.frontier.push_back(Item { url, depth, from });
+            true
+        } else {
+            false
+        }
     }
 
     /// The crawl as a state file for options that hash to `hash`.
@@ -181,25 +189,55 @@ impl Crawl {
             if !matcher.path_allows_parsed(&parsed, Some(&url)) {
                 continue;
             }
+            let can_queue = depth < config.max_depth && !self.queued.contains(&url);
+            if !can_queue {
+                if self.edges.len() < MAX_EDGES {
+                    self.edges.push((page.to_owned(), url));
+                }
+                continue;
+            }
             if self.edges.len() < MAX_EDGES {
                 self.edges.push((page.to_owned(), url.clone()));
-            }
-            if depth >= config.max_depth || self.queued.contains(&url) {
-                continue;
             }
             if self.queued.len() >= MAX_QUEUE {
                 self.truncated = true;
                 continue;
             }
-            self.queued.insert(url.clone());
-            self.frontier.push_back(Item {
-                url,
-                depth: depth + 1,
-                from: Some(page.to_owned()),
-            });
-            queued += 1;
+            if self.push_frontier(url, depth + 1, Some(page.to_owned())) {
+                queued += 1;
+            }
         }
         queued
+    }
+
+    /// Enqueues a single URL discovered externally (such as from `sitemap.xml`)
+    /// if it passes scope/include/exclude filters and has not already been queued.
+    pub(crate) fn enqueue_discovered(
+        &mut self,
+        matcher: &Matcher,
+        config: &CrawlerConfig,
+        raw: &str,
+        depth: u32,
+        from: &str,
+    ) -> bool {
+        let Some(parsed) = WebUrl::parse(raw) else {
+            return false;
+        };
+        if !matcher.host_allows_parsed(&parsed) {
+            return false;
+        }
+        let url = parsed.normalised();
+        if !matcher.path_allows_parsed(&parsed, Some(&url)) {
+            return false;
+        }
+        if depth > config.max_depth || self.queued.contains(&url) {
+            return false;
+        }
+        if self.queued.len() >= MAX_QUEUE {
+            self.truncated = true;
+            return false;
+        }
+        self.push_frontier(url, depth, Some(from.to_owned()))
     }
 
     /// Remembers that a page ended up on `url`, so a link to it is not loaded
@@ -251,18 +289,27 @@ impl Crawl {
         }));
     }
 
+    pub(crate) fn record_page_status(&mut self, url: &str, status: u16) {
+        self.statuses.insert(url.to_owned(), status);
+    }
+
+    pub(crate) fn record_warc_page(&mut self, url: String, status: u16, body: String) {
+        self.warc_pages.push(WarcPage { url, status, body });
+    }
+
     pub(crate) fn should_save(&self, unsaved: usize, save_every: usize) -> bool {
         const SAVE_STRIDE_DIVISOR: usize = 20;
         unsaved >= save_every.max(self.pages / SAVE_STRIDE_DIVISOR)
     }
 
-    /// The report of the crawl so far.
-    pub(crate) fn report(
-        &self,
+    /// Consumes the crawl and produces its final [`Report`] along with the
+    /// captured status map and WARC page payloads without cloning them.
+    pub(crate) fn into_report(
+        self,
         config: &CrawlerConfig,
         js_errors: Vec<JsError>,
         js_errors_total: usize,
-    ) -> Report {
+    ) -> (Report, BTreeMap<String, u16>, Vec<WarcPage>) {
         let broken_urls: HashSet<&str> = self.broken.iter().map(|b| b.url.as_str()).collect();
         let reached: HashSet<&str> = self
             .visited
@@ -279,18 +326,19 @@ impl Crawl {
                 unreached.push(normal);
             }
         }
-        Report {
+        let report = Report {
             pages: self.pages,
-            edges: self.edges.clone(),
-            broken: self.broken.clone(),
+            edges: self.edges,
+            broken: self.broken,
             js_errors,
             js_errors_total,
             unreached,
             robots_blocked: self.blocked.len(),
             truncated: self.truncated,
             no_console_errors: config.expect.no_console_errors,
-            records: self.records.clone(),
-        }
+            records: self.records,
+        };
+        (report, self.statuses, self.warc_pages)
     }
 }
 

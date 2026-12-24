@@ -2,11 +2,12 @@
 
 use seleniumbase_rs_plugin::{
     BrowserFamily, Capability, Category, Configurable, Descriptor, Engine, HostInfo, LaunchContext,
-    LaunchSettings, Plugin, PluginError, PluginSet, PluginSpec, ProfileView, Registry,
-    Requirements, WebRtcPolicy, switch_policy,
+    LaunchSettings, NavOutcome, Plugin, PluginError, PluginSet, PluginSpec, ProfileView, Registry,
+    RequestView, Requirements, ResourceKind, ResponseView, TestInfo, TestOutcome, TestVerdict,
+    WebRtcPolicy, switch_policy,
 };
 use seleniumbase_rs_plugin_shield::{Level, Shield, ShieldConfig, WebRtcMode, telemetry};
-use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on};
+use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on, drive_response};
 use serde_json::{Value, json};
 
 fn shield(options: &Value) -> Shield {
@@ -86,16 +87,20 @@ fn a_wrong_value_is_refused() {
 }
 
 #[test]
-fn the_options_that_do_nothing_yet_are_refused_when_turned_on() {
-    for option in ["sweep_stale_profiles", "clear_between_tests"] {
-        let error = Shield::configure(&json!({ option: true })).unwrap_err();
-        assert!(error.is_config(), "{option}: {error:?}");
-        assert!(error.to_string().contains(option), "{error}");
-        assert_eq!(
-            shield(&json!({ option: false })).config(),
-            &ShieldConfig::default()
-        );
-    }
+fn sweep_stale_profiles_and_clear_between_tests_are_accepted() {
+    let cfg = shield(&json!({
+        "sweep_stale_profiles": true,
+        "clear_between_tests": true,
+    }));
+    assert!(cfg.config().sweep_stale_profiles);
+    assert!(cfg.config().clear_between_tests);
+    assert!(cfg.metadata().capabilities.covers(&Capability::TestHooks));
+    assert!(
+        cfg.metadata()
+            .capabilities
+            .covers(&Capability::StorageClear)
+    );
+    assert!(cfg.metadata().capabilities.covers(&Capability::NetObserve));
 }
 
 #[test]
@@ -528,4 +533,77 @@ fn the_origin_list_is_bounded() {
     assert!(shield.dropped_origins() >= 5_000 - 1_024);
     assert!(shield.take_origins().len() <= 1_024);
     assert_eq!(shield.dropped_origins(), 0);
+}
+
+#[test]
+fn clear_between_tests_tracks_origins_and_clears_storage_on_test_end() {
+    let plugin = shield(&json!({ "clear_between_tests": true }));
+    let set = PluginSet::strict().with(plugin).unwrap();
+    set.check(&context(BrowserFamily::Chromium)).unwrap();
+
+    let page = RecordingPage::new();
+    let req = RequestView::new("https://a.example/page", "GET", ResourceKind::Document);
+    let resp = ResponseView::new(&req, 200, "text/html");
+    assert!(drive_response(&set, resp).is_empty());
+
+    let nav = NavOutcome::new("https://b.example:8443/app").status(200);
+    assert!(block_on(set.after_navigate(&page, &nav)).is_empty());
+
+    let test = TestInfo::new("login_flow");
+    assert!(block_on(set.on_test_start(&test)).is_empty());
+    let (verdict, failures) = block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page)));
+    assert_eq!(verdict, TestVerdict::Keep);
+    assert!(failures.is_empty(), "{failures:?}");
+
+    assert_eq!(
+        page.calls(),
+        [
+            Call::Send("Network.clearBrowserCookies".into(), json!({})),
+            Call::Send(
+                "Storage.clearDataForOrigin".into(),
+                json!({ "origin": "https://a.example", "storageTypes": "all" }),
+            ),
+            Call::Send(
+                "Storage.clearDataForOrigin".into(),
+                json!({ "origin": "https://b.example:8443", "storageTypes": "all" }),
+            ),
+        ]
+    );
+
+    // Tracked origins were drained on the first teardown, so a second teardown only clears cookies.
+    let page2 = RecordingPage::new();
+    let (verdict2, failures2) =
+        block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page2)));
+    assert_eq!(verdict2, TestVerdict::Keep);
+    assert!(failures2.is_empty(), "{failures2:?}");
+    assert_eq!(
+        page2.calls(),
+        [Call::Send("Network.clearBrowserCookies".into(), json!({}))]
+    );
+}
+
+#[test]
+fn clear_between_tests_falls_back_to_js_storage_clear_on_non_cdp_engine() {
+    let plugin = shield(&json!({ "clear_between_tests": true }));
+    let set = PluginSet::strict().with(plugin).unwrap();
+    let page = RecordingPage::on(Engine::WebDriver);
+
+    let test = TestInfo::new("embedded_test");
+    let (verdict, failures) = block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page)));
+    assert_eq!(verdict, TestVerdict::Keep);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(page.calls().len(), 1);
+    assert!(matches!(
+        &page.calls()[0],
+        Call::Evaluate(script) if script.contains("localStorage.clear()") && script.contains("sessionStorage.clear()")
+    ));
+}
+
+#[test]
+fn sweep_stale_profiles_before_launch_runs_with_strict_set() {
+    let plugin = shield(&json!({ "sweep_stale_profiles": true }));
+    let set = PluginSet::strict().with(plugin).unwrap();
+    set.check(&context(BrowserFamily::Chromium)).unwrap();
+    let mut launch = LaunchSettings::default();
+    block_on(set.before_launch(&mut launch)).unwrap();
 }

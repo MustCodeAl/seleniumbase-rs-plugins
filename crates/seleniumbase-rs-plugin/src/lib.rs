@@ -158,13 +158,14 @@ pub use launch::{
 };
 pub use metadata::{Budgets, Category, Metadata, OptionSpec, OptionType, Phase, Seals};
 pub use network::{
-    NetRule, NetworkInterest, Outcome, ProtocolEvent, REDACTED, RequestDecision, RequestFilter,
-    RequestView, ResourceKind, ResponseView, RuleAction,
+    FulfilledResponse, NetRule, NetworkInterest, Outcome, ProtocolEvent, REDACTED, RequestDecision,
+    RequestFilter, RequestView, ResourceKind, ResponseView, RuleAction,
 };
 pub use set::{
-    AuditRow, JobRunner, MAX_REDIRECTS, NavDecision, NavOrigin, NavOutcome, Navigation, NoPrompt,
-    NullSink, Plugin, PluginSet, PluginSetBuilder, Prompt, Sink, Task, TaskContext, TestInfo,
-    TestOutcome, TestVerdict,
+    ArtifactWriter, AuditRow, DirArtifactWriter, JobRunner, MAX_REDIRECTS, MemoryArtifactWriter,
+    NavDecision, NavOrigin, NavOutcome, Navigation, NoPrompt, NullSink, Plugin, PluginSet,
+    PluginSetBuilder, Prompt, Sink, Task, TaskContext, TestInfo, TestOutcome, TestVerdict,
+    validate_artifact_path,
 };
 pub use timer::{Clock, Timer};
 

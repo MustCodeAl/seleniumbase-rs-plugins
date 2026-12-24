@@ -5,8 +5,9 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::{
-    BrowserFamily, BrowserHandle, Clock, Configurable, Engine, NoPrompt, PageHandle, PluginError,
-    PluginSet, Result, TaskContext, TestInfo, TestOutcome, TestVerdict, async_trait,
+    ArtifactWriter, BrowserFamily, BrowserHandle, Clock, Configurable, Engine, NoPrompt,
+    PageHandle, PluginError, PluginSet, Result, TaskContext, TestInfo, TestOutcome, TestVerdict,
+    async_trait,
 };
 use seleniumbase_rs_plugin_crawler::Crawler;
 use seleniumbase_rs_plugin_testing::{ManualTimer, VecSink, block_on};
@@ -26,6 +27,7 @@ pub struct SitePage {
 pub struct SiteState {
     pub pages: HashMap<String, SitePage>,
     robots: HashMap<String, (u16, String)>,
+    sitemaps: HashMap<String, String>,
     failing: HashSet<String>,
     pub navigated: Vec<String>,
     current: Option<String>,
@@ -71,6 +73,13 @@ impl Site {
         self
     }
 
+    pub fn sitemap(self, origin: &str, xml: &str) -> Self {
+        self.lock()
+            .sitemaps
+            .insert(origin.to_owned(), xml.to_owned());
+        self
+    }
+
     pub fn failing(self, url: &str) -> Self {
         self.lock().failing.insert(url.to_owned());
         self
@@ -98,6 +107,14 @@ impl PageHandle for Site {
     async fn evaluate(&self, expression: &str) -> Result<Value> {
         let state = self.lock();
         let current = state.current.clone().unwrap_or_default();
+        if expression.contains("<loc>") {
+            let xml = state
+                .sitemaps
+                .get(&origin_of(&current))
+                .cloned()
+                .unwrap_or_default();
+            return Ok(json!(xml));
+        }
         if expression.contains("querySelectorAll") {
             let page = state.pages.get(&current).cloned().unwrap_or(SitePage {
                 status: Some(404),
@@ -180,6 +197,7 @@ pub struct Harness {
     sink: VecSink,
     pub timer: Arc<ManualTimer>,
     clock: Clock,
+    artifacts: Option<Arc<dyn ArtifactWriter>>,
 }
 
 impl Harness {
@@ -196,18 +214,28 @@ impl Harness {
             sink: VecSink::new(),
             clock: Clock::new(timer.clone()),
             timer,
+            artifacts: None,
         }
     }
 
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
+        self.artifacts = Some(artifacts);
+        self
+    }
+
     pub fn cx<'a>(&'a self, input: &'a Value) -> TaskContext<'a> {
-        TaskContext::new(
+        let cx = TaskContext::new(
             &self.browser,
             input,
             &self.sink,
             &self.set,
             &self.clock,
             &NoPrompt,
-        )
+        );
+        match &self.artifacts {
+            Some(writer) => cx.with_artifacts(Arc::clone(writer)),
+            None => cx,
+        }
     }
 
     pub fn go(&self, input: &Value) -> Result<Value> {

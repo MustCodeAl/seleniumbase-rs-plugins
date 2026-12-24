@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use seleniumbase_rs_plugin::{PluginError, Result};
+use seleniumbase_rs_plugin::{PluginError, Result, validate_artifact_path};
 use serde::{Deserialize, Serialize};
 
 use crate::url::WebUrl;
@@ -155,6 +155,18 @@ pub struct CrawlerConfig {
     pub extract: Option<std::collections::HashMap<String, String>>,
     /// Whether to extract main content as structured Markdown.
     pub markdown: bool,
+    /// Whether to fetch `<origin>/sitemap.xml` for each start origin and enqueue
+    /// in-scope `<loc>` URLs at crawl startup.
+    pub use_sitemaps: bool,
+    /// Optional relative artifact path to persist the JSON [`Report`](crate::Report)
+    /// via [`TaskContext::artifacts`](seleniumbase_rs_plugin::TaskContext::artifacts).
+    pub report_output: Option<String>,
+    /// Optional relative artifact path to persist an ISO 28500 WARC archive
+    /// via [`WarcWriter`](crate::WarcWriter) and [`TaskContext::artifacts`](seleniumbase_rs_plugin::TaskContext::artifacts).
+    pub warc_output: Option<String>,
+    /// Optional relative artifact path to persist the JSON [`LinkGraphStore`](crate::LinkGraphStore)
+    /// via [`TaskContext::artifacts`](seleniumbase_rs_plugin::TaskContext::artifacts).
+    pub graph_output: Option<String>,
 }
 
 impl Default for CrawlerConfig {
@@ -176,6 +188,10 @@ impl Default for CrawlerConfig {
             scroll_y: None,
             extract: None,
             markdown: false,
+            use_sitemaps: false,
+            report_output: None,
+            warc_output: None,
+            graph_output: None,
         }
     }
 }
@@ -228,6 +244,17 @@ impl CrawlerConfig {
         check_list("expect.must_reach", self.expect.must_reach.len())?;
         for url in &self.expect.must_reach {
             check_address("expect.must_reach", url)?;
+        }
+        for (option, artifact) in [
+            ("report_output", &self.report_output),
+            ("warc_output", &self.warc_output),
+            ("graph_output", &self.graph_output),
+        ] {
+            if let Some(path) = artifact {
+                validate_artifact_path(path).map_err(|error| {
+                    PluginError::config_source(format!("crawler: invalid `{option}`"), error)
+                })?;
+            }
         }
         Ok(())
     }

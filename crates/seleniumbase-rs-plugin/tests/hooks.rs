@@ -658,12 +658,8 @@ fn launch() -> LaunchContext {
 }
 
 #[test]
-fn webdriver_refuses_plugins_that_need_contexts_tasks_or_test_hooks() {
-    for capability in [
-        Capability::Contexts,
-        Capability::Task,
-        Capability::TestHooks,
-    ] {
+fn webdriver_refuses_contexts_and_tasks_but_supports_test_hooks() {
+    for capability in [Capability::Contexts, Capability::Task] {
         let set = PluginSet::new()
             .with(Probe::named("needy", &log()).with(capability.clone()))
             .unwrap();
@@ -675,6 +671,21 @@ fn webdriver_refuses_plugins_that_need_contexts_tasks_or_test_hooks() {
             matches!(&error, PluginError::Unsupported { capability: c, .. } if *c == capability.to_string()),
             "{capability}: {error:?}"
         );
+    }
+
+    let hooks_set = PluginSet::new()
+        .with(Probe::named("hooks", &log()).with(Capability::TestHooks))
+        .unwrap();
+    for family in [BrowserFamily::Chromium, BrowserFamily::Firefox] {
+        let wd_launch = LaunchContext {
+            engine: Engine::WebDriver,
+            family,
+            headless: true,
+            connecting: false,
+        };
+        hooks_set
+            .check_with(&wd_launch, &HostInfo::webdriver(family))
+            .unwrap();
     }
 }
 

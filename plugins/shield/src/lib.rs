@@ -19,6 +19,8 @@
 //! ```
 
 mod config;
+mod metadata;
+mod profile_sweep;
 pub mod telemetry;
 #[cfg(feature = "tor")]
 pub mod tor;
@@ -27,14 +29,12 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    Capability, Category, Configurable, HostScope, LaunchSettings, Metadata, OptionSpec,
-    OptionType, Package, PageHandle, Plugin, PluginError, ProfileView, Requirements, Result,
-    WebRtcPolicy, async_trait,
+    Configurable, Engine, LaunchSettings, Metadata, NavOutcome, NetworkInterest, Package,
+    PageHandle, Plugin, PluginError, ProfileView, RequestFilter, Requirements, ResponseView,
+    Result, TestInfo, TestOutcome, TestVerdict, WebRtcPolicy, async_trait,
 };
 #[cfg(feature = "tor")]
-use seleniumbase_rs_plugin::{
-    ContextHandle, ContextId, ContextSettings, NetScope, PathScope, Seals,
-};
+use seleniumbase_rs_plugin::{ContextHandle, ContextId, ContextSettings};
 use serde_json::{Value, json};
 
 pub use config::{Level, ShieldConfig, WebRtcMode};
@@ -232,83 +232,6 @@ fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}"))
 }
 
-impl Configurable for Shield {
-    const NAME: &'static str = "shield";
-
-    fn describe() -> Metadata {
-        use Capability::{Cdp, LaunchArgs, LaunchNetwork, LaunchPrefs, PageScript};
-        let meta = Metadata::new(Category::Privacy)
-            .version(env!("CARGO_PKG_VERSION"))
-            .summary(
-                "Privacy hardening: turns off browser telemetry, WebRTC address leaks and \
-                 third-party cookies, keeps profiles ephemeral, and optionally routes traffic \
-                 through a local Tor daemon",
-            )
-            .capabilities([
-                LaunchArgs,
-                LaunchPrefs,
-                LaunchNetwork,
-                PageScript(HostScope::Everywhere),
-                Cdp("Network".into()),
-            ])
-            .options([
-                OptionSpec::new(
-                    "level",
-                    OptionType::Enum(vec!["basic".into(), "strict".into()]),
-                )
-                .default_value("basic")
-                .description("How much browser background traffic to cut off"),
-                OptionSpec::new(
-                    "webrtc",
-                    OptionType::Enum(vec!["off".into(), "policy".into(), "relay-only".into()]),
-                )
-                .default_value("relay-only")
-                .description("WebRTC IP leak protection mode"),
-                OptionSpec::new("block_third_party_cookies", OptionType::Bool)
-                    .default_value("true")
-                    .description("Block third-party cookies"),
-                OptionSpec::new("ephemeral_profile", OptionType::Bool)
-                    .default_value("true")
-                    .description("Refuse to launch with a persistent profile directory"),
-                OptionSpec::new("sweep_stale_profiles", OptionType::Bool)
-                    .default_value("false")
-                    .description("Delete stale temporary profile directories from dead browsers"),
-                OptionSpec::new("clear_between_tests", OptionType::Bool)
-                    .default_value("false")
-                    .description("Clear storage of visited origins when a test ends"),
-                OptionSpec::new("extra_block_hosts", OptionType::StringList)
-                    .default_value("[]")
-                    .description("Additional host names and subdomains to block"),
-                OptionSpec::new("safe_browsing", OptionType::Bool)
-                    .default_value("true")
-                    .description("Keep Chrome Safe Browsing enabled"),
-            ]);
-        #[cfg(feature = "tor")]
-        let meta = meta
-            .option(
-                OptionSpec::new("tor", OptionType::Object)
-                    .default_value("false")
-                    .description("Optional Tor SOCKS5 routing (bool or TorConfig table)"),
-            )
-            .optional(Capability::LaunchProxy)
-            .optional(Capability::Contexts)
-            .optional(Capability::HostNet(NetScope::Loopback))
-            .optional(Capability::HostFsRead(PathScope::Declared(Vec::new())));
-        meta
-    }
-
-    /// Options: see [`ShieldConfig`]. `Value::Null` means the defaults.
-    fn configure(options: &Value) -> Result<Self> {
-        let config = if options.is_null() {
-            ShieldConfig::default()
-        } else {
-            serde_json::from_value(options.clone())
-                .map_err(|error| PluginError::config_source("shield", error))?
-        };
-        Self::new(config)
-    }
-}
-
 #[async_trait]
 impl Plugin for Shield {
     fn name(&self) -> &str {
@@ -316,33 +239,11 @@ impl Plugin for Shield {
     }
 
     fn metadata(&self) -> Metadata {
-        use Capability::{Cdp, LaunchArgs, LaunchNetwork, LaunchPrefs, PageScript};
-        let meta = Metadata::new(Category::Privacy)
-            .version(env!("CARGO_PKG_VERSION"))
-            .summary(
-                "Privacy hardening: turns off browser telemetry, WebRTC address leaks and \
-                 third-party cookies, keeps profiles ephemeral, and optionally routes traffic \
-                 through a local Tor daemon",
-            )
-            .capabilities([
-                LaunchArgs,
-                LaunchPrefs,
-                LaunchNetwork,
-                PageScript(HostScope::Everywhere),
-                Cdp("Network".into()),
-            ]);
+        let meta = metadata::base_metadata(Some(&self.config));
 
         #[cfg(feature = "tor")]
         let meta = if let Some(ref tor_plugin) = self.tor {
-            let mut meta = meta
-                .capabilities([
-                    Capability::LaunchProxy,
-                    Capability::Contexts,
-                    Capability::HostNet(NetScope::Loopback),
-                ])
-                .seal(Seals::PROXY | Seals::CONTEXT_PROXY | Seals::WEBRTC);
-            tor_plugin.apply_cookie_read_capability(&mut meta);
-            meta
+            metadata::attach_tor_metadata(meta, tor_plugin)
         } else {
             meta
         };
@@ -369,6 +270,14 @@ impl Plugin for Shield {
         }
     }
 
+    fn network(&self) -> NetworkInterest {
+        if self.config.clear_between_tests {
+            NetworkInterest::none().observe(RequestFilter::documents())
+        } else {
+            NetworkInterest::none()
+        }
+    }
+
     async fn before_launch(&self, launch: &mut LaunchSettings) -> Result<()> {
         if self.config.ephemeral_profile && matches!(launch.profile(), ProfileView::Persistent(_)) {
             return Err(PluginError::other(
@@ -380,6 +289,12 @@ impl Plugin for Shield {
         #[cfg(feature = "tor")]
         if let Some(ref tor_plugin) = self.tor {
             tor_plugin.before_launch(launch).await?;
+        }
+
+        if self.config.sweep_stale_profiles {
+            tokio::task::spawn_blocking(profile_sweep::sweep_default_temp_dir)
+                .await
+                .map_err(|error| PluginError::with_source("shield: profile sweep", error))?;
         }
 
         extend_unique(
@@ -418,6 +333,54 @@ impl Plugin for Shield {
         Ok(())
     }
 
+    async fn after_navigate(&self, _page: &dyn PageHandle, outcome: &NavOutcome) -> Result<()> {
+        if self.config.clear_between_tests {
+            self.remember_origin(&outcome.url);
+        }
+        Ok(())
+    }
+
+    async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
+        if self.config.clear_between_tests {
+            self.remember_origin(&response.request.url);
+        }
+        Ok(())
+    }
+
+    async fn on_test_start(&self, _test: &TestInfo) -> Result<()> {
+        Ok(())
+    }
+
+    async fn on_test_end(
+        &self,
+        _test: &TestInfo,
+        _outcome: &TestOutcome,
+        page: Option<&dyn PageHandle>,
+    ) -> Result<TestVerdict> {
+        if !self.config.clear_between_tests {
+            return Ok(TestVerdict::Keep);
+        }
+        let origins = self.take_origins();
+        if let Some(page) = page {
+            if page.engine() == Engine::Cdp {
+                page.send("Network.clearBrowserCookies", json!({})).await?;
+                for origin in origins {
+                    page.send(
+                        "Storage.clearDataForOrigin",
+                        json!({ "origin": origin, "storageTypes": "all" }),
+                    )
+                    .await?;
+                }
+            } else {
+                page.evaluate(
+                    "(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (_) {} })()",
+                )
+                .await?;
+            }
+        }
+        Ok(TestVerdict::Keep)
+    }
+
     #[cfg(feature = "tor")]
     async fn before_context(&self, settings: &mut ContextSettings) -> Result<()> {
         if let Some(ref tor_plugin) = self.tor {
@@ -453,6 +416,9 @@ impl Plugin for Shield {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "tor")]
+    use seleniumbase_rs_plugin::Capability;
+
     use super::*;
 
     #[test]

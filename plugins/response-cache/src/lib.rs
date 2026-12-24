@@ -2,48 +2,27 @@
 //! normalized URL and `(url, fingerprint_bucket, proxy_bucket)` keys, TTL
 //! expiration, atomic `0600` writes, and a 4 MiB entry cap.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+mod store;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use seleniumbase_rs_plugin::{
-    Capability, Category, Configurable, Metadata, NetworkInterest, Outcome, Plugin, PluginError,
-    RequestFilter, ResponseView, Result, async_trait,
+    Capability, Category, Configurable, FulfilledResponse, Metadata, NetworkInterest, Outcome,
+    Plugin, PluginError, RequestDecision, RequestFilter, RequestView, ResponseView, Result,
+    async_trait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tempfile::NamedTempFile;
-use thiserror::Error;
 
-/// Maximum serialized size of a single cached response entry (4 MiB).
-pub const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
+use store::now_epoch_s;
+pub use store::{CachedResponse, MAX_CACHE_ENTRY_BYTES, ResponseCacheError, ResponseCacheStore};
+
 const DEFAULT_TTL_SECS: u64 = 300;
 const HTTP_CACHEABLE_START: u16 = 200;
 const HTTP_CACHEABLE_END: u16 = 400;
-const FNV1A_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
-const FNV1A_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
-#[cfg(unix)]
-const CACHE_FILE_MODE: u32 = 0o600;
-
-/// Errors returned by [`ResponseCacheStore`].
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum ResponseCacheError {
-    /// Filesystem I/O failed.
-    #[error("response cache I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    /// JSON serialization or deserialization failed.
-    #[error("response cache format error: {0}")]
-    Json(#[from] serde_json::Error),
-    /// Entry exceeded [`MAX_CACHE_ENTRY_BYTES`].
-    #[error("response cache entry exceeds {MAX_CACHE_ENTRY_BYTES} bytes ({size} bytes)")]
-    TooLarge {
-        /// Actual serialized size in bytes.
-        size: usize,
-    },
-}
 
 /// Configuration for [`ResponseCache`].
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -62,6 +41,10 @@ pub struct ResponseCacheConfig {
     pub fingerprint_bucket: Option<String>,
     /// Optional proxy bucket identifier included in cache keys.
     pub proxy_bucket: Option<String>,
+    /// When `true`, `on_request` fulfills live requests that already have a valid
+    /// non-expired entry in [`ResponseCacheStore`] in-flight without hitting the
+    /// network. Default `false`.
+    pub block_on_cache_hit: bool,
 }
 
 impl Default for ResponseCacheConfig {
@@ -73,252 +56,28 @@ impl Default for ResponseCacheConfig {
             max_body_bytes: MAX_CACHE_ENTRY_BYTES,
             fingerprint_bucket: None,
             proxy_bucket: None,
+            block_on_cache_hit: false,
         }
     }
 }
 
-/// A cached HTTP/browser response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Snapshot of [`ResponseCache`] hit, miss, and store counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct CachedResponse {
-    /// Normalized URL or bucketed key.
-    pub url: String,
-    /// HTTP status code.
-    pub status: u16,
-    /// Response headers.
-    pub headers: Vec<(String, String)>,
-    /// Response body.
-    pub body: String,
-    /// Unix epoch seconds when written.
-    pub stored_at_epoch_s: u64,
+pub struct CacheStats {
+    /// Number of [`ResponseCache::lookup`] calls that returned a fresh entry.
+    pub hits: u64,
+    /// Number of [`ResponseCache::lookup`] calls that missed or saw an expired entry.
+    pub misses: u64,
+    /// Number of responses persisted to disk by [`ResponseCache::on_response`].
+    pub stores: u64,
 }
 
-/// Persistent disk-backed response cache store and URL deduplicator.
-#[derive(Debug, Clone)]
-pub struct ResponseCacheStore {
-    dir: PathBuf,
-    ttl: Duration,
-}
-
-impl ResponseCacheStore {
-    /// Create or open a [`ResponseCacheStore`] rooted at `dir` with entry `ttl`.
-    #[must_use]
-    pub fn new(dir: impl Into<PathBuf>, ttl: Duration) -> Self {
-        Self {
-            dir: dir.into(),
-            ttl,
-        }
-    }
-
-    /// Normalize a URL into a canonical cache key (lowercase scheme/host,
-    /// strip fragment, sort query parameters).
-    #[must_use]
-    pub fn normalize_key(url: &str) -> String {
-        let without_frag = url.split('#').next().unwrap_or(url);
-        let (base, query) = without_frag
-            .split_once('?')
-            .map_or((without_frag, None), |(b, q)| (b, Some(q)));
-        let normalized_base = if let Some((scheme, rest)) = base.split_once("://") {
-            let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
-            if path.is_empty() {
-                format!(
-                    "{}://{}",
-                    scheme.to_ascii_lowercase(),
-                    host.to_ascii_lowercase()
-                )
-            } else {
-                format!(
-                    "{}://{}/{}",
-                    scheme.to_ascii_lowercase(),
-                    host.to_ascii_lowercase(),
-                    path
-                )
-            }
-        } else {
-            base.to_owned()
-        };
-        let Some(query_str) = query else {
-            return normalized_base;
-        };
-        let mut pairs: Vec<&str> = query_str.split('&').filter(|p| !p.is_empty()).collect();
-        pairs.sort_unstable();
-        if pairs.is_empty() {
-            normalized_base
-        } else {
-            format!("{normalized_base}?{}", pairs.join("&"))
-        }
-    }
-
-    /// Normalize `(url, fingerprint_bucket, proxy_bucket)` into an isolated cache key.
-    #[must_use]
-    pub fn normalize_bucket_key(url: &str, fingerprint_bucket: &str, proxy_bucket: &str) -> String {
-        format!(
-            "{}::fp={}::px={}",
-            Self::normalize_key(url),
-            fingerprint_bucket,
-            proxy_bucket
-        )
-    }
-
-    /// Deduplicate a slice of URLs by their normalized cache keys, preserving order.
-    #[must_use]
-    pub fn dedup_urls(urls: &[&str]) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::with_capacity(urls.len());
-        for &url in urls {
-            if seen.insert(Self::normalize_key(url)) {
-                out.push(url.to_owned());
-            }
-        }
-        out
-    }
-
-    /// Read a non-expired cached response for `url`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] on read, cap, or parse failure.
-    pub fn get(
-        &self,
-        url: &str,
-    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        self.get_at(url, now_epoch_s())
-    }
-
-    /// Read a non-expired cached response keyed by `(url, fingerprint_bucket, proxy_bucket)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] on read, cap, or parse failure.
-    pub fn get_bucketed(
-        &self,
-        url: &str,
-        fingerprint_bucket: &str,
-        proxy_bucket: &str,
-    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        let key = Self::normalize_bucket_key(url, fingerprint_bucket, proxy_bucket);
-        self.get_normalized_at(&key, now_epoch_s())
-    }
-
-    /// Read a non-expired cached response for `url` at explicit epoch timestamp `now_s`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] on read, cap, or parse failure.
-    pub fn get_at(
-        &self,
-        url: &str,
-        now_s: u64,
-    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        let key = Self::normalize_key(url);
-        self.get_normalized_at(&key, now_s)
-    }
-
-    fn get_normalized_at(
-        &self,
-        key: &str,
-        now_s: u64,
-    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        let path = self.path_for_normalized_key(key);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(err.into()),
-        };
-        if bytes.len() > MAX_CACHE_ENTRY_BYTES {
-            return Err(ResponseCacheError::TooLarge { size: bytes.len() });
-        }
-        let entry: CachedResponse = serde_json::from_slice(&bytes)?;
-        if now_s.saturating_sub(entry.stored_at_epoch_s) > self.ttl.as_secs() {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err.into()),
-            }
-            return Ok(None);
-        }
-        Ok(Some(entry))
-    }
-
-    /// Atomically persist a response for `url` with `0600` permissions.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] if entry exceeds 4 MiB or I/O fails.
-    pub fn put(
-        &self,
-        url: &str,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: impl Into<String>,
-    ) -> std::result::Result<PathBuf, ResponseCacheError> {
-        self.put_at(url, status, headers, body, now_epoch_s())
-    }
-
-    /// Atomically persist a response keyed by `(url, fingerprint_bucket, proxy_bucket)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] on cap or I/O failure.
-    pub fn put_bucketed(
-        &self,
-        url: &str,
-        fingerprint_bucket: &str,
-        proxy_bucket: &str,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: impl Into<String>,
-    ) -> std::result::Result<PathBuf, ResponseCacheError> {
-        let key = Self::normalize_bucket_key(url, fingerprint_bucket, proxy_bucket);
-        self.put_normalized_at(key, status, headers, body, now_epoch_s())
-    }
-
-    /// Atomically persist a response at explicit epoch timestamp `now_s`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResponseCacheError`] on cap or I/O failure.
-    pub fn put_at(
-        &self,
-        url: &str,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: impl Into<String>,
-        now_s: u64,
-    ) -> std::result::Result<PathBuf, ResponseCacheError> {
-        let key = Self::normalize_key(url);
-        self.put_normalized_at(key, status, headers, body, now_s)
-    }
-
-    fn put_normalized_at(
-        &self,
-        key: String,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: impl Into<String>,
-        now_s: u64,
-    ) -> std::result::Result<PathBuf, ResponseCacheError> {
-        fs::create_dir_all(&self.dir)?;
-        let target = self.path_for_normalized_key(&key);
-        let entry = CachedResponse {
-            url: key,
-            status,
-            headers,
-            body: body.into(),
-            stored_at_epoch_s: now_s,
-        };
-        let bytes = serde_json::to_vec(&entry)?;
-        if bytes.len() > MAX_CACHE_ENTRY_BYTES {
-            return Err(ResponseCacheError::TooLarge { size: bytes.len() });
-        }
-        write_atomic_0600(&self.dir, &target, &bytes)?;
-        Ok(target)
-    }
-
-    fn path_for_normalized_key(&self, key: &str) -> PathBuf {
-        self.dir
-            .join(format!("{:032x}.json", fnv1a_128(key.as_bytes())))
-    }
+#[derive(Debug, Default)]
+struct ResponseCacheCounters {
+    hits: AtomicU64,
+    misses: AtomicU64,
+    stores: AtomicU64,
 }
 
 /// Plugin wrapper (`"response-cache"`) observing successful HTTP responses and
@@ -327,6 +86,7 @@ impl ResponseCacheStore {
 pub struct ResponseCache {
     config: ResponseCacheConfig,
     store: ResponseCacheStore,
+    counters: Arc<ResponseCacheCounters>,
 }
 
 impl Default for ResponseCache {
@@ -343,13 +103,47 @@ impl ResponseCache {
             config.cache_dir.clone(),
             Duration::from_secs(config.ttl_secs),
         );
-        Self { config, store }
+        Self {
+            config,
+            store,
+            counters: Arc::default(),
+        }
     }
 
     /// Borrow the underlying [`ResponseCacheStore`].
     #[must_use]
     pub fn store(&self) -> &ResponseCacheStore {
         &self.store
+    }
+
+    /// Look up a non-expired cached response for `url` using the configured buckets,
+    /// updating [`CacheStats`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResponseCacheError`] on read, size-cap, or JSON parse failure.
+    pub fn lookup(
+        &self,
+        url: &str,
+    ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
+        let key = self.cache_key(url);
+        let hit = self.store.get_normalized_at(&key, now_epoch_s())?;
+        if hit.is_some() {
+            self.counters.hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.counters.misses.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(hit)
+    }
+
+    /// Snapshot hit, miss, and store counts recorded by this plugin instance.
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        CacheStats {
+            hits: self.counters.hits.load(Ordering::Relaxed),
+            misses: self.counters.misses.load(Ordering::Relaxed),
+            stores: self.counters.stores.load(Ordering::Relaxed),
+        }
     }
 
     fn cache_key(&self, url: &str) -> String {
@@ -370,6 +164,8 @@ impl Configurable for ResponseCache {
             .version(env!("CARGO_PKG_VERSION"))
             .summary("Persistent 0600 disk-backed response cache and URL deduplication plugin.")
             .capabilities([Capability::NetObserve, Capability::NetBodies])
+            .optional(Capability::NetIntercept)
+            .optional(Capability::NetFulfill)
     }
 
     fn configure(config: &Value) -> Result<Self> {
@@ -394,16 +190,48 @@ impl Plugin for ResponseCache {
         Self::NAME
     }
 
+    fn metadata(&self) -> Metadata {
+        let mut meta = Self::describe();
+        if self.config.block_on_cache_hit {
+            meta = meta
+                .capability(Capability::NetIntercept)
+                .capability(Capability::NetFulfill);
+        }
+        meta
+    }
+
     fn network(&self) -> NetworkInterest {
         let mut interest = NetworkInterest::none();
         for pat in &self.config.url_patterns {
-            interest = interest.observe(
-                RequestFilter::any()
-                    .url(pat.clone())
-                    .max_body(self.config.max_body_bytes),
-            );
+            let filter = RequestFilter::any()
+                .url(pat.clone())
+                .max_body(self.config.max_body_bytes);
+            interest = interest.observe(filter.clone());
+            if self.config.block_on_cache_hit {
+                interest = interest.intercept(filter);
+            }
         }
         interest
+    }
+
+    async fn on_request(&self, request: &RequestView) -> Result<RequestDecision> {
+        if !self.config.block_on_cache_hit {
+            return Ok(RequestDecision::Continue);
+        }
+        let cache = self.clone();
+        let url = request.url.clone();
+        let hit = tokio::task::spawn_blocking(move || cache.lookup(&url))
+            .await
+            .map_err(|e| PluginError::with_source("response-cache: lookup worker failed", e))?
+            .map_err(PluginError::from_source)?;
+        if let Some(cached) = hit {
+            return Ok(RequestDecision::Fulfill(FulfilledResponse::new(
+                cached.status,
+                cached.headers,
+                cached.body.into_bytes(),
+            )));
+        }
+        Ok(RequestDecision::Continue)
     }
 
     async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
@@ -426,49 +254,15 @@ impl Plugin for ResponseCache {
         .await
         .map_err(|e| PluginError::with_source("response-cache: cache worker failed", e))?
         .map_err(PluginError::from_source)?;
+        self.counters.stores.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
-}
-
-fn fnv1a_128(bytes: &[u8]) -> u128 {
-    let mut hash = FNV1A_128_OFFSET_BASIS;
-    for &byte in bytes {
-        hash ^= u128::from(byte);
-        hash = hash.wrapping_mul(FNV1A_128_PRIME);
-    }
-    hash
-}
-
-fn now_epoch_s() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-#[cfg(unix)]
-fn set_mode_0600(file: &fs::File) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    file.set_permissions(fs::Permissions::from_mode(CACHE_FILE_MODE))
-}
-
-#[cfg(not(unix))]
-fn set_mode_0600(_file: &fs::File) -> std::io::Result<()> {
-    Ok(())
-}
-
-fn write_atomic_0600(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = NamedTempFile::new_in(dir)?;
-    set_mode_0600(tmp.as_file())?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(target).map_err(|e| e.error)?;
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use seleniumbase_rs_plugin::{CapabilitySet, PluginSet, RequestView, ResourceKind};
-    use seleniumbase_rs_plugin_testing::drive_response;
+    use seleniumbase_rs_plugin_testing::{drive_request, drive_response};
 
     use super::*;
 
@@ -503,6 +297,7 @@ mod tests {
         );
         let resp = ResponseView::new(&req, 200, "application/json").body(br#"{"ok":true}"#);
         assert!(drive_response(&set, resp).is_empty());
+        assert_eq!(plugin.stats().stores, 1);
 
         let hit = plugin
             .store()
@@ -516,6 +311,77 @@ mod tests {
                 .get_bucketed("https://example.com/items?a=1&z=9", "fp-win", "de-1")
                 .unwrap()
                 .is_none()
+        );
+
+        let cached = plugin
+            .lookup("https://EXAMPLE.COM/items?a=1&z=9")
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.body, r#"{"ok":true}"#);
+        assert!(
+            plugin
+                .lookup("https://example.com/missing")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            plugin.stats(),
+            CacheStats {
+                hits: 1,
+                misses: 1,
+                stores: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn block_on_cache_hit_short_circuits_cached_requests_in_strict_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = ResponseCache::new(ResponseCacheConfig {
+            cache_dir: dir.path().to_path_buf(),
+            ttl_secs: 60,
+            block_on_cache_hit: true,
+            ..ResponseCacheConfig::default()
+        });
+        let set = PluginSet::strict().with(plugin.clone()).unwrap();
+
+        let miss_req =
+            RequestView::new("https://example.com/data.json", "GET", ResourceKind::Fetch);
+        assert_eq!(
+            drive_request(&set, miss_req.clone()),
+            RequestDecision::Continue
+        );
+        assert_eq!(plugin.stats().misses, 1);
+
+        let resp = ResponseView::new(&miss_req, 200, "application/json").body(br#"{"cached":1}"#);
+        assert!(drive_response(&set, resp).is_empty());
+        assert_eq!(plugin.stats().stores, 1);
+
+        let hit_decision = drive_request(&set, miss_req.clone());
+        assert_eq!(
+            hit_decision,
+            RequestDecision::Fulfill(FulfilledResponse::new(
+                200,
+                vec![("content-type".to_owned(), "application/json".to_owned())],
+                br#"{"cached":1}"#.to_vec(),
+            ))
+        );
+        assert_eq!(plugin.stats().hits, 1);
+
+        let without_fulfill = PluginSet::new()
+            .with_grants(
+                plugin,
+                CapabilitySet::from_iter([
+                    Capability::NetObserve,
+                    Capability::NetBodies,
+                    Capability::NetIntercept,
+                ]),
+            )
+            .unwrap();
+        let denied = drive_request(&without_fulfill, miss_req);
+        assert!(
+            matches!(&denied, RequestDecision::Block(msg) if msg.contains("net.fulfill")),
+            "{denied:?}"
         );
     }
 }

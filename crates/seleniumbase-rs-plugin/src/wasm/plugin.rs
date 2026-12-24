@@ -3,21 +3,82 @@
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::abi;
 use super::error::WasmError;
 use super::host;
 use super::limits::Limits;
-use crate::capability::{Capability, HostScope};
-use crate::error::Result;
+use crate::capability::{Capability, CapabilitySet, HostScope};
+use crate::config::{Configurable, options};
+use crate::error::{PluginError, Result};
 use crate::handles::PageHandle;
 use crate::launch::{LaunchSettings, Package, Requirements};
-use crate::metadata::{Category, Metadata};
+use crate::metadata::{Category, Metadata, OptionSpec, OptionType};
 use crate::set::Plugin;
+
+/// Configuration options for loading a [`WasmPlugin`] through [`Configurable`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct WasmPluginConfig {
+    /// Path to a binary `.wasm` module file (required when configuring via [`Configurable`]).
+    pub path: Option<PathBuf>,
+    /// Optional allowlist of wasm-grantable capabilities (such as `"launch.args"`,
+    /// `"cdp:Network"`, or `"page.script:*"`). When `None`, any wasm-grantable
+    /// capability declared by the module is permitted.
+    pub allowed_capabilities: Option<Vec<String>>,
+    /// Optional override for [`Limits::max_module_bytes`].
+    pub max_module_bytes: Option<usize>,
+    /// Optional override for [`Limits::max_memory_bytes`].
+    pub max_memory_bytes: Option<usize>,
+    /// Optional override for [`Limits::fuel_per_call`].
+    pub fuel_per_call: Option<u64>,
+    /// Optional override for [`Limits::max_value_bytes`].
+    pub max_value_bytes: Option<usize>,
+}
+
+impl WasmPluginConfig {
+    fn build_limits(&self) -> Limits {
+        let mut builder = Limits::builder();
+        if let Some(bytes) = self.max_module_bytes {
+            builder = builder.max_module_bytes(bytes);
+        }
+        if let Some(bytes) = self.max_memory_bytes {
+            builder = builder.max_memory_bytes(bytes);
+        }
+        if let Some(fuel) = self.fuel_per_call {
+            builder = builder.fuel_per_call(fuel);
+        }
+        if let Some(bytes) = self.max_value_bytes {
+            builder = builder.max_value_bytes(bytes);
+        }
+        builder.build()
+    }
+
+    fn parse_allowed_capabilities(&self) -> Result<Option<CapabilitySet>> {
+        let Some(raw_caps) = &self.allowed_capabilities else {
+            return Ok(None);
+        };
+        let mut allowed = CapabilitySet::new();
+        for raw in raw_caps {
+            let cap: Capability = raw
+                .parse()
+                .map_err(|err| PluginError::config_source(WasmPlugin::NAME, err))?;
+            if !cap.wasm_grantable() {
+                return Err(PluginError::Config(format!(
+                    "wasm: capability `{cap}` cannot be granted to a WASM module"
+                )));
+            }
+            allowed.insert(cap);
+        }
+        Ok(Some(allowed))
+    }
+}
 
 /// A plugin written in WebAssembly.
 ///
@@ -170,5 +231,123 @@ impl Plugin for WasmPlugin {
             .await?;
         }
         Ok(())
+    }
+}
+
+impl Configurable for WasmPlugin {
+    const NAME: &'static str = "wasm";
+
+    fn describe() -> Metadata {
+        Metadata::new(Category::Environment)
+            .version(env!("CARGO_PKG_VERSION"))
+            .summary("A sandboxed WebAssembly module")
+            .optional(Capability::LaunchArgs)
+            .optional(Capability::Cdp("Network".into()))
+            .optional(Capability::PageScript(HostScope::Everywhere))
+            .options([
+                OptionSpec::new("path", OptionType::String)
+                    .description("Path to a binary .wasm plugin module (required)"),
+                OptionSpec::new("allowed_capabilities", OptionType::StringList)
+                    .description("Optional allowlist of wasm-grantable capabilities"),
+                OptionSpec::new("max_module_bytes", OptionType::Integer)
+                    .default_value("4194304")
+                    .description("Maximum .wasm module size in bytes"),
+                OptionSpec::new("max_memory_bytes", OptionType::Integer)
+                    .default_value("16777216")
+                    .description("Maximum linear memory in bytes"),
+                OptionSpec::new("fuel_per_call", OptionType::Integer)
+                    .default_value("20000000")
+                    .description("Instruction fuel limit per ABI call"),
+                OptionSpec::new("max_value_bytes", OptionType::Integer)
+                    .default_value("1048576")
+                    .description("Maximum JSON payload size returned by an ABI call"),
+            ])
+    }
+
+    fn configure(raw_options: &Value) -> Result<Self> {
+        let config: WasmPluginConfig = options(Self::NAME, raw_options)?;
+        let path = config
+            .path
+            .as_ref()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| PluginError::Config("wasm: `path` option is required".to_owned()))?;
+        let allowed = config.parse_allowed_capabilities()?;
+        let limits = config.build_limits();
+        let plugin = Self::from_file_with(path, &limits)?;
+        if let Some(allowed_set) = allowed {
+            for cap in plugin.metadata().capabilities.iter() {
+                if !allowed_set.covers(cap) {
+                    return Err(PluginError::Capability {
+                        plugin: plugin.name.clone(),
+                        capability: cap.to_string(),
+                        reason: "not listed in `wasm.allowed_capabilities`".to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(plugin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn configurable_loads_wasm_module_and_enforces_limits_and_capabilities() {
+        let wat_src = include_str!("../../examples/hello.wat");
+        let wasm_bytes = wat::parse_str(wat_src).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let wasm_path = dir.path().join("hello.wasm");
+        std::fs::write(&wasm_path, &wasm_bytes).unwrap();
+
+        let missing = WasmPlugin::configure(&Value::Null).unwrap_err();
+        assert!(missing.is_config(), "{missing:?}");
+
+        let configured = WasmPlugin::configure(&json!({
+            "path": wasm_path,
+            "allowed_capabilities": ["page.script:*"],
+            "fuel_per_call": 20_000_000,
+            "max_memory_bytes": 16 * 1024 * 1024,
+        }))
+        .unwrap();
+        assert_eq!(configured.name(), "hello");
+        assert_eq!(configured.packages().len(), 1);
+
+        let denied = WasmPlugin::configure(&json!({
+            "path": wasm_path,
+            "allowed_capabilities": ["launch.args"],
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(denied, PluginError::Capability { .. }),
+            "{denied:?}"
+        );
+
+        let non_grantable = WasmPlugin::configure(&json!({
+            "path": wasm_path,
+            "allowed_capabilities": ["raw:cdp"],
+        }))
+        .unwrap_err();
+        assert!(non_grantable.is_config(), "{non_grantable:?}");
+
+        let too_small = WasmPlugin::configure(&json!({
+            "path": wasm_path,
+            "max_module_bytes": 4,
+        }))
+        .unwrap_err();
+        assert!(
+            too_small.to_string().contains("more than the limit"),
+            "{too_small}"
+        );
+
+        let out_of_fuel = WasmPlugin::configure(&json!({
+            "path": wasm_path,
+            "fuel_per_call": 1,
+        }))
+        .unwrap_err();
+        assert!(out_of_fuel.to_string().contains("fuel"), "{out_of_fuel}");
     }
 }

@@ -10,4 +10,4 @@ mod plugin;
 pub use constants::{ABI_VERSION, FORBIDDEN_FLAGS};
 pub use error::{ExportTypeError, JsonDecodeError, WasmError};
 pub use limits::{Limits, LimitsBuilder};
-pub use plugin::WasmPlugin;
+pub use plugin::{WasmPlugin, WasmPluginConfig};

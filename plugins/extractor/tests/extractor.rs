@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use seleniumbase_rs_plugin::{
     BrowserFamily, BrowserHandle, Capability, CapabilitySet, Clock, Configurable, Engine,
-    JobRunner, NoPrompt, PageHandle, PluginError, PluginSet, TaskContext, async_trait,
+    JobRunner, MemoryArtifactWriter, NoPrompt, PageHandle, Plugin, PluginError, PluginSet,
+    TaskContext, async_trait,
 };
 use seleniumbase_rs_plugin_extractor::{Extractor, ExtractorConfig, FieldType, Schema, Source};
 use seleniumbase_rs_plugin_testing::{Call, ManualTimer, RecordingPage, VecSink, block_on};
@@ -78,9 +79,12 @@ fn defaults_and_bounds() {
     assert_eq!(plugin.config().max_nodes, 20_000);
     assert_eq!(plugin.config().max_fields, 64);
     assert_eq!(
-        config_error(json!({ "auto_save": "out" })),
-        "extractor: unknown option `auto_save`"
+        config_error(json!({ "bogus": "out" })),
+        "extractor: unknown option `bogus`"
     );
+    assert!(!plugin.config().auto_save);
+    let saved = Extractor::configure(&json!({ "auto_save": true })).unwrap();
+    assert!(saved.config().auto_save);
     for (option, value) in [
         ("min_repeats", json!(1)),
         ("max_nodes", json!(50)),
@@ -95,7 +99,7 @@ fn defaults_and_bounds() {
 }
 
 #[test]
-fn it_declares_what_it_needs_and_nothing_to_write_files() {
+fn it_declares_what_it_needs_and_optional_artifacts_write() {
     let meta = Extractor::describe();
     assert_eq!(meta.category, Some(seleniumbase_rs_plugin::Category::Core));
     for needed in [
@@ -105,8 +109,9 @@ fn it_declares_what_it_needs_and_nothing_to_write_files() {
     ] {
         assert!(meta.capabilities.covers(&needed), "{needed}");
     }
+    assert!(!meta.capabilities.covers(&Capability::ArtifactsWrite));
+    assert!(meta.optional.covers(&Capability::ArtifactsWrite));
     for never in [
-        Capability::ArtifactsWrite,
         Capability::NetObserve,
         Capability::NetIntercept,
         Capability::CookiesRead,
@@ -114,6 +119,16 @@ fn it_declares_what_it_needs_and_nothing_to_write_files() {
         assert!(!meta.capabilities.covers(&never), "{never}");
         assert!(!meta.optional.covers(&never), "{never}");
     }
+    let auto = Extractor::new(ExtractorConfig {
+        auto_save: true,
+        ..ExtractorConfig::default()
+    })
+    .unwrap();
+    assert!(
+        auto.metadata()
+            .capabilities
+            .covers(&Capability::ArtifactsWrite)
+    );
     let set = PluginSet::strict().with(extractor()).unwrap();
     assert_eq!(set.task_names(), ["extractor"]);
     assert!(set.job_runner("extractor").is_ok());
@@ -644,5 +659,47 @@ fn the_task_extracts_markdown_and_waits_for_selector() {
     assert!(
         page.calls()
             .contains(&Call::Navigate("https://a.test/article".into()))
+    );
+}
+
+#[test]
+fn auto_save_writes_artifacts_when_granted_and_fails_without_capability() {
+    let plugin = Extractor::new(ExtractorConfig {
+        auto_save: true,
+        ..ExtractorConfig::default()
+    })
+    .unwrap();
+    let set = PluginSet::strict().with(plugin.clone()).unwrap();
+    let browser = OneTab::new(shop_page());
+    let sink = VecSink::new();
+    let clock = Clock::new(Arc::new(ManualTimer::new()));
+    let artifacts = Arc::new(MemoryArtifactWriter::new());
+    let input = json!({
+        "urls": ["https://shop.test/1"],
+        "extract": { "select": { "title": "h3" }, "item": ".card" },
+    });
+    let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
+        .with_artifacts(artifacts.clone());
+    let summary = block_on(set.task("extractor").unwrap().run(&cx)).unwrap();
+    assert_eq!(summary["ok"], 1);
+    let saved_bytes = artifacts.get("extractor/page-0000.json").unwrap();
+    let saved: Value = serde_json::from_slice(&saved_bytes).unwrap();
+    assert_eq!(saved["index"], 0);
+    assert_eq!(
+        saved["records"],
+        json!([{ "title": "A" }, { "title": "B" }])
+    );
+
+    let mut grants = CapabilitySet::new();
+    grants.insert(Capability::Task);
+    grants.insert(Capability::PageEvaluate);
+    grants.insert(Capability::PageNavigate);
+    let denied_set = PluginSet::new().with_grants(plugin, grants).unwrap();
+    let denied_cx = TaskContext::new(&browser, &input, &sink, &denied_set, &clock, &NoPrompt)
+        .with_artifacts(artifacts);
+    let err = block_on(denied_set.task("extractor").unwrap().run(&denied_cx)).unwrap_err();
+    assert!(
+        matches!(err, PluginError::Capability { ref capability, .. } if capability == "artifacts.write"),
+        "{err:?}"
     );
 }

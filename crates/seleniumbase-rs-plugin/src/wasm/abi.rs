@@ -214,6 +214,9 @@ fn check_switch(arg: &str) -> Result<(), WasmError> {
             ),
         ));
     }
+    if let Some(reason) = crate::switch_policy::refusal(arg) {
+        return Err(refuse(export, format!("{reason}: not allowed")));
+    }
     Ok(())
 }
 
@@ -395,7 +398,7 @@ mod tests {
             "-headless",
             "--a",
             "--force-dark-mode",
-            "--js-flags=--x=y",
+            "--user-agent=a=b",
         ] {
             assert!(check_switch(good).is_ok(), "{good}");
         }
@@ -422,6 +425,7 @@ mod tests {
             "-no-sandbox",
             "--No-Sandbox",
             "--no-sandbox=1",
+            "--js-flags=--x=y",
         ] {
             let error = check_switch(spelling).unwrap_err().to_string();
             assert!(error.contains("not allowed"), "{spelling}: {error}");

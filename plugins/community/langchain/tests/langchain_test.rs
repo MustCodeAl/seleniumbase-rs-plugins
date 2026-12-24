@@ -1,13 +1,19 @@
 //! Comprehensive unit and integration tests for seleniumbase-rs-plugin-langchain.
 
-use seleniumbase_rs_plugin::PluginSet;
+use std::sync::Arc;
+
+use seleniumbase_rs_plugin::{
+    BrowserFamily, BrowserHandle, Capability, Clock, Configurable, Descriptor, Engine, NoPrompt,
+    PageHandle, Plugin, PluginSet, PluginSpec, Registry, Result as PluginResult, TaskContext,
+    async_trait,
+};
 use seleniumbase_rs_plugin_extractor::html::PageMetadata;
 use seleniumbase_rs_plugin_langchain::{
-    Document, DocumentMetadata, LangChainPlugin, SeleniumBaseLoader, SeleniumBaseTool, ToolAction,
-    ToolInput, ToolOutput,
+    Document, DocumentMetadata, LangChainConfig, LangChainPlugin, SeleniumBaseLoader,
+    SeleniumBaseTool, ToolAction, ToolInput, ToolOutput,
 };
-use seleniumbase_rs_plugin_testing::{Call, RecordingPage};
-use serde_json::json;
+use seleniumbase_rs_plugin_testing::{Call, ManualTimer, RecordingBrowser, RecordingPage, VecSink};
+use serde_json::{Value, json};
 
 #[test]
 fn test_document_creation_and_serde() {
@@ -531,4 +537,112 @@ fn test_plugin_set_registration() {
         .with(plugin)
         .expect("plugin registration to succeed");
     assert!(set.names().contains(&"langchain"));
+}
+
+#[test]
+fn test_configurable_registry_and_options() {
+    let registry = Registry::new().with(Descriptor::of::<LangChainPlugin>());
+    assert_eq!(registry.names(), ["langchain"]);
+
+    let spec = PluginSpec::new("langchain").options(json!({
+        "urls": ["https://example.com/a"],
+        "selector": "main",
+        "strip_links": true,
+        "max_characters": 500,
+        "tool_name": "custom_browser",
+    }));
+    let set = registry.plugin_set(&[spec]).expect("build plugin set");
+    assert_eq!(set.names(), ["langchain"]);
+    assert_eq!(set.task_names(), ["langchain"]);
+
+    let plugin = LangChainPlugin::configure(&json!({
+        "strip_images": true,
+        "extract_metadata": false,
+        "tool_description": "Browse web pages",
+    }))
+    .expect("configure plugin");
+    assert!(plugin.metadata().capabilities.covers(&Capability::Task));
+    assert_eq!(plugin.tool().name(), "seleniumbase");
+    assert_eq!(plugin.tool().description(), "Browse web pages");
+    assert!(LangChainConfig::default().extract_metadata);
+
+    let err = LangChainPlugin::configure(&json!({ "unknown_field": 1 })).unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+}
+
+struct StubPageBrowser {
+    page: RecordingPage,
+}
+
+#[async_trait]
+impl BrowserHandle for StubPageBrowser {
+    fn engine(&self) -> Engine {
+        Engine::Cdp
+    }
+
+    fn family(&self) -> BrowserFamily {
+        BrowserFamily::Chromium
+    }
+
+    async fn new_page<'a>(&'a self, _url: Option<&str>) -> PluginResult<Box<dyn PageHandle + 'a>> {
+        Ok(Box::new(self.page.clone()))
+    }
+
+    async fn send(&self, _method: &str, _params: Value) -> PluginResult<Value> {
+        Ok(Value::Null)
+    }
+}
+
+#[tokio::test]
+async fn test_task_dispatches_tool_and_loader_actions() {
+    let plugin = LangChainPlugin::configure(&Value::Null).unwrap();
+    let set = PluginSet::strict().with(plugin).unwrap();
+    let task = set.task("langchain").expect("langchain task");
+
+    let sink = VecSink::new();
+    let clock = Clock::new(Arc::new(ManualTimer::new()));
+    let prompt = NoPrompt;
+
+    let recording_browser = RecordingBrowser::builder().contexts().build();
+    let nav_input = json!({
+        "action": "navigate",
+        "url": "https://example.com/start"
+    });
+    let nav_cx = TaskContext::new(&recording_browser, &nav_input, &sink, &set, &clock, &prompt);
+    let nav_out = task.run(&nav_cx).await.expect("navigate task");
+    assert_eq!(nav_out["success"], true);
+    assert_eq!(nav_out["result"], "Navigated to https://example.com/start");
+    assert_eq!(recording_browser.live_pages(), 0);
+
+    let html = r#"<html><head><title>LangChain Task</title></head><body><h1>Docs</h1><p>Ready.</p></body></html>"#;
+    let page = RecordingPage::new()
+        .at("https://example.com/docs")
+        .evaluating(
+            "document.documentElement.outerHTML",
+            json!({ "success": true, "html": html }),
+        );
+    let stub_browser = StubPageBrowser { page: page.clone() };
+
+    let extract_input = json!({ "action": "extract_markdown" });
+    let extract_cx = TaskContext::new(&stub_browser, &extract_input, &sink, &set, &clock, &prompt);
+    let extract_out = task.run(&extract_cx).await.expect("extract_markdown task");
+    assert_eq!(extract_out["success"], true);
+    assert!(extract_out["result"].as_str().unwrap().contains("# Docs"));
+
+    let loader_page = RecordingPage::new()
+        .at("https://example.com/docs")
+        .evaluating("document.documentElement.outerHTML", json!(html));
+    let loader_browser = StubPageBrowser { page: loader_page };
+    let load_input = json!({ "action": "load_page" });
+    let load_cx = TaskContext::new(&loader_browser, &load_input, &sink, &set, &clock, &prompt);
+    let load_out = task.run(&load_cx).await.expect("load_page task");
+    assert_eq!(load_out["metadata"]["url"], "https://example.com/docs");
+    assert_eq!(load_out["metadata"]["title"], "LangChain Task");
+    assert!(
+        load_out["page_content"]
+            .as_str()
+            .unwrap()
+            .contains("# Docs")
+    );
+    assert_eq!(sink.lines().len(), 3);
 }

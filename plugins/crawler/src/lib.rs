@@ -91,8 +91,10 @@
 //! Only pages are checked. Images, scripts and stylesheets are not requested
 //! on their own, and links outside the scope are counted nowhere: Python
 //! SeleniumBase sends a HEAD request for every link, this crawler never leaves
-//! the scope. One crawl runs at a time per plugin. `ArtifactsWrite` waits for an
-//! artifact API in the plugin host, so the report is returned, not saved.
+//! the scope. One crawl runs at a time per plugin. When `report_output`,
+//! `warc_output`, or `graph_output` is set, the plugin declares
+//! [`Capability::ArtifactsWrite`](seleniumbase_rs_plugin::Capability::ArtifactsWrite)
+//! and persists those artifacts via [`TaskContext::artifacts`](seleniumbase_rs_plugin::TaskContext::artifacts).
 
 mod config;
 mod crawl;

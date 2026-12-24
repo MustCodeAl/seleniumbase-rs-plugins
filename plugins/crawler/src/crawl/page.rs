@@ -198,12 +198,41 @@ pub(crate) fn record_landed(
     if let Some(md) = &landed.markdown {
         line["markdown"] = json!(md);
     }
-    if let Some(status) = status
-        && status > config.expect.max_status
-    {
-        crawl.record_broken(item.url.clone(), item.from.clone(), status);
+    if let Some(status) = status {
+        crawl.record_page_status(&item.url, status);
+        if status > config.expect.max_status {
+            crawl.record_broken(item.url.clone(), item.from.clone(), status);
+        }
+    }
+    if config.warc_output.is_some() {
+        const HTTP_STATUS_OK: u16 = 200;
+        let body = landed.markdown.unwrap_or(landed.title);
+        crawl.record_warc_page(final_url, status.unwrap_or(HTTP_STATUS_OK), body);
     }
     line
+}
+
+/// Fetches `<origin>/sitemap.xml` in `page` and returns parsed `<loc>` URLs.
+/// Missing/non-XML responses return an empty list; missing capabilities fail.
+pub(crate) async fn fetch_sitemap_page(page: &dyn PageHandle, origin: &str) -> Result<Vec<String>> {
+    const SITEMAP_JS: &str = r#"(() => {
+        const doc = document.documentElement ? document.documentElement.outerHTML : "";
+        const text = document.body ? (document.body.innerText || document.body.textContent || "") : "";
+        return doc.includes("<loc>") ? doc : text;
+    })()"#;
+    let url = format!("{origin}/sitemap.xml");
+    match page.navigate(&url).await {
+        Ok(()) => {}
+        Err(error @ PluginError::Capability { .. }) => return Err(error),
+        Err(_) => return Ok(Vec::new()),
+    }
+    let reply = match page.evaluate(SITEMAP_JS).await {
+        Ok(reply) => reply,
+        Err(error @ PluginError::Capability { .. }) => return Err(error),
+        Err(_) => return Ok(Vec::new()),
+    };
+    let xml = reply.as_str().unwrap_or_default();
+    Ok(crate::sitemap::parse_sitemap_urls(xml))
 }
 
 /// Reads robots.txt of `origin` by opening it in the tab, as any visitor

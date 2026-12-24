@@ -62,56 +62,13 @@
 pub mod document;
 pub mod error;
 pub mod loader;
+#[cfg(feature = "plugin")]
+mod plugin;
 pub mod tool;
 
 pub use document::{Document, DocumentMetadata};
 pub use error::{LangChainError, Result};
 pub use loader::SeleniumBaseLoader;
+#[cfg(feature = "plugin")]
+pub use plugin::{LangChainConfig, LangChainPlugin};
 pub use tool::{SeleniumBaseTool, ToolAction, ToolInput, ToolOutput};
-
-#[cfg(feature = "plugin")]
-use seleniumbase_rs_plugin::{Capability, Category, Metadata, Plugin, async_trait};
-
-/// Plugin implementation of the LangChain integration for seleniumbase-rs.
-#[cfg(feature = "plugin")]
-#[derive(Debug, Clone, Default)]
-pub struct LangChainPlugin {
-    loader: SeleniumBaseLoader,
-    tool: SeleniumBaseTool,
-}
-
-#[cfg(feature = "plugin")]
-impl LangChainPlugin {
-    /// Creates a new `LangChainPlugin`.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns a reference to the configured [`SeleniumBaseLoader`].
-    #[must_use]
-    pub fn loader(&self) -> &SeleniumBaseLoader {
-        &self.loader
-    }
-
-    /// Returns a reference to the configured [`SeleniumBaseTool`].
-    #[must_use]
-    pub fn tool(&self) -> &SeleniumBaseTool {
-        &self.tool
-    }
-}
-
-#[cfg(feature = "plugin")]
-#[async_trait]
-impl Plugin for LangChainPlugin {
-    fn name(&self) -> &str {
-        "langchain"
-    }
-
-    fn metadata(&self) -> Metadata {
-        Metadata::new(Category::Core)
-            .version(env!("CARGO_PKG_VERSION"))
-            .summary("LangChain integration: document loader and agent tool-calling interface")
-            .capabilities([Capability::PageEvaluate, Capability::PageNavigate])
-    }
-}
