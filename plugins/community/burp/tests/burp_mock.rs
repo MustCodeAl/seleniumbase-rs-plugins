@@ -32,19 +32,37 @@ ADBFAiEA1yzDlzHhQVgNuLpqIm176noJRkXwh+ieZUpSeJiyFdwCIDdidgpVF2/z\
 QiGV46FCxZ9wk3y9rbtCMQg2bP8gSWqd";
 const EC_PIN: &str = "SaOTYkSzMlby6IlJYj2mEdpQSuhfZ1X5hapfmUXxhbo=";
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct MockBurpState {
     expected_api_key: Option<String>,
     requests: Vec<RecordedRequest>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct RecordedRequest {
     method: String,
     target: String,
     burp_api_key: Option<String>,
     authorization: Option<String>,
     body: String,
+}
+
+impl std::fmt::Debug for RecordedRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordedRequest")
+            .field("method", &self.method)
+            .field("target", &self.target)
+            .field(
+                "burp_api_key",
+                &self.burp_api_key.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "authorization",
+                &self.authorization.as_ref().map(|_| "[redacted]"),
+            )
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 async fn spawn_mock_burp(state: Arc<Mutex<MockBurpState>>) -> String {
@@ -137,8 +155,12 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockBurpState
         "HTTP/1.1 {status} OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes()).await;
-    let _ = stream.write_all(&body).await;
+    if stream.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    if stream.write_all(&body).await.is_err() {
+        return;
+    }
     let _ = stream.shutdown().await;
 }
 

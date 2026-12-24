@@ -200,7 +200,7 @@ impl Plugin for BurpPlugin {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case")]
 enum BurpTaskInput {
     Export {

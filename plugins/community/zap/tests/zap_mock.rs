@@ -31,7 +31,7 @@ QiGV46FCxZ9wk3y9rbtCMQg2bP8gSWqd
 -----END CERTIFICATE-----";
 const EC_PIN: &str = "SaOTYkSzMlby6IlJYj2mEdpQSuhfZ1X5hapfmUXxhbo=";
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct MockZapState {
     expected_api_key: Option<String>,
     pscan_counts: Vec<u64>,
@@ -39,12 +39,23 @@ struct MockZapState {
     requests: Vec<RecordedHttpRequest>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct RecordedHttpRequest {
     method: String,
     target: String,
     api_key: Option<String>,
     body: String,
+}
+
+impl std::fmt::Debug for RecordedHttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordedHttpRequest")
+            .field("method", &self.method)
+            .field("target", &self.target)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 async fn spawn_mock_zap(state: Arc<Mutex<MockZapState>>) -> String {
@@ -173,7 +184,9 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockZapState>
         "HTTP/1.1 {status} OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    let _ = stream.write_all(response.as_bytes()).await;
+    if stream.write_all(response.as_bytes()).await.is_err() {
+        return;
+    }
     let _ = stream.shutdown().await;
 }
 
