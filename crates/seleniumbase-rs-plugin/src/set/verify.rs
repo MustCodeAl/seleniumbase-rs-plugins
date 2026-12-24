@@ -128,6 +128,29 @@ pub(super) fn verify_launch(
     if before.proxy != after.proxy {
         need(Capability::LaunchProxy)?;
     }
+    grows(
+        "trusted_ca_spkis",
+        &before.trusted_ca_spkis,
+        &after.trusted_ca_spkis,
+    )?;
+    if before.trusted_ca_spkis != after.trusted_ca_spkis {
+        if !grants.covers(&Capability::LaunchCertTrust) {
+            return Err(crate::error::denied(
+                name,
+                Capability::LaunchCertTrust,
+                "adding trusted CA SPKI pins requires explicit `launch.cert-trust` (High risk) consent",
+            ));
+        }
+        for pin in &added(&before.trusted_ca_spkis, &after.trusted_ca_spkis) {
+            if let Err(err) = crate::cert_trust::validate_spki_sha256_pin(pin) {
+                return Err(crate::error::denied(
+                    name,
+                    "launch.trusted_ca_spkis",
+                    &err.to_string(),
+                ));
+            }
+        }
+    }
     if before.profile() != after.profile() {
         return Err(crate::error::denied(
             name,

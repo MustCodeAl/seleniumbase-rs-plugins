@@ -1,0 +1,25 @@
+[package]
+name = "seleniumbase-rs-plugin-zap"
+description = "OWASP ZAP local proxy, scoped CA SPKI trust, REST API client, and SARIF/JSON/Markdown alert reporting plugin for seleniumbase-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["seleniumbase-rs", "plugin", "owasp", "zap", "security"]
+
+[dependencies]
+seleniumbase-rs-plugin.workspace = true
+async-trait.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+url = "2.5"
+
+[dev-dependencies]
+seleniumbase-rs-plugin-testing.workspace = true
+tempfile = "3.27"
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }

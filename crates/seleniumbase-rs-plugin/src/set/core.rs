@@ -1340,7 +1340,10 @@ impl PluginSet {
     /// Lets every plugin change the start-up settings, in order. After each
     /// plugin the change is checked: it needs the matching capability, list
     /// fields only grow, refused switches are refused unless the plugin holds
-    /// `raw:switches`, and a field another plugin sealed keeps its value.
+    /// `raw:switches`, `trusted_ca_spkis` entries require `launch.cert-trust`
+    /// and valid 44-character SHA-256 Base64 pins, and a field another plugin
+    /// sealed keeps its value. Once all plugins finish, `trusted_ca_spkis` is
+    /// merged deterministically (sorted and deduplicated).
     ///
     /// # Errors
     ///
@@ -1361,6 +1364,7 @@ impl PluginSet {
                 &mut sealed,
             )?;
         }
+        launch.normalize_trusted_ca_spkis();
         Ok(())
     }
 

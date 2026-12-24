@@ -4,3 +4,7 @@ target/
 /.mise/
 /.cargo/
 /.cargo-audit/
+/.deslop/
+/.deslop-bin/
+/.unsloppy/
+/.unsloppy-bin/

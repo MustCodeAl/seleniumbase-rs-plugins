@@ -3,7 +3,18 @@
 All notable changes to the crates in this repository. The crates share one
 version across all published plugins and plugin crates.
 
-## [Unreleased]
+## [0.15.0] - 2026-12-23
+
+### Added
+
+- **Scoped CA SPKI trust in `seleniumbase-rs-plugin` (`cert_trust`)**: Added `LaunchSettings::trusted_ca_spkis` with deterministic merge/deduplication, pure-Rust X.509 PEM/DER SPKI SHA-256 pin helpers in `cert_trust` (`spki_sha256_pin_from_cert_bytes`, `spki_sha256_pin_from_pem`, `spki_sha256_pin_from_der`, `validate_spki_sha256_pin`, `merge_spki_pins`, `CertTrustError`), and `Capability::LaunchCertTrust` (`launch.cert-trust`, `Risk::High`, non-WASM-grantable, with `consent_summary()`), while keeping `REFUSED_SWITCHES` blocking raw `--ignore-certificate-errors*` switches.
+- **`seleniumbase-rs-plugin-zap` (`plugins/community/zap/`)**: Added community OWASP ZAP plugin configuring local proxy + scoped CA SPKI trust, async REST API client with explicit timeouts (root CA fetch, HAR import, passive scan wait, opt-in `ZapScanMode::ActiveOptIn` active scan trigger/status, alert retrieval), JSON / SARIF 2.1.0 / Markdown reporting, and offline mock HTTP tests.
+- **`seleniumbase-rs-plugin-burp` (`plugins/community/burp/`)**: Added community Burp Suite plugin configuring local proxy + scoped CA SPKI trust (`http://burp/cert` DER or local cert file), Burp XML `<items>` round-trip exporter, HAR 1.2 and Netscape cookie exporters, optional loopback REST/Montoya API client, and offline mock HTTP tests.
+
+### Changed
+
+- Migrated workspace verification in `mise.toml` and `.gitlab-ci.yml` from `deslop` to `unsloppy` (`UNSLOPPY_VERSION: "v0.6.0"`, installed from `https://github.com/MustCodeAl/unsloppy.git` and cached in `.unsloppy-bin`), keeping backwards-compatible `deslop*` task aliases pointing to `unsloppy` and ignoring `/.deslop/`, `/.deslop-bin/`, `/.unsloppy/`, and `/.unsloppy-bin/` in `.gitignore`.
+- Bumped workspace and internal crate versions to `0.15.0`.
 
 ## [0.14.2] - 2026-12-22
 

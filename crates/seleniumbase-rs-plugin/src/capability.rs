@@ -80,6 +80,8 @@ pub enum Capability {
     LaunchNetwork,
     /// Override the outbound proxy server at launch or context creation.
     LaunchProxy,
+    /// Trust additional CA certificate SPKI pins for TLS inspection proxies.
+    LaunchCertTrust,
     /// Load extensions.
     LaunchExtensions,
     /// Use the profile folder.
@@ -159,6 +161,7 @@ impl Capability {
             | C::NetBodies
             | C::NetFulfill
             | C::LaunchProxy
+            | C::LaunchCertTrust
             | C::LaunchNetwork
             | C::LaunchExtensions
             | C::HostNet(_)
@@ -180,6 +183,7 @@ impl Capability {
                     | Self::HostFsRead(_)
                     | Self::HostFsWrite(_)
                     | Self::HostNet(_)
+                    | Self::LaunchCertTrust
                     | Self::LaunchExtensions
                     | Self::LaunchProfile
             )
@@ -219,6 +223,61 @@ impl Capability {
             _ => self == wanted,
         }
     }
+
+    /// Human-readable consent and risk justification shown when requesting or auditing this capability.
+    #[must_use]
+    pub fn consent_summary(&self) -> &'static str {
+        use Capability as C;
+        match self {
+            C::LaunchArgs => "Add non-refused browser command-line switches at launch",
+            C::LaunchPrefs => "Modify browser profile preferences at launch",
+            C::LaunchHeadless => "Change whether the browser launches headless or with a window",
+            C::LaunchNetwork => {
+                "Modify browser host-resolver rules, WebRTC policy, or QUIC settings"
+            }
+            C::LaunchProxy => "Route browser traffic through an alternate proxy server",
+            C::LaunchCertTrust => {
+                "Trust additional CA certificate SHA-256 SPKI pins for browser TLS connections (scoped to pinned CAs only; preserves general TLS verification and CORS/SOP)"
+            }
+            C::LaunchExtensions => "Load unpacked browser extensions at launch",
+            C::LaunchProfile => "Access the browser profile directory",
+            C::PageScript(HostScope::Hosts(_)) => "Inject scripts into pages on declared hosts",
+            C::PageScript(HostScope::Everywhere) => "Inject scripts into pages on every origin",
+            C::PageEvaluate => "Evaluate JavaScript inside open browser pages",
+            C::PageNavigate => "Navigate browser tabs to new URLs",
+            C::Cdp(_) => "Send Chrome DevTools Protocol commands in the declared domain",
+            C::NetObserve => "Passively observe HTTP requests and responses",
+            C::NetSensitive => {
+                "Read sensitive request and response headers such as cookies and authorization tokens"
+            }
+            C::NetBodies => "Read HTTP response bodies",
+            C::NetIntercept => "Intercept, modify, or block HTTP requests",
+            C::NetFulfill => "Synthesize HTTP responses without hitting the network",
+            C::CookiesRead => "Read browser cookies across origins",
+            C::CookiesWrite => "Set, modify, or delete browser cookies",
+            C::StorageClear => "Clear browser cookies, cache, or site storage",
+            C::Contexts => "Create and dispose isolated browser contexts",
+            C::TestHooks => "Inspect and fail tests in test lifecycle hooks",
+            C::Task => "Run explicit user-invoked plugin tasks",
+            C::JobRunner => "Execute batched jobs across browser tabs",
+            C::ArtifactsWrite => "Write output artifacts to the run output directory",
+            C::HostNet(NetScope::Loopback) => {
+                "Connect from the host process to loopback network services"
+            }
+            C::HostNet(NetScope::Any) => {
+                "Connect from the host process to arbitrary network endpoints"
+            }
+            C::HostFsRead(_) => "Read files from the host filesystem within the declared scope",
+            C::HostFsWrite(_) => "Write files to the host filesystem within the declared scope",
+            C::HostProcess => "Spawn external host operating system processes",
+            C::Clock => "Read system time",
+            C::Random => "Generate random values",
+            C::State { persist: false } => "Keep transient in-memory state during a run",
+            C::State { persist: true } => "Persist plugin state across runs",
+            C::Raw(RawKind::Cdp) => "Send unrestricted Chrome DevTools Protocol commands",
+            C::Raw(RawKind::Switches) => "Pass restricted browser command-line switches at launch",
+        }
+    }
 }
 
 impl fmt::Display for Capability {
@@ -230,6 +289,7 @@ impl fmt::Display for Capability {
             C::LaunchHeadless => f.write_str("launch.headless"),
             C::LaunchNetwork => f.write_str("launch.network"),
             C::LaunchProxy => f.write_str("launch.proxy"),
+            C::LaunchCertTrust => f.write_str("launch.cert-trust"),
             C::LaunchExtensions => f.write_str("launch.extensions"),
             C::LaunchProfile => f.write_str("launch.profile"),
             C::PageScript(HostScope::Everywhere) => f.write_str("page.script:*"),
@@ -310,6 +370,7 @@ impl FromStr for Capability {
             ("launch.headless", None) => C::LaunchHeadless,
             ("launch.network", None) => C::LaunchNetwork,
             ("launch.proxy", None) => C::LaunchProxy,
+            ("launch.cert-trust", None) => C::LaunchCertTrust,
             ("launch.extensions", None) => C::LaunchExtensions,
             ("launch.profile", None) => C::LaunchProfile,
             ("page.script", Some("*")) => C::PageScript(HostScope::Everywhere),
@@ -432,6 +493,7 @@ mod tests {
     fn strings_round_trip() {
         for text in [
             "launch.args",
+            "launch.cert-trust",
             "page.script:*",
             "page.script:example.com,example.org",
             "cdp:Network",
@@ -454,6 +516,14 @@ mod tests {
         assert_eq!(Capability::LaunchArgs.risk(), Risk::Low);
         assert_eq!(Capability::LaunchPrefs.risk(), Risk::Medium);
         assert_eq!(Capability::LaunchProxy.risk(), Risk::High);
+        assert_eq!(Capability::LaunchCertTrust.risk(), Risk::High);
+        assert!(!Capability::LaunchCertTrust.wasm_grantable());
+        assert!(!CapabilitySet::legacy().covers(&Capability::LaunchCertTrust));
+        assert!(
+            Capability::LaunchCertTrust
+                .consent_summary()
+                .contains("SPKI")
+        );
         assert_eq!(Capability::Raw(RawKind::Cdp).risk(), Risk::Critical);
         assert_eq!(Capability::Cdp("Target".into()).risk(), Risk::Critical);
         assert_eq!(Capability::Cdp("Network".into()).risk(), Risk::Medium);

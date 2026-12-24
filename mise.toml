@@ -60,58 +60,95 @@ run = "cargo deny --all-features --workspace check"
 description = "RustSec advisories"
 run = "cargo audit"
 
+[tasks.unsloppy]
+description = "Run unsloppy static checks across the workspace (non-compiling, fast)"
+run = "unsloppy check"
+
+[tasks.unsloppy-verbose]
+description = "Run unsloppy static checks with every finding expanded"
+run = "unsloppy check --verbose"
+
+[tasks.unsloppy-changed]
+description = "Run strict unsloppy static checks on uncommitted git changes"
+run = "unsloppy check --changed --strict"
+
+[tasks.unsloppy-gate]
+description = "Run full unsloppy gate verification and emit .unsloppy/receipt.json"
+run = "unsloppy gate --receipt .unsloppy/receipt.json"
+
+[tasks.unsloppy-inspect]
+description = "Inspect the latest .unsloppy/receipt.json gate receipt"
+run = "unsloppy inspect .unsloppy/receipt.json"
+
+[tasks.unsloppy-doctor]
+description = "Check installed toolchains and RUSTC_WRAPPER/cache conflicts"
+run = "unsloppy doctor"
+
+[tasks.unsloppy-deps]
+description = "Inspect Cargo.lock for duplicate crates, git sources, native TLS, and features"
+run = "unsloppy deps"
+
+[tasks.unsloppy-dsm]
+description = "Render workspace Dependency Structure Matrix (DSM) and check crate layering"
+run = "unsloppy dsm"
+
+[tasks.unsloppy-timings]
+description = "Analyze latest cargo build --timings HTML and rank slowest/duplicate crates"
+run = "unsloppy timings"
+
+# Backwards-compatible aliases forwarding to `unsloppy`
 [tasks.deslop]
-description = "Run deslop static checks across the workspace (non-compiling, fast)"
-run = "deslop check"
+description = "Alias for `mise run unsloppy`"
+run = "unsloppy check"
 
 [tasks.deslop-verbose]
-description = "Run deslop static checks with every finding expanded"
-run = "deslop check --verbose"
+description = "Alias for `mise run unsloppy-verbose`"
+run = "unsloppy check --verbose"
 
 [tasks.deslop-changed]
-description = "Run strict deslop static checks on uncommitted git changes"
-run = "deslop check --changed --strict"
+description = "Alias for `mise run unsloppy-changed`"
+run = "unsloppy check --changed --strict"
 
 [tasks.deslop-gate]
-description = "Run full deslop gate verification and emit .deslop/receipt.json"
-run = "deslop gate --receipt .deslop/receipt.json"
+description = "Alias for `mise run unsloppy-gate`"
+run = "unsloppy gate --receipt .unsloppy/receipt.json"
 
 [tasks.deslop-inspect]
-description = "Inspect the latest .deslop/receipt.json gate receipt"
-run = "deslop inspect .deslop/receipt.json"
+description = "Alias for `mise run unsloppy-inspect`"
+run = "unsloppy inspect .unsloppy/receipt.json"
 
 [tasks.deslop-doctor]
-description = "Check installed toolchains and RUSTC_WRAPPER/cache conflicts"
-run = "deslop doctor"
+description = "Alias for `mise run unsloppy-doctor`"
+run = "unsloppy doctor"
 
 [tasks.deslop-deps]
-description = "Inspect Cargo.lock for duplicate crates, git sources, native TLS, and features"
-run = "deslop deps"
+description = "Alias for `mise run unsloppy-deps`"
+run = "unsloppy deps"
 
 [tasks.deslop-dsm]
-description = "Render workspace Dependency Structure Matrix (DSM) and check crate layering"
-run = "deslop dsm"
+description = "Alias for `mise run unsloppy-dsm`"
+run = "unsloppy dsm"
 
 [tasks.deslop-timings]
-description = "Analyze latest cargo build --timings HTML and rank slowest/duplicate crates"
-run = "deslop timings"
+description = "Alias for `mise run unsloppy-timings`"
+run = "unsloppy timings"
 
 [tasks.deslopfy]
-description = "Run cargo-deslopfy static hygiene audit across the workspace"
-run = "cargo deslopfy"
+description = "Run cargo-deslopfy static hygiene audit via unsloppy across the workspace"
+run = "unsloppy check --tool deslopfy"
 
 [tasks.tokensave-sync]
 description = "Synchronize the local TokenSave code graph index"
 run = "tokensave sync"
 
 [tasks.gate]
-description = "Run deslop-gate (fmt, clippy, nextest + doctests, doc, deny, shear, deslopfy, deslop-please)"
-run = [{ task = "deslop-gate" }]
+description = "Run unsloppy-gate (fmt, clippy, nextest + doctests, doc, deny, shear, deslopfy, deslop-please)"
+run = [{ task = "unsloppy-gate" }]
 
 [tasks.gate-release]
-description = "Full release gate for seleniumbase-rs-plugins (deslop-gate + cargo audit)"
+description = "Full release gate for seleniumbase-rs-plugins (unsloppy-gate + cargo audit)"
 run = [
-  { task = "deslop-gate" },
+  { task = "unsloppy-gate" },
   { task = "audit" },
 ]
 
