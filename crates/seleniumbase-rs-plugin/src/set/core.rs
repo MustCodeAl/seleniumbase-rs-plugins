@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -21,14 +22,15 @@ use crate::launch::{
 };
 use crate::metadata::{Budgets, Category, Metadata, Phase, Seals};
 use crate::network::{
-    NetworkInterest, ProtocolEvent, RequestDecision, RequestView, ResponseView, RuleAction,
+    FulfilledResponse, NetworkInterest, ProtocolEvent, RequestDecision, RequestView, ResponseView,
+    RuleAction,
 };
 use crate::policy::{order, panic};
 use crate::timer::{Clock, Timer};
 
 use super::audit::{self, AuditRow};
 use super::nav::{self, MAX_REDIRECTS, NavDecision, NavOutcome, Navigation};
-use super::task_io::{JobRunner, Prompt, Sink};
+use super::task_io::{ArtifactWriter, JobRunner, Prompt, Sink};
 use super::testhook::{TestInfo, TestOutcome, TestVerdict};
 use super::verify;
 
@@ -47,6 +49,8 @@ pub struct TaskContext<'a> {
     pub clock: &'a Clock,
     /// How to ask a person for help.
     pub prompt: &'a dyn Prompt,
+    /// Optional scoped artifact writer for tasks holding [`Capability::ArtifactsWrite`].
+    artifacts: Option<Arc<dyn ArtifactWriter>>,
 }
 
 impl<'a> TaskContext<'a> {
@@ -67,7 +71,81 @@ impl<'a> TaskContext<'a> {
             plugins,
             clock,
             prompt,
+            artifacts: None,
         }
+    }
+
+    /// Returns the browser handle for this task.
+    #[must_use]
+    pub fn browser(&self) -> &'a dyn BrowserHandle {
+        self.browser
+    }
+
+    /// Returns the JSON input supplied to this task.
+    #[must_use]
+    pub fn input(&self) -> &'a Value {
+        self.input
+    }
+
+    /// Returns the result sink for this task.
+    #[must_use]
+    pub fn sink(&self) -> &'a dyn Sink {
+        self.sink
+    }
+
+    /// Returns the active [`PluginSet`] for this run.
+    #[must_use]
+    pub fn plugins(&self) -> &'a PluginSet {
+        self.plugins
+    }
+
+    /// Returns the clock for sleeps and timeouts.
+    #[must_use]
+    pub fn clock(&self) -> &'a Clock {
+        self.clock
+    }
+
+    /// Returns the interactive prompt handle.
+    #[must_use]
+    pub fn prompt(&self) -> &'a dyn Prompt {
+        self.prompt
+    }
+
+    /// Attaches a scoped [`ArtifactWriter`] for tasks granted
+    /// [`Capability::ArtifactsWrite`].
+    #[must_use]
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
+        self.artifacts = Some(artifacts);
+        self
+    }
+
+    /// Whether the host attached an [`ArtifactWriter`] to this task context.
+    #[must_use]
+    pub fn has_artifacts(&self) -> bool {
+        self.artifacts.is_some()
+    }
+
+    /// Returns the scoped [`ArtifactWriter`] for `plugin`, enforcing
+    /// [`Capability::ArtifactsWrite`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Config`] if `plugin` is not in the set,
+    /// [`PluginError::Capability`] if `plugin` was not granted
+    /// [`Capability::ArtifactsWrite`], or [`PluginError::NotSupported`] if the
+    /// host provided no artifact writer.
+    pub fn artifacts(&self, plugin: &str) -> Result<&dyn ArtifactWriter> {
+        let entry = self.plugins.named(plugin)?;
+        if !entry.grants.covers(&Capability::ArtifactsWrite) {
+            return Err(crate::error::denied(
+                plugin,
+                Capability::ArtifactsWrite,
+                "it wrote an artifact without the capability",
+            ));
+        }
+        self.artifacts
+            .as_deref()
+            .ok_or_else(|| PluginError::unsupported("artifacts.write"))
     }
 }
 
@@ -76,6 +154,7 @@ impl fmt::Debug for TaskContext<'_> {
         // Omit `input` and handles because input may contain secrets and handles are trait objects.
         f.debug_struct("TaskContext")
             .field("plugins", &self.plugins.names())
+            .field("has_artifacts", &self.artifacts.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -127,17 +206,29 @@ pub trait Plugin: Send + Sync + 'static {
     }
 
     /// Changes the start-up settings before the browser starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if launch settings cannot be prepared; aborts browser launch.
     async fn before_launch(&self, _launch: &mut LaunchSettings) -> Result<()> {
         Ok(())
     }
 
     /// The browser runs: started, or attached to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if browser-level setup fails; aborts session startup.
     async fn on_browser(&self, _browser: &dyn BrowserHandle) -> Result<()> {
         Ok(())
     }
 
     /// A tab was attached, before any command of the program runs in it. The
     /// plugin's [`packages`](Self::packages) are already added.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if per-page setup fails; aborts tab attachment.
     async fn on_page_created(&self, _page: &dyn PageHandle) -> Result<()> {
         Ok(())
     }
@@ -169,18 +260,30 @@ pub trait Plugin: Send + Sync + 'static {
     /// A browser context is about to be made; the plugin may change its
     /// settings. Reaches only plugins that hold [`Capability::Contexts`]. An
     /// error stops the context from being made.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if context settings cannot be prepared.
     async fn before_context(&self, _settings: &mut ContextSettings) -> Result<()> {
         Ok(())
     }
 
     /// A browser context exists, before the program uses it. Reaches only
     /// plugins that hold [`Capability::Contexts`]. An error stops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if context initialization fails.
     async fn on_context_created(&self, _context: &dyn ContextHandle) -> Result<()> {
         Ok(())
     }
 
     /// A browser context is gone. Reaches only plugins that hold
     /// [`Capability::Contexts`]. An error is logged and teardown goes on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if context cleanup fails.
     async fn on_context_closed(&self, _id: &ContextId) -> Result<()> {
         Ok(())
     }
@@ -188,6 +291,10 @@ pub trait Plugin: Send + Sync + 'static {
     /// The program is about to navigate `page`. The plugin may let it go on,
     /// redirect it (it needs [`Capability::PageNavigate`]) or cancel it. An
     /// error cancels it too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] to cancel the navigation with an error.
     async fn before_navigate(
         &self,
         _page: &dyn PageHandle,
@@ -197,6 +304,10 @@ pub trait Plugin: Send + Sync + 'static {
     }
 
     /// A navigation the program started has ended. An error is logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if post-navigation handling fails.
     async fn after_navigate(&self, _page: &dyn PageHandle, _outcome: &NavOutcome) -> Result<()> {
         Ok(())
     }
@@ -204,6 +315,10 @@ pub trait Plugin: Send + Sync + 'static {
     /// A request the plugin declared in [`network`](Self::network)'s
     /// `intercept` filters is paused. Reaches only plugins that hold
     /// [`Capability::NetIntercept`]. An error blocks the request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if request evaluation fails (blocks the request).
     async fn on_request(&self, _request: &RequestView) -> Result<RequestDecision> {
         Ok(RequestDecision::Continue)
     }
@@ -211,12 +326,20 @@ pub trait Plugin: Send + Sync + 'static {
     /// A response the plugin declared in [`network`](Self::network)'s
     /// `observe` filters arrived. Reaches only plugins that hold
     /// [`Capability::NetObserve`]. An error is logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if response inspection fails.
     async fn on_response(&self, _response: &ResponseView<'_>) -> Result<()> {
         Ok(())
     }
 
     /// A Chrome DevTools Protocol event the plugin named in
     /// [`protocol_events`](Self::protocol_events) arrived. An error is logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if handling the protocol event fails.
     async fn on_protocol_event(
         &self,
         _browser: &dyn BrowserHandle,
@@ -228,12 +351,20 @@ pub trait Plugin: Send + Sync + 'static {
     /// The browser is about to close and still answers commands, so the plugin
     /// can save state. [`on_close`](Self::on_close) follows for cleanup. An
     /// error is logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if pre-close state capture fails.
     async fn before_close(&self, _browser: &dyn BrowserHandle) -> Result<()> {
         Ok(())
     }
 
     /// A test starts. Reaches only plugins that hold [`Capability::TestHooks`].
     /// An error is logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if per-test setup fails.
     async fn on_test_start(&self, _test: &TestInfo) -> Result<()> {
         Ok(())
     }
@@ -241,6 +372,10 @@ pub trait Plugin: Send + Sync + 'static {
     /// A test ended; `page` is its tab, still open, when it has one. The plugin
     /// may fail the test. Reaches only plugins that hold
     /// [`Capability::TestHooks`]. An error is logged and does not fail the test.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if per-test teardown or evaluation fails.
     async fn on_test_end(
         &self,
         _test: &TestInfo,
@@ -251,11 +386,19 @@ pub trait Plugin: Send + Sync + 'static {
     }
 
     /// The browser is about to close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if plugin teardown fails.
     async fn on_close(&self) -> Result<()> {
         Ok(())
     }
 
     /// Runs before a humanized input action (click, type, scroll, move) on `page`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if pre-input preparation fails.
     async fn before_human_input(
         &self,
         _page: &dyn PageHandle,
@@ -265,6 +408,10 @@ pub trait Plugin: Send + Sync + 'static {
     }
 
     /// Runs when a CAPTCHA or challenge is detected on `page`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if challenge handling fails.
     async fn on_captcha_detected(
         &self,
         _page: &dyn PageHandle,
@@ -283,6 +430,8 @@ pub(super) struct Entry {
     pub(super) interest: NetworkInterest,
     /// The time limits the plugin asked for when it was added.
     pub(super) budgets: Budgets,
+    /// Tracks whether a legacy-metadata deprecation warning was already logged.
+    legacy_warned: Arc<AtomicBool>,
 }
 
 impl Entry {
@@ -295,6 +444,19 @@ impl Entry {
             grants,
             interest,
             budgets,
+            legacy_warned: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(super) fn warn_if_legacy(&self) {
+        if !self.plugin.metadata().is_declared()
+            && !self.legacy_warned.swap(true, Ordering::Relaxed)
+        {
+            let plugin = self.plugin.name();
+            tracing::warn!(
+                plugin,
+                "plugin `{plugin}` uses deprecated Metadata::legacy(); declare Metadata::new(Category::...) and capabilities instead"
+            );
         }
     }
 }
@@ -603,6 +765,9 @@ impl PluginSet {
         hook: &'static str,
         call: impl std::future::Future<Output = Result<T>>,
     ) -> Result<T> {
+        if !self.strict {
+            entry.warn_if_legacy();
+        }
         let caught = panic::catch(call);
         let outcome = match &self.timer {
             Some(timer) => {
@@ -990,12 +1155,16 @@ impl PluginSet {
     /// For each plugin that holds [`Capability::NetIntercept`], in run order, a
     /// blocking rule that matches blocks the request, and so does
     /// [`Plugin::on_request`](crate::Plugin::on_request) when one of the
-    /// plugin's `intercept` filters matches. A hook that fails blocks too: the
-    /// request does not go through a plugin that could not look at it. The
-    /// message of the [`RequestDecision::Block`] starts with the name of the
-    /// first plugin, in run order, that blocked.
+    /// plugin's `intercept` filters matches. A [`RequestDecision::Fulfill`] is
+    /// accepted only when the plugin holds [`Capability::NetFulfill`] (first
+    /// granted fulfill wins unless another plugin blocks); returning `Fulfill`
+    /// without `Capability::NetFulfill` blocks the request. A hook that fails
+    /// blocks too: the request does not go through a plugin that could not look
+    /// at it. The message of [`RequestDecision::Block`] starts with the name of
+    /// the first plugin, in run order, that blocked.
     pub async fn on_request(&self, request: &RequestView) -> RequestDecision {
         let mut blocked: Option<String> = None;
+        let mut fulfilled: Option<FulfilledResponse> = None;
         for entry in self.holding(&Capability::NetIntercept) {
             let name = entry.plugin.name();
             let by_rule = entry.interest.rules.iter().any(|rule| {
@@ -1009,20 +1178,45 @@ impl PluginSet {
                 let result = self
                     .run_hook(entry, "on_request", entry.plugin.on_request(&view))
                     .await;
-                let reason = match result {
-                    Ok(RequestDecision::Continue) => None,
-                    Ok(RequestDecision::Block(reason)) => Some(format!("{name}: {reason}")),
-                    Err(PluginError::Timeout(limit)) => {
-                        Some(format!("{name}: on_request timed out after {limit:?}"))
+                match result {
+                    Ok(RequestDecision::Continue) => {}
+                    Ok(RequestDecision::Block(reason)) => {
+                        if blocked.is_none() {
+                            blocked = Some(format!("{name}: {reason}"));
+                        }
                     }
-                    Err(error) => Some(error.to_string()),
-                };
-                if blocked.is_none() {
-                    blocked = reason;
+                    Ok(RequestDecision::Fulfill(response)) => {
+                        if !entry.grants.covers(&Capability::NetFulfill) {
+                            if blocked.is_none() {
+                                blocked = Some(format!(
+                                    "{name}: fulfilled a request without `{}`",
+                                    Capability::NetFulfill
+                                ));
+                            }
+                        } else if fulfilled.is_none() {
+                            fulfilled = Some(response);
+                        }
+                    }
+                    Err(PluginError::Timeout(limit)) => {
+                        if blocked.is_none() {
+                            blocked = Some(format!("{name}: on_request timed out after {limit:?}"));
+                        }
+                    }
+                    Err(error) => {
+                        if blocked.is_none() {
+                            blocked = Some(error.to_string());
+                        }
+                    }
                 }
             }
         }
-        blocked.map_or(RequestDecision::Continue, RequestDecision::Block)
+        if let Some(reason) = blocked {
+            RequestDecision::Block(reason)
+        } else if let Some(response) = fulfilled {
+            RequestDecision::Fulfill(response)
+        } else {
+            RequestDecision::Continue
+        }
     }
 
     /// The headers the `SetHeaders` rules of plugins that hold
@@ -1261,8 +1455,11 @@ impl PluginSet {
             let plugin = &entry.plugin;
             let name = plugin.name();
             let meta = plugin.metadata();
-            if self.strict && !meta.is_declared() {
-                return Err(PluginError::Undeclared(name.to_owned()));
+            if !meta.is_declared() {
+                if self.strict {
+                    return Err(PluginError::Undeclared(name.to_owned()));
+                }
+                entry.warn_if_legacy();
             }
             let needs = plugin.requirements();
             let refusal = if needs.contains(Requirements::HEADFUL) && context.headless {

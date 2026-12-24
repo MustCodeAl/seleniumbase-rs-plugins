@@ -10,15 +10,16 @@ keywords = ["seleniumbase-rs", "plugin", "privacy", "chromium", "tor"]
 
 [features]
 default = ["tor"]
-tor = ["dep:ring", "dep:tokio"]
+tor = ["dep:ring"]
 
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing = "0.1"
 ring = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true

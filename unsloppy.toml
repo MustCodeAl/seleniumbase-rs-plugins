@@ -1,0 +1,4 @@
+languages = ["rust"]
+max_prod_file_lines = 450
+exclude_dirs = ["dist", "build", "target", "template"]
+disabled_rules = []

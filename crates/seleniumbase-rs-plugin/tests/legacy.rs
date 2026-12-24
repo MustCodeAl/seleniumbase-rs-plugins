@@ -113,3 +113,73 @@ fn for_launch_and_duplicate_names_still_work() {
         .unwrap();
     assert!(matches!(grown, PluginError::DuplicateName(_)));
 }
+
+#[test]
+fn legacy_plugin_emits_deprecation_warning_once_in_non_strict_set() {
+    use std::sync::{Arc, Mutex};
+    use tracing::Subscriber;
+
+    #[derive(Default)]
+    struct WarningCapture {
+        warnings: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct MsgVisitor<'a>(&'a mut String);
+    impl tracing::field::Visit for MsgVisitor<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" {
+                self.0.push_str(&format!("{value:?}"));
+            }
+        }
+    }
+
+    impl Subscriber for WarningCapture {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                let mut msg = String::new();
+                event.record(&mut MsgVisitor(&mut msg));
+                self.warnings.lock().unwrap().push(msg);
+            }
+        }
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = WarningCapture {
+        warnings: Arc::clone(&warnings),
+    };
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let set = set();
+    let page = RecordingPage::new();
+    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).unwrap();
+    set.check(&LaunchContext {
+        engine: Engine::Cdp,
+        family: BrowserFamily::Chromium,
+        headless: true,
+        connecting: false,
+    })
+    .unwrap();
+
+    let captured = warnings.lock().unwrap();
+    assert_eq!(
+        captured.len(),
+        1,
+        "expected exactly 1 deprecation warning: {captured:?}"
+    );
+    assert!(
+        captured[0].contains("Metadata::legacy()"),
+        "{:?}",
+        captured[0]
+    );
+}

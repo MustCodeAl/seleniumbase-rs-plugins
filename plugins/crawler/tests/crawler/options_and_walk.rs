@@ -1,7 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use seleniumbase_rs_plugin::{Capability, Configurable, PathScope, Plugin, PluginSet};
-use seleniumbase_rs_plugin_crawler::{Crawler, CrawlerConfig, Scope};
+use seleniumbase_rs_plugin::{
+    Capability, CapabilitySet, Configurable, MemoryArtifactWriter, PathScope, Plugin, PluginError,
+    PluginSet,
+};
+use seleniumbase_rs_plugin_crawler::{Crawler, CrawlerConfig, LinkGraphStore, Scope};
 use serde_json::{Value, json};
 
 use crate::harness::{Harness, Site, SitePage, config, shop, urls};
@@ -573,4 +577,116 @@ fn a_page_that_says_nofollow_is_read_but_not_followed_when_robots_are_respected(
     let free = Harness::new(config(&["https://a.test/"], json!({})), site());
     free.go(&json!({})).unwrap();
     assert_eq!(free.navigated(), urls(&["/", "/nf", "/x"]));
+}
+
+#[test]
+fn use_sitemaps_discovers_and_crawls_in_scope_urls() {
+    let site = Site::default()
+        .page("https://a.test/", 200, "Home", &[])
+        .page("https://a.test/from-map", 200, "Mapped", &[])
+        .sitemap(
+            "https://a.test",
+            r#"<urlset><url><loc>https://a.test/from-map</loc></url><url><loc>https://other.test/skip</loc></url></urlset>"#,
+        );
+    let harness = Harness::new(
+        config(&["https://a.test/"], json!({ "use_sitemaps": true })),
+        site,
+    );
+    let summary = harness.go(&json!({})).unwrap();
+    assert_eq!(
+        harness.navigated(),
+        [
+            "https://a.test/sitemap.xml",
+            "https://a.test/",
+            "https://a.test/from-map"
+        ]
+    );
+    assert_eq!(summary["pages"], 2);
+    assert_eq!(summary["passed"], true);
+}
+
+#[test]
+fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
+    let site = Site::default()
+        .page("https://a.test/", 200, "Home", &["https://a.test/child"])
+        .page("https://a.test/child", 200, "Child", &[]);
+    let artifacts = Arc::new(MemoryArtifactWriter::new());
+    let harness = Harness::new(
+        config(
+            &["https://a.test/"],
+            json!({
+                "report_output": "out/report.json",
+                "warc_output": "out/crawl.warc",
+                "graph_output": "out/graph.json"
+            }),
+        ),
+        site,
+    )
+    .with_artifacts(artifacts.clone());
+
+    let summary = harness.go(&json!({})).unwrap();
+    assert_eq!(summary["pages"], 2);
+
+    let report_json: Value =
+        serde_json::from_slice(&artifacts.get("out/report.json").unwrap()).unwrap();
+    assert_eq!(report_json["pages"], 2);
+    assert_eq!(report_json["passed"], true);
+
+    let warc_text = String::from_utf8(artifacts.get("out/crawl.warc").unwrap()).unwrap();
+    assert!(warc_text.contains("WARC/1.1"), "{warc_text}");
+    assert!(warc_text.contains("WARC-Type: warcinfo"), "{warc_text}");
+    assert!(
+        warc_text.contains("WARC-Target-URI: https://a.test/"),
+        "{warc_text}"
+    );
+    assert!(
+        warc_text.contains("WARC-Target-URI: https://a.test/child"),
+        "{warc_text}"
+    );
+
+    let graph: LinkGraphStore =
+        serde_json::from_slice(&artifacts.get("out/graph.json").unwrap()).unwrap();
+    assert_eq!(graph.runs, 1);
+    assert!(graph.pages.contains_key("https://a.test/"));
+    assert!(graph.edges.contains(&(
+        "https://a.test/".to_owned(),
+        "https://a.test/child".to_owned()
+    )));
+}
+
+#[test]
+fn crawler_artifact_outputs_require_artifacts_write_and_safe_paths() {
+    for field in ["report_output", "warc_output", "graph_output"] {
+        for bad_path in ["../escape.json", "/etc/passwd", "a\0b"] {
+            let err = Crawler::configure(&json!({ field: bad_path })).unwrap_err();
+            assert!(err.is_config(), "{field}={bad_path}: {err:?}");
+        }
+    }
+
+    let crawler = Crawler::configure(&config(
+        &["https://a.test/"],
+        json!({ "report_output": "report.json" }),
+    ))
+    .unwrap();
+    assert!(
+        crawler
+            .metadata()
+            .capabilities
+            .covers(&Capability::ArtifactsWrite)
+    );
+    let grants = CapabilitySet::from_iter([
+        Capability::Task,
+        Capability::PageNavigate,
+        Capability::PageEvaluate,
+        Capability::NetObserve,
+        Capability::TestHooks,
+    ]);
+    let set = PluginSet::new().with_grants(crawler, grants).unwrap();
+    let artifacts = Arc::new(MemoryArtifactWriter::new());
+    let harness = Harness::with_set(set, shop()).with_artifacts(artifacts);
+    let err = harness.go(&json!({})).unwrap_err();
+    assert!(
+        matches!(err, PluginError::Capability { ref capability, .. } if capability == "artifacts.write"),
+        "{err:?}"
+    );
 }

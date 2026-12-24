@@ -144,13 +144,19 @@ it describes then reaches three places, so review a module you did not write:
   run programs or switch off the browser's protections, by name, wherever they
   appear in the list: `renderer-cmd-prefix`, `utility-cmd-prefix`,
   `zygote-cmd-prefix`, `gpu-launcher`, `ppapi-plugin-launcher`,
-  `browser-subprocess-path`, `nacl-gdb`, `no-sandbox`, `disable-setuid-sandbox`,
-  `disable-gpu-sandbox`, `no-zygote`, `disable-web-security`,
-  `ignore-certificate-errors`, `proxy-server`, `proxy-pac-url`,
-  `remote-debugging-port`, `remote-debugging-address`, `remote-debugging-pipe`,
-  `remote-allow-origins`, `load-extension`, `disable-extensions-except` and
-  `user-data-dir` (`FORBIDDEN_FLAGS` in the code). That list is a floor, not a
-  complete audit of Chrome's switches: read `WasmPlugin::launch_args()` if you
+  `plugin-launcher`, `browser-subprocess-path`, `nacl-gdb`, `nacl-gdb-script`,
+  `no-sandbox`, `disable-setuid-sandbox`, `disable-gpu-sandbox`, `no-zygote`,
+  `disable-web-security`, `ignore-certificate-errors`,
+  `ignore-certificate-errors-spki-list`, `proxy-server`, `proxy-pac-url`,
+  `host-resolver-rules`, `host-rules`, `remote-debugging-port`,
+  `remote-debugging-address`, `remote-debugging-pipe`, `remote-allow-origins`,
+  `load-extension`, `load-component-extension`, `disable-extensions-except`,
+  `user-data-dir`, `js-flags`, `disable-site-isolation-trials`,
+  `allow-file-access-from-files`, `unsafely-treat-insecure-origin-as-secure`,
+  `allow-running-insecure-content`, `log-net-log`, `net-log-capture-mode`,
+  `enable-logging`, `log-file`, `disk-cache-dir`, `crash-dumps-dir` and
+  `single-process` (`FORBIDDEN_FLAGS` in the code). That list is a floor, not
+  a complete audit of Chrome's switches: read `WasmPlugin::launch_args()` if you
   must be sure.
 - **Blocked URLs** change what a page can load.
 

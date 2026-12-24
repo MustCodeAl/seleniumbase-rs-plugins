@@ -71,8 +71,9 @@ impl HostInfo {
     }
 
     /// Whether the host can provide `capability`. WebDriver hosts offer no
-    /// browser contexts, request interception, tasks or test hooks yet, so a
-    /// plugin that needs one is refused there with a message naming it.
+    /// browser contexts, request interception, or tasks yet, so a plugin that
+    /// needs one is refused there with a message naming it; test lifecycle
+    /// hooks (`Capability::TestHooks`) are supported on WebDriver hosts.
     #[must_use]
     pub fn supports(&self, capability: &Capability) -> bool {
         use Capability as C;
@@ -87,7 +88,6 @@ impl HostInfo {
                     | C::NetIntercept
                     | C::NetFulfill
                     | C::Task
-                    | C::TestHooks
             ),
             HostKind::WebDriverOther => !matches!(
                 capability,
@@ -98,7 +98,6 @@ impl HostInfo {
                     | C::NetIntercept
                     | C::NetFulfill
                     | C::Task
-                    | C::TestHooks
                     | C::Cdp(_)
                     | C::Raw(_)
             ),
@@ -107,5 +106,27 @@ impl HostInfo {
                 C::PageScript(_) | C::PageEvaluate | C::TestHooks | C::Clock | C::Random
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webdriver_hosts_support_test_hooks_but_refuse_cdp_only_capabilities() {
+        for family in [BrowserFamily::Chromium, BrowserFamily::Firefox] {
+            let host = HostInfo::webdriver(family);
+            assert!(
+                host.supports(&Capability::TestHooks),
+                "{family:?} should support TestHooks"
+            );
+            assert!(!host.supports(&Capability::Contexts));
+            assert!(!host.supports(&Capability::Task));
+            assert!(!host.supports(&Capability::NetIntercept));
+            assert!(!host.supports(&Capability::NetFulfill));
+        }
+        assert!(HostInfo::cdp().supports(&Capability::TestHooks));
+        assert!(HostInfo::embedded().supports(&Capability::TestHooks));
     }
 }

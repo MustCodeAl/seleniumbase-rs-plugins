@@ -11,9 +11,12 @@ Phase 1 of the plugins repo (API 0.1.2, additive only) is in place. Core was not
 7. **Core test**: the `evasions.rs` refused list is a subset of `seleniumbase_rs_plugin::switch_policy::REFUSED_SWITCHES`.
 8. Registry, CLI (`--plugin`, `--plugin-opt`, `sbrs plugin list|info`), env and config surface, `plugins-builtin` features, release workflow changes (lane C).
 
-Not done in the plugins repo in phase 1 (needs a decision or later phases):
+Completed in the plugins repo (phase 2):
 
 - `seleniumbase-rs-plugins-builtin` aggregator crate and the `shield` plugin (lane B).
-- `Configurable` for `plugins/wasm` (it needs a module path option; the wasm denylist still has its own copy and should re-export `switch_policy`, phase 0).
-- The deprecation warning for legacy plugins (the API crate has no logging dependency; core should log it from `Metadata::is_declared()`).
-- `Guarded<H>` handles, `cdp_policy`, timers and budgets enforcement, `NetworkInterest` and handle trait extensions (phase 2).
+- `Configurable` for `WasmPlugin` (`wasm` feature, `path`, `allowed_capabilities`, limits) and unified `switch_policy::REFUSED_SWITCHES` re-export in `wasm::constants::FORBIDDEN_FLAGS`.
+- `Guarded<H>` handles (`crates/seleniumbase-rs-plugin/src/guard/handles.rs`), `cdp_policy` (`guard/cdp.rs`), timers (`Clock` / `Timer`) and per-hook `Budgets` enforcement (`PluginSet::run_hook`), `NetworkInterest` and handle trait extensions.
+- Scoped `ArtifactWriter` / `DirArtifactWriter` / `MemoryArtifactWriter` on `TaskContext::artifacts` gated by `Capability::ArtifactsWrite` (wired into `extractor` `auto_save` and `crawler` `report_output`/`warc_output`/`graph_output`).
+- `RequestDecision::Fulfill(FulfilledResponse)` gated by `Capability::NetFulfill` in `PluginSet::on_request` (wired into `response-cache` and `json-capture`).
+- Runtime deprecation `tracing::warn!` (emitted once per legacy plugin) when a non-strict `PluginSet` checks or runs a plugin with `!meta.is_declared()` (`Metadata::legacy()`).
+- `HostInfo::supports` allows `Capability::TestHooks` on `WebDriverChromium` and `WebDriverOther`.

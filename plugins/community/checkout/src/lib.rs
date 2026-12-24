@@ -2,15 +2,18 @@
 //! persisted [`CheckoutProfile`] with `0600` atomic writes, optional AES-256-GCM encryption,
 //! redacted `Debug`, and [`CheckoutPlugin`] plugin wrapper.
 
+mod task;
+
 use std::fmt;
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use seleniumbase_rs_plugin::{
-    Capability, Category, Configurable, Metadata, Plugin, PluginError, Result, async_trait,
+    Capability, Category, Configurable, Metadata, PathScope, Plugin, PluginError, Result, Task,
+    async_trait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -180,23 +183,51 @@ impl fmt::Debug for CheckoutProfile {
 #[async_trait]
 pub trait CheckoutFlow: Send {
     /// Monitor target availability until ready to cart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if monitoring fails, times out, or is aborted.
     async fn monitor(&mut self, profile: &CheckoutProfile) -> Result<()>;
     /// Optional hook run once stock is detected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if the stock-detected hook fails.
     async fn stock_detected(&mut self, _profile: &CheckoutProfile) -> Result<()> {
         Ok(())
     }
     /// Add item(s) to cart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if adding the target item to cart fails.
     async fn cart(&mut self, profile: &CheckoutProfile) -> Result<()>;
     /// Optional hook to select item size or variant.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if size or variant selection fails.
     async fn size_select(&mut self, _profile: &CheckoutProfile) -> Result<()> {
         Ok(())
     }
     /// Execute checkout submission.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if submitting checkout steps fails.
     async fn checkout(&mut self, profile: &CheckoutProfile) -> Result<()>;
     /// Verify order confirmation or post-checkout challenge.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if order verification fails.
     async fn verify(&mut self, profile: &CheckoutProfile) -> Result<()>;
 
     /// Execute the full pipeline, returning [`CheckoutStage::Complete`] on success.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`PluginError`] emitted by any stage in the pipeline.
     async fn run_flow(&mut self, profile: &CheckoutProfile) -> Result<CheckoutStage> {
         self.monitor(profile).await?;
         self.stock_detected(profile).await?;
@@ -208,11 +239,19 @@ pub trait CheckoutFlow: Send {
     }
 
     /// Swap egress/proxy mid-flow without discarding the active fingerprint or session cookies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if proxy rotation is unsupported or fails.
     async fn swap_proxy(&mut self, _profile: &CheckoutProfile) -> Result<()> {
         Err(PluginError::unsupported("swap_proxy"))
     }
 
     /// Dispatch a single [`CheckoutStage`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError`] if the dispatched stage handler fails.
     async fn run_stage(&mut self, stage: CheckoutStage, profile: &CheckoutProfile) -> Result<()> {
         match stage {
             CheckoutStage::Monitor => self.monitor(profile).await,
@@ -227,6 +266,10 @@ pub trait CheckoutFlow: Send {
 
     /// Retry a single [`CheckoutStage`] mid-flow by swapping proxy while keeping the
     /// same `CheckoutProfile`, browser profile, fingerprint, and cookies intact.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckoutStageError`] if [`Self::swap_proxy`] fails or retries are exhausted.
     async fn run_stage_with_proxy_retry(
         &mut self,
         stage: CheckoutStage,
@@ -254,6 +297,10 @@ pub trait CheckoutFlow: Send {
 
     /// Execute the full pipeline, retrying any failing stage mid-flow after swapping
     /// proxy without restarting earlier stages or resetting cookies/fingerprint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckoutStageError`] naming the stage that exhausted retries.
     async fn run_flow_with_proxy_retry(
         &mut self,
         profile: &CheckoutProfile,
@@ -274,6 +321,10 @@ pub trait CheckoutFlow: Send {
     }
 
     /// Execute the pipeline and report which [`CheckoutStage`] failed on error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckoutStageError`] identifying the stage where the flow failed.
     async fn run_flow_reporting_stage(
         &mut self,
         profile: &CheckoutProfile,
@@ -289,6 +340,8 @@ pub trait CheckoutFlow: Send {
 pub struct CheckoutPlugin {
     /// Default checkout profile ID if configured.
     pub default_profile_id: Option<String>,
+    /// Default directory where encrypted checkout profiles are persisted.
+    pub profiles_dir: Option<PathBuf>,
 }
 
 impl Configurable for CheckoutPlugin {
@@ -299,6 +352,8 @@ impl Configurable for CheckoutPlugin {
             .version(env!("CARGO_PKG_VERSION"))
             .summary("Stateful CheckoutFlow state machine and encrypted 0600 CheckoutProfile persistence.")
             .capabilities([Capability::Task])
+            .optional(Capability::HostFsRead(PathScope::Declared(Vec::new())))
+            .optional(Capability::HostFsWrite(PathScope::Declared(Vec::new())))
     }
 
     fn configure(config: &Value) -> Result<Self> {
@@ -314,6 +369,14 @@ impl Configurable for CheckoutPlugin {
 impl Plugin for CheckoutPlugin {
     fn name(&self) -> &str {
         Self::NAME
+    }
+
+    fn metadata(&self) -> Metadata {
+        Self::describe()
+    }
+
+    fn task(&self) -> Option<&dyn Task> {
+        Some(self)
     }
 }
 
@@ -523,5 +586,81 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn checkout_plugin_registers_task_and_executes_profile_actions() {
+        use std::sync::Arc;
+
+        use seleniumbase_rs_plugin::{Clock, NoPrompt, PluginSet, TaskContext};
+        use seleniumbase_rs_plugin_testing::{ManualTimer, RecordingBrowser, VecSink};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = CheckoutPlugin::configure(&json!({
+            "default_profile_id": "drop-task",
+            "profiles_dir": dir.path(),
+        }))
+        .unwrap();
+        let set = PluginSet::strict().with(plugin).unwrap();
+        assert_eq!(set.task_names(), ["checkout"]);
+        let task = set.task("checkout").unwrap();
+
+        let sink = VecSink::new();
+        let browser = RecordingBrowser::new();
+        let prompt = NoPrompt;
+        let clock = Clock::new(Arc::new(ManualTimer::new()));
+        let key_hex = "11".repeat(32);
+
+        let run_task = |input: &Value| {
+            let cx = TaskContext::new(&browser, input, &sink, &set, &clock, &prompt);
+            block_on(task.run(&cx))
+        };
+
+        let store_out = run_task(&json!({
+            "action": "store_profile",
+            "profile": {
+                "id": "drop-task",
+                "email": "buyer@example.com",
+                "full_name": "Jane Doe",
+                "shipping_address": "123 Secret Ave",
+                "postal_code": "90210",
+                "country": "US",
+                "browser_profile": "acct-1"
+            },
+            "key_hex": key_hex,
+        }))
+        .unwrap();
+        assert_eq!(store_out["action"], "store_profile");
+        assert_eq!(store_out["encrypted"], true);
+
+        let load_out = run_task(&json!({
+            "action": "load_profile",
+            "key_hex": key_hex,
+        }))
+        .unwrap();
+        assert_eq!(load_out["id"], "drop-task");
+        assert_eq!(load_out["country"], "US");
+        assert_eq!(load_out["has_email"], true);
+        assert!(!load_out.to_string().contains("buyer@example.com"));
+
+        let verify_out = run_task(&json!({
+            "action": "verify_profile",
+            "key_hex": key_hex,
+        }))
+        .unwrap();
+        assert_eq!(verify_out["valid"], true);
+        assert_eq!(verify_out["issues"], json!([]));
+
+        let list_out = run_task(&json!({ "action": "list_profiles" })).unwrap();
+        assert_eq!(list_out["profiles"], json!(["drop-task"]));
+
+        let traversal = run_task(&json!({
+            "action": "load_profile",
+            "profile_id": "../escape",
+        }));
+        assert!(traversal.is_err());
+
+        assert_eq!(sink.lines().len(), 4);
     }
 }

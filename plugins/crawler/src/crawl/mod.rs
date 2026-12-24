@@ -1,5 +1,7 @@
-//! Breadth-first crawl runner, queue state, and page inspection helpers.
+//! Breadth-first crawl runner, queue state, hooks, artifacts, and page inspection helpers.
 
+mod artifacts;
+mod hooks;
 mod page;
 mod runner;
 mod types;

@@ -17,6 +17,7 @@ async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tracing = "0.1"
 wasmi = { version = "2", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"], optional = true }
 
 [dev-dependencies]

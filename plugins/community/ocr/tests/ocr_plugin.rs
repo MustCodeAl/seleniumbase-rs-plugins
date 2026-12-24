@@ -20,7 +20,33 @@ fn sha256_and_png_header_validation() {
 }
 
 #[test]
+fn ocr_plugin_task_reports_model_dir_without_image() {
+    let meta = OcrPlugin::describe();
+    assert_eq!(meta.category, Some(Category::Core));
+    assert!(meta.capabilities.covers(&Capability::Task));
+
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = OcrPlugin::configure(&Value::Null).unwrap();
+    let set = PluginSet::strict().with(plugin).unwrap();
+    let browser = RecordingBrowser::new();
+    let sink = VecSink::new();
+    let clock = Clock::new(Arc::new(ManualTimer::new()));
+    let input = json!({
+        "models_dir": dir.path(),
+    });
+    let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
+    let out = block_on(set.task(NAME).unwrap().run(&cx)).unwrap();
+    assert_eq!(out["png_validated"], false);
+    assert_eq!(out["models_present"], false);
+    assert_eq!(sink.lines().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
 fn ocr_plugin_task_validates_png_and_reports_model_dir() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
     let meta = OcrPlugin::describe();
     assert_eq!(meta.category, Some(Category::Core));
     assert!(meta.capabilities.covers(&Capability::Task));
@@ -28,6 +54,15 @@ fn ocr_plugin_task_validates_png_and_reports_model_dir() {
     let dir = tempfile::tempdir().unwrap();
     let png_path = dir.path().join("shot.png");
     std::fs::write(&png_path, b"\x89PNG\r\n\x1a\nbody").unwrap();
+
+    let script = dir.path().join("fake-tesseract.sh");
+    {
+        let mut file = std::fs::File::create(&script).unwrap();
+        writeln!(file, "#!/bin/sh\nprintf 'Sample OCR text\\n'").unwrap();
+        file.sync_all().unwrap();
+    }
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::process::Command::new(&script).output();
 
     let plugin = OcrPlugin::configure(&Value::Null).unwrap();
     let set = PluginSet::strict().with(plugin).unwrap();
@@ -37,10 +72,12 @@ fn ocr_plugin_task_validates_png_and_reports_model_dir() {
     let input = json!({
         "models_dir": dir.path(),
         "image_path": png_path,
+        "tesseract_bin": script,
     });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
     let out = block_on(set.task(NAME).unwrap().run(&cx)).unwrap();
     assert_eq!(out["png_validated"], true);
     assert_eq!(out["models_present"], false);
+    assert_eq!(out["text"], "Sample OCR text");
     assert_eq!(sink.lines().len(), 1);
 }

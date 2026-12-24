@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    Capability, Category, Configurable, Metadata, NetRule, NetworkInterest, Outcome, Plugin,
-    PluginError, RequestDecision, RequestFilter, RequestView, ResponseView, Result, Sink,
-    async_trait,
+    Capability, Category, Configurable, FulfilledResponse, Metadata, NetRule, NetworkInterest,
+    Outcome, Plugin, PluginError, RequestDecision, RequestFilter, RequestView, ResponseView,
+    Result, Sink, async_trait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,7 +27,8 @@ pub struct JsonCaptureConfig {
     pub url_patterns: Vec<String>,
     /// Maximum body size in bytes per response.
     pub max_body_bytes: usize,
-    /// When `true`, `on_request` blocks live requests that already have a registered replay stub.
+    /// When `true`, `on_request` fulfills live requests that already have a
+    /// registered replay stub without hitting the network.
     pub block_live_on_replay: bool,
     /// Optional request headers to attach to matching API requests.
     pub headers: BTreeMap<String, String>,
@@ -120,13 +121,15 @@ impl JsonCapture {
     #[must_use]
     pub fn stub_for(&self, url: &str) -> Option<CapturedJson> {
         let stubs = seleniumbase_rs_plugin::lock_unpoisoned(&self.stubs);
-        if let Some(exact) = stubs.get(url) {
-            return Some(exact.clone());
-        }
         stubs
-            .iter()
-            .find(|(pat, _)| glob_match(pat, url))
-            .map(|(_, entry)| entry.clone())
+            .get(url)
+            .or_else(|| {
+                stubs
+                    .iter()
+                    .find(|(pat, _)| glob_match(pat, url))
+                    .map(|(_, entry)| entry)
+            })
+            .cloned()
     }
 
     /// Promote all captured responses into replay stubs keyed by their URL.
@@ -175,13 +178,14 @@ impl Configurable for JsonCapture {
                 Capability::NetBodies,
                 Capability::NetIntercept,
             ])
+            .optional(Capability::NetFulfill)
     }
 
     fn configure(config: &Value) -> Result<Self> {
         let cfg: JsonCaptureConfig = if config.is_null() {
             JsonCaptureConfig::default()
         } else {
-            serde_json::from_value(config.clone())
+            JsonCaptureConfig::deserialize(config)
                 .map_err(|e| PluginError::config_source("json-capture: invalid config", e))?
         };
         if cfg.url_patterns.is_empty() {
@@ -204,28 +208,51 @@ impl Plugin for JsonCapture {
         Self::NAME
     }
 
+    fn metadata(&self) -> Metadata {
+        let mut meta = Self::describe();
+        if self.config.block_live_on_replay {
+            meta = meta.capability(Capability::NetFulfill);
+        }
+        meta
+    }
+
     fn network(&self) -> NetworkInterest {
         let mut interest = NetworkInterest::none();
+        let has_headers = !self.config.headers.is_empty();
+        let block = self.config.block_live_on_replay;
         for pat in &self.config.url_patterns {
             let filter = RequestFilter::any()
-                .url(pat.clone())
+                .url(pat.as_str())
                 .max_body(self.config.max_body_bytes);
-            interest = interest.observe(filter.clone());
-            if self.config.block_live_on_replay {
-                interest = interest.intercept(filter.clone());
-            }
-            if !self.config.headers.is_empty() {
-                interest = interest.rule(NetRule::set_headers(filter, self.config.headers.clone()));
+            if block || has_headers {
+                interest = interest.observe(filter.clone());
+                if has_headers {
+                    if block {
+                        interest = interest.intercept(filter.clone());
+                    }
+                    interest =
+                        interest.rule(NetRule::set_headers(filter, self.config.headers.clone()));
+                } else {
+                    interest = interest.intercept(filter);
+                }
+            } else {
+                interest = interest.observe(filter);
             }
         }
         interest
     }
 
     async fn on_request(&self, request: &RequestView) -> Result<RequestDecision> {
-        if self.config.block_live_on_replay && self.stub_for(&request.url).is_some() {
-            return Ok(RequestDecision::Block(
-                "json-capture: served from replay stub".into(),
-            ));
+        if self.config.block_live_on_replay
+            && let Some(stub) = self.stub_for(&request.url)
+        {
+            let body = serde_json::to_vec(&stub.body)
+                .map_err(|e| PluginError::with_source("json-capture: serialize stub body", e))?;
+            return Ok(RequestDecision::Fulfill(FulfilledResponse::new(
+                stub.status,
+                vec![("content-type".to_owned(), stub.mime)],
+                body,
+            )));
         }
         Ok(RequestDecision::Continue)
     }
@@ -372,10 +399,32 @@ mod tests {
                 .map(|s| s.body),
             Some(json!({"cached": true}))
         );
-        let replay_set = PluginSet::new().with_grants(replay, caps).unwrap();
-        assert!(matches!(
-            drive_request(&replay_set, req),
-            RequestDecision::Block(_)
-        ));
+        let denied_set = PluginSet::new().with_grants(replay, caps.clone()).unwrap();
+        let denied = drive_request(&denied_set, req.clone());
+        assert!(
+            matches!(&denied, RequestDecision::Block(msg) if msg.contains("net.fulfill")),
+            "{denied:?}"
+        );
+
+        let replay_strict = JsonCapture::new(JsonCaptureConfig {
+            url_patterns: vec!["https://api.example.com/*".into()],
+            block_live_on_replay: true,
+            ..JsonCaptureConfig::default()
+        });
+        replay_strict.register_stub("https://api.example.com/v1/*", 200, json!({"cached": true}));
+        let strict_set = PluginSet::strict().with(replay_strict).unwrap();
+        let decision = drive_request(&strict_set, req);
+        match decision {
+            RequestDecision::Fulfill(fulfilled) => {
+                assert_eq!(fulfilled.status, 200);
+                assert_eq!(
+                    fulfilled.headers,
+                    vec![("content-type".to_owned(), "application/json".to_owned())]
+                );
+                let parsed: Value = serde_json::from_slice(&fulfilled.body).unwrap();
+                assert_eq!(parsed, json!({"cached": true}));
+            }
+            other => panic!("expected Fulfill decision, got {other:?}"),
+        }
     }
 }

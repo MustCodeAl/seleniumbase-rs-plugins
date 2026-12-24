@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    BrowserFamily, Capability, Category, Engine, HostInfo, LaunchContext, Metadata, NetRule,
-    NetworkInterest, Outcome, Plugin, PluginError, PluginSet, REDACTED, RequestDecision,
-    RequestFilter, RequestView, ResourceKind, ResponseView, Result, async_trait,
+    BrowserFamily, Capability, Category, Engine, FulfilledResponse, HostInfo, LaunchContext,
+    Metadata, NetRule, NetworkInterest, Outcome, Plugin, PluginError, PluginSet, REDACTED,
+    RequestDecision, RequestFilter, RequestView, ResourceKind, ResponseView, Result, async_trait,
 };
 use seleniumbase_rs_plugin_testing::{block_on, drive_request, drive_response};
 
@@ -571,4 +571,72 @@ fn response_hooks_see_redacted_requests_and_errors_are_collected() {
             format!("ok:response 502 body=none truncated=false cookie={REDACTED}")
         ]
     );
+}
+
+#[test]
+fn fulfill_requires_net_fulfill_capability_and_block_wins() {
+    let sample = FulfilledResponse::new(
+        200,
+        vec![("content-type".to_owned(), "application/json".to_owned())],
+        br#"{"ok":true}"#.to_vec(),
+    );
+
+    let denied_log = log();
+    let denied_set = PluginSet::new()
+        .with(
+            Net::new("cache", &denied_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all())
+                .decide(RequestDecision::Fulfill(sample.clone())),
+        )
+        .unwrap();
+    let denied = drive_request(&denied_set, get("https://x.test/api"));
+    assert!(
+        matches!(&denied, RequestDecision::Block(msg) if msg.contains("cache") && msg.contains("net.fulfill")),
+        "{denied:?}"
+    );
+
+    let allowed_log = log();
+    let allowed_set = PluginSet::new()
+        .with(
+            Net::new("cache", &allowed_log)
+                .caps([Capability::NetIntercept, Capability::NetFulfill])
+                .interest(intercept_all())
+                .decide(RequestDecision::Fulfill(sample.clone())),
+        )
+        .unwrap();
+    assert_eq!(
+        drive_request(&allowed_set, get("https://x.test/api")),
+        RequestDecision::Fulfill(sample.clone())
+    );
+
+    for fulfiller_first in [true, false] {
+        let order_log = log();
+        let fulfiller = Net::new("cache", &order_log)
+            .caps([Capability::NetIntercept, Capability::NetFulfill])
+            .interest(intercept_all())
+            .decide(RequestDecision::Fulfill(sample.clone()));
+        let blocker = Net::new("guard", &order_log)
+            .caps([Capability::NetIntercept])
+            .interest(intercept_all())
+            .decide(RequestDecision::Block("forbidden".to_owned()));
+        let set = if fulfiller_first {
+            PluginSet::new()
+                .with(fulfiller)
+                .unwrap()
+                .with(blocker)
+                .unwrap()
+        } else {
+            PluginSet::new()
+                .with(blocker)
+                .unwrap()
+                .with(fulfiller)
+                .unwrap()
+        };
+        assert_eq!(
+            drive_request(&set, get("https://x.test/api")),
+            RequestDecision::Block("guard: forbidden".to_owned()),
+            "fulfiller_first = {fulfiller_first}"
+        );
+    }
 }

@@ -41,139 +41,38 @@
 //!
 //! # Not covered
 //!
-//! `auto_save` (writing every page's records as an artifact) waits for an
-//! artifact API in the plugin host: the plugin declares no `artifacts.write`.
 //! Microdata, `<label>` and header-less layouts are not anchors yet; those
 //! pages fall back to the structural signature, or to a `select` map.
 
 #[cfg(feature = "ai")]
 pub mod ai;
+mod config;
 pub mod error;
 pub mod html;
+mod plugin;
 mod request;
 mod schema;
 mod values;
 
-use seleniumbase_rs_plugin::{
-    BrowserHandle, Capability, Category, Configurable, JobRunner, Metadata, PageHandle, Plugin,
-    PluginError, Requirements, Result, Task, TaskContext, async_trait, config::options,
-};
-use serde::{Deserialize, Serialize};
+use seleniumbase_rs_plugin::{PageHandle, PluginError, Result};
 use serde_json::{Map, Value, json};
 
+pub use config::ExtractorConfig;
 pub use request::{MAX_DELAY_MS, MAX_JOBS, Request};
 pub use schema::{
     DetailedField, Extraction, Field, FieldSpec, FieldType, MAX_NAME_LEN, MAX_PROBLEMS,
     MAX_SELECTOR_LEN, Problem, Schema, Source, extract_values,
 };
 
-use request::{Plan, TaskInput};
+use request::Plan;
 
 /// The name the plugin is enabled by.
-const NAME: &str = "extractor";
+pub(crate) const NAME: &str = "extractor";
 
 /// The page script: reads the document in one of two modes.
 const DOM_JS: &str = include_str!("dom.js");
 
-/// What the extractor reads and how much of it.
-///
-/// ```
-/// use seleniumbase_rs_plugin_extractor::ExtractorConfig;
-///
-/// let config = ExtractorConfig { min_repeats: 5, ..ExtractorConfig::default() };
-/// assert_eq!(config.max_nodes, 20_000);
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ExtractorConfig {
-    /// How many sibling elements of one shape make a list of cards (2 to 1000).
-    pub min_repeats: u32,
-    /// The most nodes the page script walks (100 to 1,000,000); past it the
-    /// result says `truncated`.
-    pub max_nodes: u32,
-    /// The most fields in a schema (1 to 256).
-    pub max_fields: usize,
-    /// The most records per page (1 to 100,000).
-    pub max_records: usize,
-    /// The most characters of page text returned (at most 10,000,000).
-    pub max_text_chars: usize,
-    /// The most links returned (at most 100,000).
-    pub max_links: usize,
-}
-
-const DEFAULT_MIN_REPEATS: u32 = 3;
-const DEFAULT_MAX_NODES: u32 = 20_000;
-const DEFAULT_MAX_FIELDS: usize = 64;
-const DEFAULT_MAX_RECORDS: usize = 1_000;
-const DEFAULT_MAX_TEXT_CHARS: usize = 100_000;
-const DEFAULT_MAX_LINKS: usize = 1_000;
-
-const MIN_REPEATS_MIN: u32 = 2;
-const MIN_REPEATS_MAX: u32 = 1_000;
-const MAX_NODES_MIN: u32 = 100;
-const MAX_NODES_MAX: u32 = 1_000_000;
-const MAX_FIELDS_LIMIT: usize = 256;
-const MAX_RECORDS_LIMIT: usize = 100_000;
-const MAX_TEXT_CHARS_LIMIT: usize = 10_000_000;
-const MAX_LINKS_LIMIT: usize = 100_000;
 const UNEXPECTED_REPLY_SNIPPET_CHARS: usize = 200;
-
-impl Default for ExtractorConfig {
-    fn default() -> Self {
-        Self {
-            min_repeats: DEFAULT_MIN_REPEATS,
-            max_nodes: DEFAULT_MAX_NODES,
-            max_fields: DEFAULT_MAX_FIELDS,
-            max_records: DEFAULT_MAX_RECORDS,
-            max_text_chars: DEFAULT_MAX_TEXT_CHARS,
-            max_links: DEFAULT_MAX_LINKS,
-        }
-    }
-}
-
-impl ExtractorConfig {
-    fn check(&self) -> Result<()> {
-        let range = |option: &str, ok: bool, range: &str| {
-            if ok {
-                Ok(())
-            } else {
-                Err(PluginError::Config(format!(
-                    "extractor: `{option}` must be {range}"
-                )))
-            }
-        };
-        range(
-            "min_repeats",
-            (MIN_REPEATS_MIN..=MIN_REPEATS_MAX).contains(&self.min_repeats),
-            "2 to 1000",
-        )?;
-        range(
-            "max_nodes",
-            (MAX_NODES_MIN..=MAX_NODES_MAX).contains(&self.max_nodes),
-            "100 to 1000000",
-        )?;
-        range(
-            "max_fields",
-            (1..=MAX_FIELDS_LIMIT).contains(&self.max_fields),
-            "1 to 256",
-        )?;
-        range(
-            "max_records",
-            (1..=MAX_RECORDS_LIMIT).contains(&self.max_records),
-            "1 to 100000",
-        )?;
-        range(
-            "max_text_chars",
-            self.max_text_chars <= MAX_TEXT_CHARS_LIMIT,
-            "at most 10000000",
-        )?;
-        range(
-            "max_links",
-            self.max_links <= MAX_LINKS_LIMIT,
-            "at most 100000",
-        )
-    }
-}
 
 /// The extractor plugin. See the [crate documentation](crate).
 #[derive(Clone, Debug)]
@@ -322,7 +221,11 @@ impl Extractor {
     }
 
     /// Does one [`Request`] in `page`.
-    async fn run_request(&self, page: &dyn PageHandle, request: &Request) -> Result<Value> {
+    pub(crate) async fn run_request(
+        &self,
+        page: &dyn PageHandle,
+        request: &Request,
+    ) -> Result<Value> {
         request.check_url()?;
         let plan = request.plan(self.config.max_fields)?;
         if let Some(url) = &request.url {
@@ -456,119 +359,5 @@ impl Extractor {
             out.insert("truncated".into(), Value::Bool(true));
         }
         Ok(Value::Object(out))
-    }
-}
-
-#[async_trait]
-impl Plugin for Extractor {
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn requirements(&self) -> Requirements {
-        Requirements::CHROMIUM_ONLY
-    }
-
-    fn metadata(&self) -> Metadata {
-        Self::describe()
-    }
-
-    fn task(&self) -> Option<&dyn Task> {
-        Some(self)
-    }
-
-    fn job_runner(&self) -> Option<&dyn JobRunner> {
-        Some(self)
-    }
-}
-
-#[async_trait]
-impl JobRunner for Extractor {
-    /// Runs a [`Request`] in `page`, which the caller opened: it opens
-    /// `url` if there is one, reads the page and answers `{url, title,
-    /// schema, records, problems}` and the parts asked for (`text`, `links`,
-    /// `tables`, `meta`).
-    async fn run_job(&self, page: &dyn PageHandle, job: &Value) -> Result<Value> {
-        let request: Request = serde_json::from_value(job.clone())
-            .map_err(|error| PluginError::config_source("extractor: bad job", error))?;
-        self.run_request(page, &request).await
-    }
-}
-
-#[async_trait]
-impl Task for Extractor {
-    /// Reads `{"urls": [...], "extract": {...}}` or `{"jobs": [...]}` one page
-    /// after the other in one tab; `delay_ms` (default 0) pauses between pages.
-    ///
-    /// Each page records one line to the sink: the answer of
-    /// [`run_job`](JobRunner::run_job) with its `index`, or `{index, url,
-    /// error}`. A page that fails does not stop the others; a missing
-    /// capability does. The summary is `{total, ok, failed, records}`.
-    async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let input = TaskInput::parse(cx.input)?;
-        let requests = input.requests();
-        for request in &requests {
-            request.check_url()?;
-        }
-        let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
-        let page = browser.new_page(None).await?;
-        let (mut ok, mut failed, mut records) = (0_u64, 0_u64, 0_u64);
-        let mut outcome = Ok(());
-        for (index, request) in requests.iter().enumerate() {
-            if index > 0 && !input.delay().is_zero() {
-                cx.clock.sleep(input.delay()).await;
-            }
-            let line = match self.run_request(&*page, request).await {
-                Ok(mut answer) => {
-                    ok += 1;
-                    records += answer["records"].as_array().map_or(0, |r| r.len() as u64);
-                    answer["index"] = json!(index);
-                    answer
-                }
-                Err(error @ PluginError::Capability { .. }) => {
-                    outcome = Err(error);
-                    break;
-                }
-                Err(error) => {
-                    failed += 1;
-                    json!({ "index": index, "url": request.url, "error": error.to_string() })
-                }
-            };
-            if let Err(error) = cx.sink.record(&line) {
-                outcome = Err(error);
-                break;
-            }
-        }
-        // Close the tab unconditionally because this task owns it even if extraction fails.
-        if page.close().await.is_err() {
-            // Best-effort tab cleanup; preserve extraction outcome.
-        }
-        outcome?;
-        Ok(json!({
-            "total": requests.len(),
-            "ok": ok,
-            "failed": failed,
-            "records": records,
-        }))
-    }
-}
-
-impl Configurable for Extractor {
-    const NAME: &'static str = NAME;
-
-    fn describe() -> Metadata {
-        Metadata::new(Category::Core)
-            .version(env!("CARGO_PKG_VERSION"))
-            .summary("Finds structured data on a page (JSON-LD, tables, cards, selectors) and extracts it as JSON")
-            .capabilities([
-                Capability::PageEvaluate,
-                Capability::PageNavigate,
-                Capability::Task,
-            ])
-    }
-
-    /// Options: see [`ExtractorConfig`].
-    fn configure(value: &Value) -> Result<Self> {
-        Self::new(options(NAME, value)?)
     }
 }
