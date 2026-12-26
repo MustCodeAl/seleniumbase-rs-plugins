@@ -245,7 +245,7 @@ enum ReportFormat {
 #[async_trait]
 impl Task for ZapPlugin {
     async fn run(&self, ctx: &TaskContext<'_>) -> PluginResult<Value> {
-        let task_input: ZapTaskInput = serde_json::from_value(ctx.input.clone())
+        let task_input: ZapTaskInput = serde_json::from_value(ctx.input().clone())
             .map_err(|err| PluginError::config_source("invalid zap task input", err))?;
         let client = self
             .client()
@@ -347,7 +347,7 @@ impl Task for ZapPlugin {
                 })
             }
         };
-        ctx.sink.record(&record)?;
+        ctx.sink().record(&record)?;
         Ok(record)
     }
 }

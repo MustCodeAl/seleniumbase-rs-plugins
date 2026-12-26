@@ -36,6 +36,9 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod sanitize;
+mod taxonomy;
+
 pub mod auditors;
 pub mod error;
 #[cfg(feature = "plugin")]
@@ -46,24 +49,27 @@ pub mod types;
 
 pub use auditors::{
     AnchorElement, ComponentStatus, CookieAuditContext, CookieInput, CspDirective, CspPolicy,
-    CspSource, DecodedJwt, DetectedComponent, DomAuditOptions, DomSnapshot, FormInfo,
-    FormInputInfo, HeaderAuditContext, JsGlobals, JwtAuditResult, PasswordField, ResourceRef,
-    SameSite, ScaResult, ScriptElement, SemVer, SetCookie, StylesheetElement, audit_cookies,
-    audit_dom, audit_forms, audit_headers, audit_headers_map, audit_jwt, audit_sca,
-    audit_set_cookie, decode_jwt, find_jwts_in_text, parse_forms_from_value,
+    CspSource, DecodedJwt, DetectedComponent, DomAuditOptions, DomSnapshot, ExposureAuditContext,
+    FormInfo, FormInputInfo, HeaderAuditContext, IntoResourceRole, JsGlobals, JwtAuditResult,
+    PasswordField, ResourceRef, ResourceRole, SameSite, ScaResult, ScriptElement, SemVer,
+    SetCookie, StylesheetElement, audit_cookies, audit_dom, audit_exposure, audit_forms,
+    audit_headers, audit_headers_map, audit_jwt, audit_sca, audit_set_cookie, decode_jwt,
+    find_jwts_in_text, parse_forms_from_value,
 };
 pub use error::{OwaspError, Result};
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    AuditSession, DEFAULT_MAX_FINDINGS, DEFAULT_MAX_OBSERVED_RESPONSES, NAME, ObservedResponse,
-    OwaspConfig, OwaspPlugin,
+    AuditSession, CheckToggle, DEFAULT_MAX_FINDINGS, DEFAULT_MAX_OBSERVED_RESPONSES,
+    IntoCheckToggle, NAME, ObservedResponse, OwaspConfig, OwaspPlugin,
 };
 pub use ptk::{
     PackedArchiveFormat, PtkAgentSnapshot, PtkEngine, PtkExtensionConfig, PtkExtensionStatus,
     PtkFinding, PtkManifestInfo, PtkModule, PtkModuleCatalog, PtkModuleMetadata, PtkRuleDefinition,
-    PtkScanResult, PtkStats, normalize_cwe_string, parse_cwe_number,
+    PtkRuleMatcher, PtkScanResult, PtkStats, normalize_cwe_string, parse_cwe_number,
 };
-pub use report::{OwaspAuditReport, SARIF_SCHEMA_URL, SeveritySummary};
+pub use report::{
+    DeduplicationMode, IntoDeduplicationMode, OwaspAuditReport, SARIF_SCHEMA_URL, SeveritySummary,
+};
 pub use types::{
     AuditorKind, Finding, OwaspCategory, Severity, redact_secret, url_host, url_origin,
 };

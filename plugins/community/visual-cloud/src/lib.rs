@@ -482,10 +482,10 @@ impl Plugin for VisualCloudPlugin {
 #[async_trait]
 impl Task for VisualCloudPlugin {
     async fn run(&self, cx: &TaskContext<'_>) -> PluginResult<Value> {
-        let cfg: VisualCloudConfig = if cx.input.is_null() {
+        let cfg: VisualCloudConfig = if cx.input().is_null() {
             self.config.clone()
         } else {
-            options(NAME, cx.input)?
+            options(NAME, cx.input())?
         };
         let name = cfg
             .snapshot_name

@@ -184,10 +184,10 @@ impl Task for BehaviorDatasetPlugin {
     /// Returns [`PluginError::Config`] on invalid overrides or bounds, or
     /// [`PluginError`] if browser navigation, page evaluation, or `cx.sink.record` fails.
     async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let (effective, include_export) = self.resolve_config(cx.input)?;
+        let (effective, include_export) = self.resolve_config(cx.input())?;
 
         let (batch, site_journey) = if let Some(target_url) = effective.url.clone() {
-            let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
+            let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
             let page = browser.new_page(None).await?;
 
             let live_outcome = async {
@@ -247,7 +247,7 @@ impl Task for BehaviorDatasetPlugin {
         for sample in &batch.samples {
             let line =
                 serde_json::to_value(sample).map_err(|e| PluginError::with_source(NAME, e))?;
-            cx.sink.record(&line)?;
+            cx.sink().record(&line)?;
         }
 
         let personas: Vec<&'static str> = batch

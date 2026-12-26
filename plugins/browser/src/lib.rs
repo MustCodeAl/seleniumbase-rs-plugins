@@ -645,18 +645,18 @@ impl Configurable for BrowserSession {
 #[async_trait]
 impl Task for BrowserSession {
     async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
+        let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
         if self.config.interactive {
             let Some(ref store) = self.store else {
                 return Err(PluginError::other(
                     "browser: `interactive` requires `session`",
                 ));
             };
-            let url = interactive::start_url(cx.input)?;
+            let url = interactive::start_url(cx.input())?;
             let store_check = store.clone();
             spawn_blocking_io(move || store_check.check_writable()).await?;
             let page = browser.new_page(url).await?;
-            cx.prompt
+            cx.prompt()
                 .wait(self.config.pause_message_or_default(), &*page)
                 .await
                 .map_err(|error| {
@@ -674,12 +674,12 @@ impl Task for BrowserSession {
             let summary = self.save_container(&browser).await?;
             let out = serde_json::to_value(&summary)
                 .map_err(|e| PluginError::with_source("browser", e))?;
-            cx.sink.record(&out)?;
+            cx.sink().record(&out)?;
             return Ok(out);
         }
 
         let (extracted, visited_urls, captured_storage, save_flag) =
-            flow::execute(&browser, cx.input).await?;
+            flow::execute(&browser, cx.input()).await?;
         for url in visited_urls {
             self.record_tab(&url);
         }
@@ -696,7 +696,7 @@ impl Task for BrowserSession {
             "extracted": extracted,
             "saved": saved,
         });
-        cx.sink.record(&out)?;
+        cx.sink().record(&out)?;
         Ok(out)
     }
 }

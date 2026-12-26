@@ -50,19 +50,19 @@ impl Plugin for Worker {
 #[async_trait]
 impl Task for Worker {
     async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        cx.sink.record(&json!({"started": cx.input}))?;
+        cx.sink().record(&json!({"started": cx.input()}))?;
         let page = RecordingPage::new();
         let echoed = cx
-            .plugins
+            .plugins()
             .job_runner(self.name)?
             .run_job(&page, &json!({"url": "https://x.test/"}))
             .await?;
-        cx.sink.record(&echoed)?;
+        cx.sink().record(&echoed)?;
         let stuck = cx
-            .clock
+            .clock()
             .timeout(Duration::from_secs(30), std::future::pending::<()>())
             .await;
-        Ok(json!({"timed_out": stuck.is_err(), "browser": cx.browser.id().as_str()}))
+        Ok(json!({"timed_out": stuck.is_err(), "browser": cx.browser().id().as_str()}))
     }
 }
 

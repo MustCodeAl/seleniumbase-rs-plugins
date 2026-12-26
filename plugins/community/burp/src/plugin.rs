@@ -235,7 +235,7 @@ enum BurpTaskInput {
 #[async_trait]
 impl Task for BurpPlugin {
     async fn run(&self, ctx: &TaskContext<'_>) -> PluginResult<Value> {
-        let task_input: BurpTaskInput = serde_json::from_value(ctx.input.clone())
+        let task_input: BurpTaskInput = serde_json::from_value(ctx.input().clone())
             .map_err(|err| PluginError::config_source("invalid burp task input", err))?;
 
         let record = match task_input {
@@ -313,7 +313,7 @@ impl Task for BurpPlugin {
                     .map_err(|err| to_plugin_error("Burp forward request failed", err))?
             }
         };
-        ctx.sink.record(&record)?;
+        ctx.sink().record(&record)?;
         Ok(record)
     }
 }

@@ -1,25 +1,15 @@
 //! Page snapshot JS, task input validation, error translation, and cookie/header helpers.
 
+use std::collections::BTreeMap;
+
 use seleniumbase_rs_plugin::{PluginError, Result as PluginResult, config::options};
 use serde_json::Value;
 
 use crate::auditors::cookies::CookieInput;
+use crate::auditors::dom::DomSnapshot;
 use crate::error::OwaspError;
 
 use super::config::{AuditTaskInput, NAME};
-
-/// Distinguishes top-level document navigations from subresource responses in header audits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResponseKind {
-    Document,
-    Subresource,
-}
-
-impl ResponseKind {
-    pub(crate) const fn is_document(self) -> bool {
-        matches!(self, Self::Document)
-    }
-}
 
 /// Read-only async browser page snapshot script evaluated via [`PageHandle::evaluate`].
 /// Collects URL, DOM element inventories, `<form>`/`<input>` posture metadata, HTML comments,
@@ -67,7 +57,10 @@ pub(crate) const PAGE_AUDIT_JS: &str = r#"(async () => {
   for (const [sel, attr] of [["iframe", "src"], ["embed", "src"], ["object", "data"], ["form", "action"]]) {
     for (const el of Array.from(document.querySelectorAll(sel)).slice(0, MAX_ITEMS)) {
       const val = el.getAttribute(attr);
-      if (val) active_elements.push({ tag: sel, attr, url: val });
+      const sandbox = (sel === "iframe" && el.hasAttribute("sandbox"))
+        ? String(el.getAttribute("sandbox") || "")
+        : null;
+      if (val) active_elements.push({ tag: sel, attr, url: val, sandbox });
     }
   }
   const passive_elements = [];
@@ -230,4 +223,36 @@ pub(crate) fn extract_cdp_header_pairs(headers_val: &Value) -> Vec<(String, Stri
         }
     }
     pairs
+}
+
+pub(crate) fn header_map_to_pairs(headers: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+pub(crate) fn merge_html_fallback(snapshot: &mut DomSnapshot, url: &str, html: &str) {
+    let fallback = DomSnapshot::from_html(url, html);
+    if snapshot.scripts.is_empty() {
+        snapshot.scripts = fallback.scripts;
+    }
+    if snapshot.stylesheets.is_empty() {
+        snapshot.stylesheets = fallback.stylesheets;
+    }
+    if snapshot.links.is_empty() {
+        snapshot.links = fallback.links;
+    }
+    if snapshot.comments.is_empty() {
+        snapshot.comments = fallback.comments;
+    }
+    if snapshot.active_elements.is_empty() {
+        snapshot.active_elements = fallback.active_elements;
+    }
+    if snapshot.passive_elements.is_empty() {
+        snapshot.passive_elements = fallback.passive_elements;
+    }
+    if snapshot.password_inputs.is_empty() {
+        snapshot.password_inputs = fallback.password_inputs;
+    }
 }

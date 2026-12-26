@@ -5,14 +5,14 @@
 
 mod tor_support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use seleniumbase_rs_plugin_shield::tor::{Forwarder, IsolationToken, Limits};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tor_support::{
     Answer, CountingListener, FakeSocksUpstream, dead_address, expect_closed, open, read_n,
-    request_name, request_v4, run, wait_for,
+    request_name, request_v4, run, wait_for, wait_until_closed,
 };
 
 const TOKEN: [u8; 16] = [0x11; 16];
@@ -336,10 +336,10 @@ fn a_connection_that_does_not_finish_its_handshake_is_closed() {
             .await
             .unwrap();
 
-        let started = Instant::now();
         let mut silent = TcpStream::connect(forwarder.local_addr()).await.unwrap();
-        expect_closed(&mut silent).await;
-        assert!(started.elapsed() < Duration::from_secs(3));
+        tokio::time::timeout(Duration::from_secs(3), expect_closed(&mut silent))
+            .await
+            .expect("silent client should be closed within 3s");
 
         let mut stalled = open(forwarder.local_addr()).await;
         expect_closed(&mut stalled).await;
@@ -418,13 +418,7 @@ fn dropping_the_forwarder_closes_its_tunnels_and_its_port() {
 
         drop(forwarder);
         expect_closed(&mut client).await;
-        for _ in 0..300 {
-            if TcpStream::connect(address).await.is_err() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the port is still listening");
+        wait_until_closed(address).await;
     });
 }
 

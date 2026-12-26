@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::error::{OwaspError, Result};
 use crate::types::Severity;
 
-use super::types::{PtkEngine, string_array};
+use super::types::{PtkEngine, PtkRuleMatcher, parse_rule_matcher, str_field, string_array};
 
 const MAX_MODULES_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -46,6 +46,9 @@ pub struct PtkRuleDefinition {
     pub passive: bool,
     /// Optional rule-level metadata overriding the parent module.
     pub metadata: PtkModuleMetadata,
+    /// Optional passive match predicates evaluated against observed traffic and DOM snapshots.
+    #[serde(default)]
+    pub matcher: PtkRuleMatcher,
 }
 
 /// A PTK module entry parsed from `modules.json`.
@@ -200,13 +203,18 @@ fn parse_module(value: &Value, index: usize) -> Result<PtkModule> {
             PtkEngine::Passive
         });
     let metadata = parse_metadata(obj);
+    let module_posture = if passive {
+        RulePosture::Passive
+    } else {
+        RulePosture::Active
+    };
     let rules = obj
         .get("rules")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .enumerate()
-                .map(|(r_idx, r_val)| parse_rule(r_val, &id, passive, r_idx))
+                .map(|(r_idx, r_val)| parse_rule(r_val, &id, module_posture, r_idx))
                 .collect::<Result<Vec<_>>>()
         })
         .transpose()?
@@ -222,10 +230,22 @@ fn parse_module(value: &Value, index: usize) -> Result<PtkModule> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RulePosture {
+    Passive,
+    Active,
+}
+
+impl RulePosture {
+    const fn is_passive(self) -> bool {
+        matches!(self, Self::Passive)
+    }
+}
+
 fn parse_rule(
     value: &Value,
     module_id: &str,
-    module_passive: bool,
+    module_posture: RulePosture,
     index: usize,
 ) -> Result<PtkRuleDefinition> {
     let obj = value.as_object().ok_or_else(|| {
@@ -242,14 +262,16 @@ fn parse_rule(
     {
         is_passive_entry(obj)
     } else {
-        module_passive
+        module_posture.is_passive()
     };
     let metadata = parse_metadata(obj);
+    let matcher = parse_rule_matcher(obj);
     Ok(PtkRuleDefinition {
         id,
         name,
         passive,
         metadata,
+        matcher,
     })
 }
 
@@ -318,14 +340,6 @@ pub(crate) fn parse_metadata(obj: &Map<String, Value>) -> PtkModuleMetadata {
         remediation,
         tags,
     }
-}
-
-pub(crate) fn str_field(obj: &Map<String, Value>, key: &str) -> Option<String> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }
 
 /// Normalizes `"79"`, `"CWE-79"`, or `"https://cwe.mitre.org/data/definitions/79.html"` into

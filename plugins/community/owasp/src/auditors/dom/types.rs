@@ -50,6 +50,9 @@ pub struct ResourceRef {
     pub attr: String,
     /// Referenced URL string.
     pub url: String,
+    /// Optional `sandbox` attribute value on `<iframe>` elements (`Some("")` when present with no tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
 }
 
 /// Password input observed on the page.
@@ -155,5 +158,25 @@ impl Default for DomAuditOptions {
             inventory_dom_sinks: true,
             audit_storage: true,
         }
+    }
+}
+
+pub(super) fn is_third_party_resource(resource_url: &str, page_host: Option<&str>) -> bool {
+    let trimmed = resource_url.trim();
+    let normalized = if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else {
+        trimmed.to_owned()
+    };
+    let lower = normalized.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return false;
+    }
+    let Some(res_host) = crate::types::url_host(&normalized) else {
+        return false;
+    };
+    match page_host {
+        Some(host) => !res_host.eq_ignore_ascii_case(host),
+        None => true,
     }
 }

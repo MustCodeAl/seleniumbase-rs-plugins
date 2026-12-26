@@ -104,10 +104,14 @@ pub(crate) fn parse_html(html: &str) -> ParsedDom {
             }
             "iframe" | "embed" => {
                 if let Some(src) = attr_val(&attrs, "src").filter(|s| !s.is_empty()) {
+                    let sandbox = (tag_name == "iframe")
+                        .then(|| attr_val(&attrs, "sandbox"))
+                        .flatten();
                     snap.active_elements.push(ResourceRef {
                         tag: tag_name,
                         attr: "src".to_owned(),
                         url: src,
+                        sandbox,
                     });
                 }
             }
@@ -117,6 +121,7 @@ pub(crate) fn parse_html(html: &str) -> ParsedDom {
                         tag: tag_name,
                         attr: "data".to_owned(),
                         url: data,
+                        sandbox: None,
                     });
                 }
             }
@@ -126,6 +131,7 @@ pub(crate) fn parse_html(html: &str) -> ParsedDom {
                         tag: tag_name,
                         attr: "action".to_owned(),
                         url: action,
+                        sandbox: None,
                     });
                 }
             }
@@ -151,6 +157,7 @@ pub(crate) fn parse_html(html: &str) -> ParsedDom {
                         tag: tag_name,
                         attr: "src".to_owned(),
                         url: src,
+                        sandbox: None,
                     });
                 }
             }
