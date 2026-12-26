@@ -1,4 +1,4 @@
-//! Configuration for the unified `crx` browser-extension plugin.
+//! Configuration for Chromium extension loading inside [`BrowserSession`](crate::BrowserSession).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -7,22 +7,105 @@ use seleniumbase_rs_plugin::{PluginError, Result};
 use serde::Deserialize;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 
-/// Plugin name in [`PluginSet`](seleniumbase_rs_plugin::PluginSet) and CLI flags.
-pub(crate) const NAME: &str = "crx";
-
 /// How long `wait_for_workers` waits when `worker_timeout_secs` is unset.
 pub(crate) const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 10;
 
 /// Maximum allowed `worker_timeout_secs`.
 pub(crate) const MAX_WORKER_TIMEOUT_SECS: u64 = 30;
 
-/// Options for [`CrxExtensions`](crate::CrxExtensions): `[plugins.crx]` in a
-/// settings file or `--plugin-opt 'crx.extension_dir=["my-extension"]'`.
+/// Whether to wait for loaded extension service workers during `on_browser`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WorkerWait {
+    /// Do not wait for extension service workers.
+    #[default]
+    Skip,
+    /// Poll until every extension declaring `background.service_worker` is running.
+    Wait,
+}
+
+impl WorkerWait {
+    /// Returns `true` when this mode is [`Self::Wait`].
+    #[must_use]
+    pub const fn is_wait(self) -> bool {
+        matches!(self, Self::Wait)
+    }
+}
+
+/// Manifest version enforcement policy for loaded Chromium extensions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ManifestPolicy {
+    /// Require `"manifest_version": 3` on every loaded extension.
+    #[default]
+    RequireV3,
+    /// Accept any valid JSON `manifest.json` regardless of `manifest_version`.
+    AnyVersion,
+}
+
+impl ManifestPolicy {
+    /// Returns `true` when Manifest V3 is required.
+    #[must_use]
+    pub const fn requires_v3(self) -> bool {
+        matches!(self, Self::RequireV3)
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for bool {}
+    impl Sealed for super::WorkerWait {}
+    impl Sealed for super::ManifestPolicy {}
+}
+
+/// Accepts either [`WorkerWait`] or a `bool` (`true` maps to [`WorkerWait::Wait`]).
+pub trait IntoWorkerWait: sealed::Sealed {
+    /// Converts this value into a [`WorkerWait`].
+    fn into_worker_wait(self) -> WorkerWait;
+}
+
+impl IntoWorkerWait for WorkerWait {
+    fn into_worker_wait(self) -> WorkerWait {
+        self
+    }
+}
+
+impl IntoWorkerWait for bool {
+    fn into_worker_wait(self) -> WorkerWait {
+        if self {
+            WorkerWait::Wait
+        } else {
+            WorkerWait::Skip
+        }
+    }
+}
+
+/// Accepts either [`ManifestPolicy`] or a `bool` (`true` maps to [`ManifestPolicy::RequireV3`]).
+pub trait IntoManifestPolicy: sealed::Sealed {
+    /// Converts this value into a [`ManifestPolicy`].
+    fn into_manifest_policy(self) -> ManifestPolicy;
+}
+
+impl IntoManifestPolicy for ManifestPolicy {
+    fn into_manifest_policy(self) -> ManifestPolicy {
+        self
+    }
+}
+
+impl IntoManifestPolicy for bool {
+    fn into_manifest_policy(self) -> ManifestPolicy {
+        if self {
+            ManifestPolicy::RequireV3
+        } else {
+            ManifestPolicy::AnyVersion
+        }
+    }
+}
+
+/// Chromium extension loading options embedded in [`SessionConfig`](crate::SessionConfig).
 ///
 /// Accepts packed archives via `extension_zip` (or the legacy `files` alias)
 /// and unpacked Manifest V3 extension folders via `extension_dir`. Each path
 /// option accepts either a JSON/TOML list of paths or a comma-separated string.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct CrxConfig {
@@ -43,6 +126,19 @@ pub struct CrxConfig {
     /// Enforce `"manifest_version": 3` on every extension (default `true`).
     #[serde(default = "default_true")]
     pub require_manifest_v3: bool,
+}
+
+impl Default for CrxConfig {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            extension_zip: Vec::new(),
+            extension_dir: Vec::new(),
+            wait_for_workers: false,
+            worker_timeout_secs: None,
+            require_manifest_v3: true,
+        }
+    }
 }
 
 const fn default_true() -> bool {
@@ -81,7 +177,7 @@ impl<'de> Visitor<'de> for Paths {
     }
 }
 
-fn paths<'de, D: Deserializer<'de>>(
+pub(crate) fn paths<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Vec<PathBuf>, D::Error> {
     deserializer.deserialize_any(Paths)
@@ -123,8 +219,8 @@ impl CrxConfigBuilder {
 
     /// Enables or disables waiting for extension service workers on launch.
     #[must_use = "a builder does nothing until `build` is called"]
-    pub fn wait_for_workers(mut self, wait: bool) -> Self {
-        self.config.wait_for_workers = wait;
+    pub fn wait_for_workers(mut self, wait: impl IntoWorkerWait) -> Self {
+        self.config.wait_for_workers = wait.into_worker_wait().is_wait();
         self
     }
 
@@ -135,10 +231,10 @@ impl CrxConfigBuilder {
         self
     }
 
-    /// Sets whether Manifest V3 validation is enforced (`true` by default).
+    /// Sets whether Manifest V3 validation is enforced (`ManifestPolicy::RequireV3` by default).
     #[must_use = "a builder does nothing until `build` is called"]
-    pub fn require_manifest_v3(mut self, require: bool) -> Self {
-        self.config.require_manifest_v3 = require;
+    pub fn require_manifest_v3(mut self, policy: impl IntoManifestPolicy) -> Self {
+        self.config.require_manifest_v3 = policy.into_manifest_policy().requires_v3();
         self
     }
 
@@ -158,10 +254,7 @@ impl CrxConfig {
     /// Empty extension config with Manifest V3 enforcement on.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            require_manifest_v3: true,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     /// Starts a [`CrxConfigBuilder`].
@@ -206,6 +299,16 @@ impl CrxConfig {
     pub fn worker_timeout_secs_or_default(&self) -> u64 {
         self.worker_timeout_secs
             .unwrap_or(DEFAULT_WORKER_TIMEOUT_SECS)
+    }
+
+    /// Effective manifest validation policy.
+    #[must_use]
+    pub const fn manifest_policy(&self) -> ManifestPolicy {
+        if self.require_manifest_v3 {
+            ManifestPolicy::RequireV3
+        } else {
+            ManifestPolicy::AnyVersion
+        }
     }
 
     /// Validates all options.

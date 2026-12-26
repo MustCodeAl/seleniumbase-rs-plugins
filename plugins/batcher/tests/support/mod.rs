@@ -2,7 +2,10 @@
 //! behaviour a test picks, and a rig that runs the batcher's task against the
 //! plugin API's fake browser.
 
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "shared test helpers used across multiple integration test binaries"
+)]
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -237,7 +240,7 @@ impl Rig {
 }
 
 /// Polls `future` once with a waker that does nothing.
-pub fn poll_once<T>(future: &mut Pin<Box<impl Future<Output = T>>>) -> Poll<T> {
+pub fn poll_once<F: Future + ?Sized>(future: &mut Pin<&mut F>) -> Poll<F::Output> {
     future
         .as_mut()
         .poll(&mut Context::from_waker(std::task::Waker::noop()))

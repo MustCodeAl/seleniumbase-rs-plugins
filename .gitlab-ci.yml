@@ -38,7 +38,7 @@ default:
     when: runner_system_failure
 
 variables:
-  RUST_VERSION: "1.100"
+  RUST_VERSION: "1.101"
   # Two build jobs fit the 2 vCPUs and 8 GB of the runner.
   CARGO_BUILD_JOBS: "2"
   CARGO_INCREMENTAL: "0"
@@ -48,8 +48,8 @@ variables:
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
   MISE_VERSION: "v2026.12.0"
   MISE_INSTALL_PATH: /usr/local/bin/mise
-  MBX_VERSION: "v2.0.1"
-  UNSLOPPY_VERSION: "v0.6.0"
+  MBX_VERSION: "v2.5.1"
+  UNSLOPPY_VERSION: "v0.8.0"
 
 .rules_automatic:
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"

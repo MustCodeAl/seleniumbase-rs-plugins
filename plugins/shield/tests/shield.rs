@@ -607,3 +607,86 @@ fn sweep_stale_profiles_before_launch_runs_with_strict_set() {
     let mut launch = LaunchSettings::default();
     block_on(set.before_launch(&mut launch)).unwrap();
 }
+
+#[cfg(feature = "tor")]
+#[test]
+fn tor_flat_cli_options_and_builder_methods_configure_shield() {
+    use seleniumbase_rs_plugin_shield::{ControlAuth, Isolation, Toggle};
+
+    let from_cli = shield(&json!({
+        "level": "strict",
+        "tor_socks": "127.0.0.1:9150",
+        "tor_control": "127.0.0.1:9151",
+        "tor_control_cookie": "/run/tor/control.authcookie",
+        "tor_isolation": "browser",
+        "tor_require_bootstrapped": false,
+    }));
+    let tor = from_cli.config().tor.as_ref().expect("tor enabled");
+    assert_eq!(tor.socks, "127.0.0.1:9150".parse().unwrap());
+    assert_eq!(tor.control, Some("127.0.0.1:9151".parse().unwrap()));
+    assert_eq!(
+        tor.control_auth,
+        Some(ControlAuth::cookie("/run/tor/control.authcookie"))
+    );
+    assert_eq!(tor.isolation, Isolation::Browser);
+    assert!(!tor.require_bootstrapped);
+
+    let from_builder = Shield::new(
+        ShieldConfig::new()
+            .level(Level::Strict)
+            .tor_socks("127.0.0.1:9150".parse().unwrap())
+            .tor_control(
+                "127.0.0.1:9151".parse().unwrap(),
+                ControlAuth::cookie("/run/tor/control.authcookie"),
+            )
+            .tor_isolation(Isolation::Browser)
+            .tor_require_bootstrapped(Toggle::Disabled),
+    )
+    .expect("valid builder config");
+    assert_eq!(from_builder.config(), from_cli.config());
+
+    let described = Shield::describe();
+    for name in [
+        "tor",
+        "tor_socks",
+        "tor_control",
+        "tor_control_cookie",
+        "tor_control_password_env",
+        "tor_isolation",
+        "tor_require_bootstrapped",
+    ] {
+        assert!(
+            described.options.iter().any(|opt| opt.name == name),
+            "missing option spec `{name}`"
+        );
+    }
+}
+
+#[cfg(feature = "tor")]
+#[test]
+fn tor_flat_option_conflicts_and_non_loopback_fail_closed() {
+    let disabled_conflict = Shield::configure(&json!({
+        "tor": false,
+        "tor_socks": "127.0.0.1:9150",
+    }))
+    .unwrap_err();
+    assert!(disabled_conflict.is_config(), "{disabled_conflict:?}");
+
+    let dual_auth = Shield::configure(&json!({
+        "tor_control": "127.0.0.1:9051",
+        "tor_control_cookie": "/run/tor/cookie",
+        "tor_control_password_env": "TOR_PW",
+    }))
+    .unwrap_err();
+    assert!(dual_auth.is_config(), "{dual_auth:?}");
+
+    let remote_socks = Shield::configure(&json!({
+        "tor_socks": "192.168.1.5:9050",
+    }))
+    .unwrap_err();
+    assert!(remote_socks.is_config(), "{remote_socks:?}");
+    assert!(
+        remote_socks.to_string().contains("loopback"),
+        "{remote_socks}"
+    );
+}

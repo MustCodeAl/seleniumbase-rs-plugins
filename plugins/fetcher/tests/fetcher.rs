@@ -627,7 +627,7 @@ fn the_task_pauses_between_fetches_by_the_clock() {
     let clock = Clock::new(timer.clone());
     let input = json!({ "urls": ["https://a.test/1", "https://a.test/2"], "delay_ms": 500, "warm_up": false });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let mut future = Box::pin(set.task("fetcher").unwrap().run(&cx));
+    let mut future = std::pin::pin!(set.task("fetcher").unwrap().run(&cx));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(sink.lines().len(), 1);

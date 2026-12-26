@@ -101,11 +101,29 @@ impl Configurable for Shield {
         ]);
         #[cfg(feature = "tor")]
         let meta = meta
-            .option(
+            .options([
                 OptionSpec::new("tor", OptionType::Object)
                     .default_value("false")
                     .description("Optional Tor SOCKS5 routing (bool or TorConfig table)"),
-            )
+                OptionSpec::new("tor_socks", OptionType::String)
+                    .default_value("127.0.0.1:9050")
+                    .description("Loopback Tor SocksPort address (enables Tor)"),
+                OptionSpec::new("tor_control", OptionType::String)
+                    .description("Loopback Tor control port address (requires control auth)"),
+                OptionSpec::new("tor_control_cookie", OptionType::String)
+                    .description("Tor control SAFECOOKIE file path (requires tor_control)"),
+                OptionSpec::new("tor_control_password_env", OptionType::String)
+                    .description("Environment variable holding Tor control password"),
+                OptionSpec::new(
+                    "tor_isolation",
+                    OptionType::Enum(vec!["per-context".into(), "browser".into()]),
+                )
+                .default_value("per-context")
+                .description("Tor circuit isolation mode"),
+                OptionSpec::new("tor_require_bootstrapped", OptionType::Bool)
+                    .default_value("true")
+                    .description("Require Tor bootstrap check when tor_control is set"),
+            ])
             .optional(Capability::LaunchProxy)
             .optional(Capability::Contexts)
             .optional(Capability::HostNet(NetScope::Loopback))

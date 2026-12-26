@@ -1,19 +1,26 @@
 [package]
 name = "seleniumbase-rs-plugin-browser"
-description = "A seleniumbase-rs plugin for containerized persistent browser sessions: cookies, storage, open tabs, identity, TTL, geolocation targeting, IP rotation, and dynamic SPA flows"
+description = "A seleniumbase-rs plugin for containerized persistent browser sessions and Chromium extension loading (.crx, .zip, unpacked MV3)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-keywords = ["seleniumbase-rs", "plugin", "browser", "sessions", "containers"]
+keywords = ["seleniumbase-rs", "plugin", "browser", "sessions", "extensions"]
+
+[features]
+default = ["crx"]
+crx = ["dep:tempfile", "dep:tokio", "dep:zip"]
 
 [dependencies]
 ring.workspace = true
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = { version = "3.27", optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
+zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true

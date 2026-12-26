@@ -10,10 +10,9 @@ keywords = ["seleniumbase-rs", "plugin", "registry"]
 
 [features]
 # Nothing is on by default: seleniumbase-rs turns on the plugins a build wants,
-# so a build with `shield` does not also compile the CRX unpacker.
+# so a build with `shield` does not also compile the browser extension unpacker.
 default = []
 shield = ["dep:seleniumbase-rs-plugin-shield"]
-crx = ["dep:seleniumbase-rs-plugin-crx"]
 fetcher = ["dep:seleniumbase-rs-plugin-fetcher"]
 extractor = ["dep:seleniumbase-rs-plugin-extractor"]
 batcher = ["dep:seleniumbase-rs-plugin-batcher"]
@@ -26,7 +25,6 @@ response-cache = ["dep:seleniumbase-rs-plugin-response-cache"]
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
 seleniumbase-rs-plugin-shield = { workspace = true, optional = true }
-seleniumbase-rs-plugin-crx = { workspace = true, optional = true }
 seleniumbase-rs-plugin-fetcher = { workspace = true, optional = true }
 seleniumbase-rs-plugin-extractor = { workspace = true, optional = true }
 seleniumbase-rs-plugin-batcher = { workspace = true, optional = true }

@@ -167,14 +167,14 @@ mod tests {
         block_on(queue.acquire("shop.example", clock.clone()));
         assert_eq!(queue.tracked_hosts(), 1);
 
-        let mut fut = Box::pin(queue.acquire("shop.example", clock.clone()));
+        let mut fut = std::pin::pin!(queue.acquire("shop.example", clock.clone()));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(fut.as_mut().poll(&mut cx).is_pending());
         timer.advance(Duration::from_secs(1));
         assert!(matches!(fut.as_mut().poll(&mut cx), Poll::Ready(())));
 
         queue.record_rate_limit("shop.example", clock.now_ms(), Some(Duration::from_secs(3)));
-        let mut cooled = Box::pin(queue.acquire("shop.example", clock));
+        let mut cooled = std::pin::pin!(queue.acquire("shop.example", clock));
         assert!(cooled.as_mut().poll(&mut cx).is_pending());
         timer.advance(Duration::from_secs(3));
         assert!(matches!(cooled.as_mut().poll(&mut cx), Poll::Ready(())));

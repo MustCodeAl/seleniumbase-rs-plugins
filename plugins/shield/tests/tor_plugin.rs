@@ -498,17 +498,19 @@ fn a_context_that_never_reports_in_does_not_block_the_next_one() {
         plugins.before_context(&mut abandoned).await.unwrap();
 
         let mut next = ContextSettings::new();
-        let mut second = Box::pin(plugins.before_context(&mut next));
-        assert!(
-            tokio::time::timeout(Duration::from_secs(4), &mut second)
+        {
+            let mut second = std::pin::pin!(plugins.before_context(&mut next));
+            assert!(
+                tokio::time::timeout(Duration::from_secs(4), second.as_mut())
+                    .await
+                    .is_err(),
+                "it waits for the first context (at least 4s) before reclaiming the gate"
+            );
+            tokio::time::timeout(Duration::from_secs(6), second)
                 .await
-                .is_err(),
-            "it waits for the first context (at least 4s) before reclaiming the gate"
-        );
-        tokio::time::timeout(Duration::from_secs(6), second)
-            .await
-            .expect("it finishes in less than a hook's time limit (10s total)")
-            .unwrap();
+                .expect("it finishes in less than a hook's time limit (10s total)")
+                .unwrap();
+        }
         assert!(next.proxy.is_some());
         assert_ne!(abandoned.proxy, next.proxy);
         // Resume real time before probing the OS loopback socket so the timeout

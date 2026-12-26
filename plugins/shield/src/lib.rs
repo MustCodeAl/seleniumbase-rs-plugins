@@ -22,6 +22,7 @@ mod config;
 mod metadata;
 mod profile_sweep;
 pub mod telemetry;
+mod toggle;
 #[cfg(feature = "tor")]
 pub mod tor;
 
@@ -38,6 +39,7 @@ use seleniumbase_rs_plugin::{ContextHandle, ContextId, ContextSettings};
 use serde_json::{Value, json};
 
 pub use config::{Level, ShieldConfig, WebRtcMode};
+pub use toggle::{IntoToggle, Toggle};
 #[cfg(feature = "tor")]
 pub use tor::{
     ControlAuth, Forwarder, Isolation, IsolationToken, Limits as TorLimits, Tor, TorConfig,

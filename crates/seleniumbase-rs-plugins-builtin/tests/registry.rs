@@ -1,11 +1,11 @@
-//! The registry for the enabled built-in plugins (`shield`, `crx`, `fetcher`,
-//! `extractor`, `batcher`, `crawler`, `browser`).
+//! The registry for the enabled built-in plugins (`shield`, `fetcher`,
+//! `extractor`, `batcher`, `crawler`, `browser`, `json-capture`,
+//! `proxy-health`, `response-cache`).
 
 use seleniumbase_rs_plugins_builtin::registry;
 
 #[cfg(not(any(
     feature = "shield",
-    feature = "crx",
     feature = "fetcher",
     feature = "extractor",
     feature = "batcher",
@@ -57,6 +57,14 @@ mod shield {
             })))
             .unwrap();
         assert_eq!(custom_tor.name(), "shield");
+
+        let flat_tor = registry
+            .build(&PluginSpec::new("shield").options(json!({
+                "tor_socks": "127.0.0.1:9150",
+                "tor_isolation": "browser"
+            })))
+            .unwrap();
+        assert_eq!(flat_tor.name(), "shield");
     }
 
     #[test]
@@ -70,34 +78,42 @@ mod shield {
     }
 }
 
-#[cfg(feature = "crx")]
+#[cfg(feature = "browser")]
 #[test]
-fn crx_is_listed_and_builds_with_legacy_and_unified_options() {
+fn browser_is_listed_and_builds_with_extension_options() {
     use seleniumbase_rs_plugins_builtin::PluginSpec;
     let registry = registry();
-    assert!(registry.names().contains(&"crx"));
+    assert!(registry.names().contains(&"browser"));
     assert_eq!(
         registry
-            .build(&PluginSpec::new("crx").options(serde_json::json!({ "files": [] })))
-            .unwrap()
-            .name(),
-        "crx"
-    );
-    assert_eq!(
-        registry
-            .build(&PluginSpec::new("crx").options(serde_json::json!({
+            .build(&PluginSpec::new("browser").options(serde_json::json!({
+                "crx_zip": [],
+                "crx_dir": [],
                 "extension_zip": [],
                 "extension_dir": []
             })))
             .unwrap()
             .name(),
-        "crx"
+        "browser"
+    );
+    assert_eq!(
+        registry
+            .build(&PluginSpec::new("browser").options(serde_json::json!({
+                "session": "ext-session",
+                "crx": {
+                    "extension_zip": [],
+                    "extension_dir": [],
+                    "require_manifest_v3": true
+                }
+            })))
+            .unwrap()
+            .name(),
+        "browser"
     );
 }
 
 #[cfg(all(
     feature = "shield",
-    feature = "crx",
     feature = "fetcher",
     feature = "extractor",
     feature = "batcher",
@@ -120,15 +136,18 @@ mod all_built_ins {
     }
 
     #[test]
-    fn all_seven_builtins_including_crx_and_browser_compose_without_conflict() {
+    fn all_core_builtins_compose_without_conflict() {
         let specs = vec![
             PluginSpec::new("shield"),
-            PluginSpec::new("crx").options(json!({ "extension_zip": [], "extension_dir": [] })),
             PluginSpec::new("fetcher"),
             PluginSpec::new("extractor"),
             PluginSpec::new("batcher"),
             PluginSpec::new("crawler"),
-            PluginSpec::new("browser").options(json!({ "country": "US" })),
+            PluginSpec::new("browser").options(json!({
+                "country": "US",
+                "extension_zip": [],
+                "extension_dir": []
+            })),
         ];
         let set = registry().plugin_set(&specs).unwrap();
         set.check(&context()).unwrap();
@@ -141,7 +160,6 @@ mod all_built_ins {
                 "batcher",
                 "browser",
                 "crawler",
-                "crx",
                 "extractor",
                 "fetcher",
                 "shield"
@@ -152,7 +170,7 @@ mod all_built_ins {
     #[test]
     fn community_and_merged_plugins_are_not_in_builtin_registry() {
         let names = registry().names();
-        for absent in ["block-resources", "imap", "tor", "wasm"] {
+        for absent in ["block-resources", "crx", "imap", "tor", "wasm"] {
             assert!(
                 !names.contains(&absent),
                 "`{absent}` should not be in built-in registry: {names:?}"

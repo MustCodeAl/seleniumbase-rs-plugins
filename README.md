@@ -16,17 +16,19 @@ Documentation lives on the seleniumbase-rs docs site:
 
 ## Built-in plugins
 
-The seven official built-in plugins live in `seleniumbase-rs-plugins-builtin`, each behind a cargo feature (`shield`, `crx`, `browser`, `fetcher`, `extractor`, `batcher`, `crawler`):
+The built-in plugins live in `seleniumbase-rs-plugins-builtin`, each behind a cargo feature (`shield`, `browser`, `fetcher`, `extractor`, `batcher`, `crawler`, `json-capture`, `proxy-health`, `response-cache`):
 
 | Plugin | What it does | Install |
 |---|---|---|
-| [`shield`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/shield) | Privacy hardening for Chromium: disables background telemetry, WebRTC address leaks, and third-party cookies; enforces ephemeral profiles; includes opt-in Tor SOCKS5 routing (`tor` feature, `shield.tor = true`) with per-context circuit isolation and `.onion` resolution | `cargo add seleniumbase-rs-plugin-shield --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
-| [`crx`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/crx) | Unified Chromium extension loader: loads `.crx` (CRX3/CRX2), `.zip`, and unpacked Manifest V3 extension folders with optional service-worker readiness waits (`wait_for_workers`) | `cargo add seleniumbase-rs-plugin-crx --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
-| [`browser`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/browser) | Containerized persistent browser sessions: persists cookies, `localStorage`/`sessionStorage`, auth state, open tabs, and regional identity across runs with TTL expiry, geolocation targeting (40+ country presets), proxy IP auto-rotation, interactive sign-in capture, and dynamic SPA flow extraction | `cargo add seleniumbase-rs-plugin-browser --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
+| [`shield`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/shield) | Privacy hardening for Chromium: disables background telemetry, WebRTC address leaks, and third-party cookies; enforces ephemeral profiles; includes opt-in Tor SOCKS5 routing (`tor` feature, enabled by default; `tor = true`, `[plugins.shield.tor]`, or flat `tor_socks`/`tor_control`/`tor_isolation` options) with per-context circuit isolation and `.onion` resolution | `cargo add seleniumbase-rs-plugin-shield --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
+| [`browser`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/browser) | Containerized persistent browser sessions and Chromium extension loading: persists cookies, `localStorage`/`sessionStorage`, auth state, open tabs, and regional identity across runs with TTL expiry, geolocation targeting (40+ country presets), proxy IP auto-rotation, interactive sign-in capture, dynamic SPA flow extraction, and opt-in `.crx` / `.zip` / unpacked Manifest V3 extension loading (`crx` feature, enabled by default; `crx_zip`, `crx_dir`, `wait_for_workers`) | `cargo add seleniumbase-rs-plugin-browser --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 | [`fetcher`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/fetcher) | Request interception rules (strip, block, add headers), response recording, and a task that fetches URLs through the browser with its cookies | `cargo add seleniumbase-rs-plugin-fetcher --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 | [`extractor`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/extractor) | Discovers structured data on a page (JSON-LD, tables, repeated cards, CSS selectors) and extracts typed JSON records or clean markdown | `cargo add seleniumbase-rs-plugin-extractor --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 | [`batcher`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/batcher) | Runs lists of jobs across bounded concurrent browser tabs in isolated contexts with timeouts, retries, backoff, and a resume file | `cargo add seleniumbase-rs-plugin-batcher --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 | [`crawler`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/crawler) | Breadth-first site crawler respecting `robots.txt`, depth/page limits, and scope filters, reporting broken pages and console errors | `cargo add seleniumbase-rs-plugin-crawler --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
+| [`json-capture`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/json-capture) | Captures, diffs, and replays JSON network payloads via `NetObserve` and `NetFulfill` | `cargo add seleniumbase-rs-plugin-json-capture --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
+| [`proxy-health`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/proxy-health) | Tracks proxy health, degrades or bans failing proxies with backoff, and swaps proxies per profile | `cargo add seleniumbase-rs-plugin-proxy-health --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
+| [`response-cache`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/plugins/response-cache) | Caches HTTP responses on disk and replays cache hits offline via `NetFulfill` | `cargo add seleniumbase-rs-plugin-response-cache --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 
 ## Community plugins
 
@@ -49,7 +51,7 @@ Standalone workspace crates that you add individually rather than through `selen
 | Crate | What it is | Install |
 |---|---|---|
 | [`seleniumbase-rs-plugin`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/crates/seleniumbase-rs-plugin) | Core plugin API (`Plugin`, `PluginSet`, `LaunchSettings`, `Package`, `BrowserHandle`, `PageHandle`) plus optional `wasm` feature (`seleniumbase_rs_plugin::wasm`, sandboxed `wasmi` host for WebAssembly plugins) | `cargo add seleniumbase-rs-plugin --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
-| [`seleniumbase-rs-plugins-builtin`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/crates/seleniumbase-rs-plugins-builtin) | Built-in plugin aggregator behind one feature per plugin (`shield`, `crx`, `browser`, `fetcher`, `extractor`, `batcher`, `crawler`) and `registry()` | `cargo add seleniumbase-rs-plugins-builtin --git https://github.com/MustCodeAl/seleniumbase-rs-plugins --features shield` |
+| [`seleniumbase-rs-plugins-builtin`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/crates/seleniumbase-rs-plugins-builtin) | Built-in plugin aggregator behind one feature per plugin (`shield`, `browser`, `fetcher`, `extractor`, `batcher`, `crawler`, `json-capture`, `proxy-health`, `response-cache`) and `registry()` | `cargo add seleniumbase-rs-plugins-builtin --git https://github.com/MustCodeAl/seleniumbase-rs-plugins --features shield` |
 | [`seleniumbase-rs-plugin-testing`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/crates/seleniumbase-rs-plugin-testing) | Recording fakes (`RecordingBrowser`, `RecordingPage`, `ManualTimer`, `VecSink`) to test plugins without Chrome | `cargo add --dev seleniumbase-rs-plugin-testing --git https://github.com/MustCodeAl/seleniumbase-rs-plugins` |
 | [`template`](https://github.com/MustCodeAl/seleniumbase-rs-plugins/tree/main/template) | Starter template for writing a custom plugin | copy the folder |
 
@@ -70,7 +72,11 @@ use serde_json::json;
 // Cargo.toml: seleniumbase-rs-plugins-builtin = { ..., features = ["shield", "browser"] }
 let set = registry().plugin_set(&[
     PluginSpec::new("shield").options(json!({ "level": "strict", "tor": true })),
-    PluginSpec::new("browser").options(json!({ "session": "checkout", "country": "DE" })),
+    PluginSpec::new("browser").options(json!({
+        "session": "checkout",
+        "country": "DE",
+        "crx_zip": ["extensions/adguard.crx"]
+    })),
 ])?;
 ```
 

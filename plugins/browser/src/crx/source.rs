@@ -1,6 +1,6 @@
-//! Turns the configured paths into folders Chrome can load: archives are
-//! unpacked into temporary folders, unpacked folders are used where they are,
-//! and every folder must hold a Manifest V3 `manifest.json`.
+//! Turns the configured extension paths into folders Chrome can load: archives
+//! are unpacked into temporary folders, unpacked folders are used in place,
+//! and every folder is validated for `manifest.json`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -11,11 +11,10 @@ use seleniumbase_rs_plugin::{PluginError, Result};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::archive::{CrxError, unpack, unpack_zip};
-use crate::config::CrxConfig;
+use super::archive::{CrxError, unpack, unpack_zip};
+use super::config::{CrxConfig, ManifestPolicy};
 
-/// Archives larger than this are refused before they are read. It is the limit
-/// the `crx` plugin puts on the size of what an archive unpacks to.
+/// Archives larger than this are refused before they are read.
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// A `manifest.json` larger than this is not a manifest.
@@ -103,6 +102,7 @@ fn resolve(option: &str, given: &Path) -> Result<PathBuf> {
 pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> {
     let mut prepared = Prepared::default();
     let mut seen = HashSet::new();
+    let policy = config.manifest_policy();
 
     for given in config.archives() {
         let option = if config.files.contains(given) {
@@ -132,8 +132,8 @@ pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> 
             .tempdir_in(temp_root)
             .map_err(|error| problem(option, given, SourceError::UnpackIo(error)))?;
         unpack_archive(&bytes, temp.path()).map_err(|err| problem(option, given, err))?;
-        let has_worker = check_manifest(temp.path(), config.require_manifest_v3)
-            .map_err(|err| problem(option, given, err))?;
+        let has_worker =
+            check_manifest(temp.path(), policy).map_err(|err| problem(option, given, err))?;
         let folder = fs::canonicalize(temp.path())
             .map_err(|error| problem(option, given, SourceError::UnpackIo(error)))?;
         if has_worker {
@@ -157,8 +157,8 @@ pub(crate) fn prepare(config: &CrxConfig, temp_root: &Path) -> Result<Prepared> 
         if !seen.insert(real.clone()) {
             continue;
         }
-        let has_worker = check_manifest(&real, config.require_manifest_v3)
-            .map_err(|err| problem(option, given, err))?;
+        let has_worker =
+            check_manifest(&real, policy).map_err(|err| problem(option, given, err))?;
         if has_worker {
             prepared.workers.push(Worker {
                 folder: real.clone(),
@@ -186,8 +186,8 @@ fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), SourceEr
 }
 
 /// Checks that `folder` holds a valid `manifest.json` (and enforces Manifest V3
-/// when `require_mv3` is true).
-fn check_manifest(folder: &Path, require_mv3: bool) -> std::result::Result<bool, SourceError> {
+/// when `policy` requires it).
+fn check_manifest(folder: &Path, policy: ManifestPolicy) -> std::result::Result<bool, SourceError> {
     let path = folder.join("manifest.json");
     let metadata = match fs::metadata(&path) {
         Ok(metadata) if metadata.is_file() => metadata,
@@ -206,7 +206,7 @@ fn check_manifest(folder: &Path, require_mv3: bool) -> std::result::Result<bool,
     let Some(object) = manifest.as_object() else {
         return Err(SourceError::ManifestNotObject);
     };
-    if !require_mv3 {
+    if !policy.requires_v3() {
         return Ok(names_a_service_worker(object));
     }
     const MANIFEST_V3: u64 = 3;

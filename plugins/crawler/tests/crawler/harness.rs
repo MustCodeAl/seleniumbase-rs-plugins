@@ -318,7 +318,7 @@ pub fn urls(paths: &[&str]) -> Vec<String> {
 
 /// Polls `future` until it is ready, moving the timer past every pause.
 pub fn finish<F: std::future::Future>(future: F, timer: &ManualTimer) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let mut context = Context::from_waker(Waker::noop());
     for _ in 0..10_000 {
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {

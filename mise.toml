@@ -4,9 +4,9 @@
 
 [tools]
 # Plain tool versions (no `[env]`, no `components` table) so mise needs no trust prompt.
-rust = "1.100"
-cargo-deny = "0.20"
-cargo-nextest = "0.9"
+rust = "1.101"
+cargo-deny = "latest"
+cargo-nextest = "latest"
 
 [tasks.fmt]
 description = "Formatting check"
@@ -17,16 +17,16 @@ description = "Auto-format all Rust files in the workspace"
 run = "cargo fmt --all"
 
 [tasks.lint]
-description = "Clippy over the whole workspace (-D warnings)"
+description = "Clippy over the whole workspace with all features (-D warnings)"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
-run = "cargo clippy --workspace --all-targets -- -D warnings"
+run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 
 [tasks.nextest]
-description = "Nextest and doctests of every crate in the workspace"
+description = "Nextest and doctests of every crate in the workspace (--all-features)"
 env = { CARGO_BUILD_JOBS = "2", CARGO_INCREMENTAL = "0", CARGO_PROFILE_DEV_DEBUG = "0" }
 run = [
-  "cargo nextest run --workspace --no-fail-fast",
-  "cargo test --workspace --doc",
+  "cargo nextest run --workspace --all-features --no-fail-fast",
+  "cargo test --workspace --all-features --doc",
 ]
 
 [tasks.test-browser]
@@ -62,7 +62,7 @@ run = "cargo audit"
 
 [tasks.unsloppy]
 description = "Run unsloppy static checks across the workspace (non-compiling, fast)"
-run = "unsloppy check"
+run = "unsloppy check --severity error"
 
 [tasks.unsloppy-verbose]
 description = "Run unsloppy static checks with every finding expanded"
@@ -99,7 +99,7 @@ run = "unsloppy timings"
 # Backwards-compatible aliases forwarding to `unsloppy`
 [tasks.deslop]
 description = "Alias for `mise run unsloppy`"
-run = "unsloppy check"
+run = "unsloppy check --severity error"
 
 [tasks.deslop-verbose]
 description = "Alias for `mise run unsloppy-verbose`"

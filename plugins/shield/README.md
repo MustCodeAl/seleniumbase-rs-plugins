@@ -17,7 +17,7 @@ use seleniumbase_rs_plugin_shield::{Level, Shield, ShieldConfig};
 let shield = Shield::new(
     ShieldConfig::new()
         .level(Level::Strict)
-        .tor_enabled(),
+        .with_tor(),
 )?;
 let plugins = PluginSet::strict().with(shield)?;
 # Ok::<(), seleniumbase_rs_plugin::PluginError>(())
@@ -44,7 +44,13 @@ let plugins = PluginSet::strict().with(shield)?;
 | `ephemeral_profile` | `true` | `false` allows a persistent profile |
 | `extra_block_hosts` | `[]` | Plain host names (no scheme, port, path, or `*`) |
 | `safe_browsing` | `true` | `false` disables Safe Browsing via prefs |
-| `tor` | unset | `true` (default `127.0.0.1:9050`, `per-context` isolation), `false`, or `[plugins.shield.tor]` table (`socks`, `isolation`, `control`, `control_auth`, `require_bootstrapped`, `probe_timeout_ms`). Requires the `tor` feature. |
+| `tor` | unset | `true` (default `127.0.0.1:9050`, `per-context` isolation), `false`, or `[plugins.shield.tor]` table (`socks`, `isolation`, `control`, `control_auth`, `require_bootstrapped`). Requires the `tor` feature. |
+| `tor_socks` | `127.0.0.1:9050` | Flat CLI/config override for Tor's loopback `SocksPort` (enables Tor automatically). |
+| `tor_control` | unset | Flat CLI/config loopback Tor control port address (requires `tor_control_cookie`, `tor_control_password_env`, or `tor_control_auth`). |
+| `tor_control_cookie` | unset | Flat CLI/config path to Tor's `SAFECOOKIE` file. |
+| `tor_control_password_env` | unset | Flat CLI/config environment variable name holding Tor's `HASHEDPASSWORD` secret. |
+| `tor_isolation` | `per-context` | Flat CLI/config circuit isolation mode: `per-context` or `browser`. |
+| `tor_require_bootstrapped` | `true` | Flat CLI/config toggle requiring Tor bootstrap confirmation on `tor_control`. |
 | `sweep_stale_profiles` | `false` | `true` sweeps stale `sb-cdp-*` / Chromium temp profiles from dead PIDs on launch |
 | `clear_between_tests` | `false` | `true` tracks visited origins and clears cookies/storage on test end |
 
@@ -55,6 +61,12 @@ level = "strict"
 [plugins.shield.tor]
 socks = "127.0.0.1:9050"
 isolation = "per-context"
+```
+
+Flat CLI options work too:
+
+```sh
+sbrs --plugin shield -o level=strict -o tor_socks=127.0.0.1:9150 -o tor_isolation=browser
 ```
 
 ## Notes
