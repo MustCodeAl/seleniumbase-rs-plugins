@@ -85,7 +85,7 @@ fn a_crawl_delay_in_robots_txt_makes_the_pause_longer() {
     let harness = polite(site);
     let input = json!({});
     let cx = harness.cx(&input);
-    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
+    let mut future = std::pin::pin!(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert!(harness.lines().is_empty());
@@ -112,7 +112,7 @@ fn the_pause_between_navigations_comes_from_the_clock_and_the_first_has_none() {
     );
     let input = json!({ "start": ["https://a.test/", "https://a.test/about"] });
     let cx = harness.cx(&input);
-    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
+    let mut future = std::pin::pin!(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(harness.lines().len(), 1, "the first page needs no pause");
@@ -163,7 +163,7 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
 
     let input = json!({});
     let cx = harness.cx(&input);
-    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
+    let mut future = std::pin::pin!(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(harness.lines().len(), 1);
@@ -266,7 +266,7 @@ fn console_errors_are_only_recorded_unless_the_test_asks_to_fail_on_them() {
     );
     let input = json!({});
     let cx = harness.cx(&input);
-    let mut future = Box::pin(harness.set.task("crawler").unwrap().run(&cx));
+    let mut future = std::pin::pin!(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     let event = ProtocolEvent::new(

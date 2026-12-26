@@ -1,10 +1,16 @@
 //! The options of the shield plugin.
 
+mod raw;
+
+#[cfg(feature = "tor")]
+use std::net::SocketAddr;
+
 use seleniumbase_rs_plugin::PluginError;
 use serde::Deserialize;
 
+use crate::toggle::IntoToggle;
 #[cfg(feature = "tor")]
-use crate::tor::TorConfig;
+use crate::tor::{ControlAuth, Isolation, TorConfig};
 
 /// How much of the browser's own background traffic shield cuts off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -33,38 +39,19 @@ pub enum WebRtcMode {
     RelayOnly,
 }
 
-/// Deserializes `tor` as `false`/`null` (`None`), `true` (`Some(TorConfig::default())`),
-/// or a `[plugins.shield.tor]` table (`Some(TorConfig)`).
-#[cfg(feature = "tor")]
-fn deserialize_tor<'de, D>(deserializer: D) -> Result<Option<TorConfig>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum TorOption {
-        Bool(bool),
-        Config(TorConfig),
-    }
-
-    match Option::<TorOption>::deserialize(deserializer)? {
-        None | Some(TorOption::Bool(false)) => Ok(None),
-        Some(TorOption::Bool(true)) => Ok(Some(TorConfig::default())),
-        Some(TorOption::Config(cfg)) => Ok(Some(cfg)),
-    }
-}
-
 /// The options of [`Shield`](crate::Shield): `[plugins.shield]` in a config
 /// file, `--plugin-opt 'shield.level="strict"'` on the command line.
 ///
-/// Enable Tor routing with `tor = true` (default local daemon at `127.0.0.1:9050`)
-/// or a `[plugins.shield.tor]` table configuring `socks`, `control`,
-/// `control_auth`, `isolation`, and `require_bootstrapped`.
+/// Enable Tor routing with `tor = true` (default local daemon at `127.0.0.1:9050`),
+/// a `[plugins.shield.tor]` table (`socks`, `control`, `control_auth`, `isolation`,
+/// `require_bootstrapped`), or flat CLI options (`tor_socks`, `tor_control`,
+/// `tor_control_cookie`, `tor_control_password_env`, `tor_isolation`,
+/// `tor_require_bootstrapped`).
 ///
 /// An option that is not listed here is an error, so a typo does not turn a
 /// protection off without a word.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(try_from = "raw::RawShieldConfig")]
 #[non_exhaustive]
 pub struct ShieldConfig {
     /// How much background traffic to cut off. Default `basic`.
@@ -90,10 +77,9 @@ pub struct ShieldConfig {
     /// it off.
     pub safe_browsing: bool,
     /// Optional Tor SOCKS5 routing and per-context circuit isolation through a
-    /// local Tor daemon (`feature = "tor"`). Accepts `true`, `false`, or a
-    /// [`TorConfig`] object. Default `None`.
+    /// local Tor daemon (`feature = "tor"`). Accepts `true`, `false`, a
+    /// [`TorConfig`] object, or flat `tor_*` CLI options. Default `None`.
     #[cfg(feature = "tor")]
-    #[serde(default, deserialize_with = "deserialize_tor")]
     pub tor: Option<TorConfig>,
 }
 
@@ -137,22 +123,36 @@ impl ShieldConfig {
 
     /// Sets [`block_third_party_cookies`](Self::block_third_party_cookies).
     #[must_use]
-    pub fn block_third_party_cookies(mut self, block: bool) -> Self {
-        self.block_third_party_cookies = block;
+    pub fn block_third_party_cookies(mut self, block: impl IntoToggle) -> Self {
+        self.block_third_party_cookies = block.into_toggle().is_enabled();
         self
     }
 
     /// Sets [`ephemeral_profile`](Self::ephemeral_profile).
     #[must_use]
-    pub fn ephemeral_profile(mut self, ephemeral: bool) -> Self {
-        self.ephemeral_profile = ephemeral;
+    pub fn ephemeral_profile(mut self, ephemeral: impl IntoToggle) -> Self {
+        self.ephemeral_profile = ephemeral.into_toggle().is_enabled();
+        self
+    }
+
+    /// Sets [`sweep_stale_profiles`](Self::sweep_stale_profiles).
+    #[must_use]
+    pub fn sweep_stale_profiles(mut self, sweep: impl IntoToggle) -> Self {
+        self.sweep_stale_profiles = sweep.into_toggle().is_enabled();
+        self
+    }
+
+    /// Sets [`clear_between_tests`](Self::clear_between_tests).
+    #[must_use]
+    pub fn clear_between_tests(mut self, clear: impl IntoToggle) -> Self {
+        self.clear_between_tests = clear.into_toggle().is_enabled();
         self
     }
 
     /// Sets [`safe_browsing`](Self::safe_browsing).
     #[must_use]
-    pub fn safe_browsing(mut self, on: bool) -> Self {
-        self.safe_browsing = on;
+    pub fn safe_browsing(mut self, on: impl IntoToggle) -> Self {
+        self.safe_browsing = on.into_toggle().is_enabled();
         self
     }
 
@@ -182,6 +182,42 @@ impl ShieldConfig {
     #[must_use]
     pub fn tor(mut self, config: TorConfig) -> Self {
         self.tor = Some(config);
+        self
+    }
+
+    /// Enables Tor routing and sets Tor's loopback `SocksPort` address.
+    #[cfg(feature = "tor")]
+    #[must_use]
+    pub fn tor_socks(mut self, socks: SocketAddr) -> Self {
+        self.tor.get_or_insert_with(TorConfig::default).socks = socks;
+        self
+    }
+
+    /// Enables Tor routing and sets Tor's loopback control port and authentication.
+    #[cfg(feature = "tor")]
+    #[must_use]
+    pub fn tor_control(mut self, control: SocketAddr, auth: ControlAuth) -> Self {
+        let tor = self.tor.get_or_insert_with(TorConfig::default);
+        tor.control = Some(control);
+        tor.control_auth = Some(auth);
+        self
+    }
+
+    /// Enables Tor routing and sets circuit [`Isolation`] mode.
+    #[cfg(feature = "tor")]
+    #[must_use]
+    pub fn tor_isolation(mut self, isolation: Isolation) -> Self {
+        self.tor.get_or_insert_with(TorConfig::default).isolation = isolation;
+        self
+    }
+
+    /// Enables Tor routing and sets whether the control-port bootstrap check is required.
+    #[cfg(feature = "tor")]
+    #[must_use]
+    pub fn tor_require_bootstrapped(mut self, require: impl IntoToggle) -> Self {
+        self.tor
+            .get_or_insert_with(TorConfig::default)
+            .require_bootstrapped = require.into_toggle().is_enabled();
         self
     }
 
@@ -261,7 +297,7 @@ mod tests {
 
     #[cfg(feature = "tor")]
     #[test]
-    fn tor_deserializes_from_bool_or_object() {
+    fn tor_deserializes_from_bool_object_or_flat_cli_options() {
         let off: ShieldConfig =
             serde_json::from_value(serde_json::json!({ "tor": false })).unwrap();
         assert!(off.tor.is_none());
@@ -276,5 +312,27 @@ mod tests {
         .unwrap();
         let tor = custom.tor.unwrap();
         assert_eq!(tor.socks.port(), 9150);
+        assert_eq!(tor.isolation, Isolation::Browser);
+
+        let flat: ShieldConfig = serde_json::from_value(serde_json::json!({
+            "tor_socks": "127.0.0.1:9150",
+            "tor_isolation": "browser",
+            "tor_control": "127.0.0.1:9051",
+            "tor_control_password_env": "TOR_CONTROL_PW",
+            "tor_require_bootstrapped": false
+        }))
+        .unwrap();
+        let flat_tor = flat.tor.unwrap();
+        assert_eq!(flat_tor.socks.port(), 9150);
+        assert_eq!(flat_tor.isolation, Isolation::Browser);
+        assert_eq!(
+            flat_tor.control,
+            Some("127.0.0.1:9051".parse().expect("valid addr"))
+        );
+        assert_eq!(
+            flat_tor.control_auth,
+            Some(ControlAuth::password_env("TOR_CONTROL_PW"))
+        );
+        assert!(!flat_tor.require_bootstrapped);
     }
 }

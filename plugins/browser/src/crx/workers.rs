@@ -12,7 +12,7 @@ use seleniumbase_rs_plugin::{
     BrowserHandle, Clock, ExtensionWorker, LoadedExtension, PluginError, Result,
 };
 
-use crate::source::Worker;
+use super::source::Worker;
 
 /// How often the wait asks the host.
 pub(crate) const POLL: Duration = Duration::from_millis(250);
@@ -23,9 +23,9 @@ pub(crate) const HOOK_HEADROOM: Duration = Duration::from_secs(5);
 
 /// An extension to wait for: the id the host gave it and the path the user
 /// wrote for it.
-struct Wanted<'a> {
+struct Wanted {
     id: String,
-    label: &'a Path,
+    label: std::path::PathBuf,
 }
 
 /// The error of the option, with `what` as the reason.
@@ -57,7 +57,9 @@ pub(crate) async fn wait(
         }
         other => other?,
     };
-    let wanted = identify(&browser.extensions(), workers)?;
+    let loaded = browser.extensions();
+    let workers_owned = workers.to_vec();
+    let wanted = crate::io::spawn_blocking_io(move || identify(&loaded, &workers_owned)).await?;
     let clock = browser
         .clock()
         .ok_or_else(|| refuse("needs a clock the host did not provide"))?;
@@ -79,7 +81,7 @@ pub(crate) async fn wait(
 async fn poll(
     browser: &dyn BrowserHandle,
     clock: &Clock,
-    wanted: &[Wanted<'_>],
+    wanted: &[Wanted],
     mut snapshot: Vec<ExtensionWorker>,
     missing: &mut Vec<usize>,
 ) -> Result<()> {
@@ -94,7 +96,7 @@ async fn poll(
 }
 
 /// The indexes of the extensions in `wanted` that have no worker in `running`.
-fn absent(wanted: &[Wanted<'_>], running: &[ExtensionWorker]) -> Vec<usize> {
+fn absent(wanted: &[Wanted], running: &[ExtensionWorker]) -> Vec<usize> {
     wanted
         .iter()
         .enumerate()
@@ -104,7 +106,7 @@ fn absent(wanted: &[Wanted<'_>], running: &[ExtensionWorker]) -> Vec<usize> {
 }
 
 /// The ids the host gave the extensions of `workers`, found by their folders.
-fn identify<'a>(loaded: &[LoadedExtension], workers: &'a [Worker]) -> Result<Vec<Wanted<'a>>> {
+fn identify(loaded: &[LoadedExtension], workers: &[Worker]) -> Result<Vec<Wanted>> {
     workers
         .iter()
         .map(|worker| {
@@ -120,7 +122,7 @@ fn identify<'a>(loaded: &[LoadedExtension], workers: &'a [Worker]) -> Result<Vec
                 })?;
             Ok(Wanted {
                 id,
-                label: &worker.label,
+                label: worker.label.clone(),
             })
         })
         .collect()
@@ -136,7 +138,7 @@ fn same_folder(reported: &Path, ours: &Path) -> bool {
 }
 
 /// The extensions at `missing`, for the message.
-fn describe(wanted: &[Wanted<'_>], missing: &[usize]) -> String {
+fn describe(wanted: &[Wanted], missing: &[usize]) -> String {
     missing
         .iter()
         .filter_map(|&index| wanted.get(index))

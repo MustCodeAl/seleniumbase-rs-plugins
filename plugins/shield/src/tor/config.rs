@@ -99,8 +99,9 @@ impl ControlAuth {
     }
 }
 
-/// The options of [`Tor`](super::Tor): `[plugins.tor]` in a config file,
-/// `--plugin-opt 'tor.socks="127.0.0.1:9150"'` on the command line.
+/// The options for Tor routing under [`ShieldConfig`](crate::ShieldConfig)
+/// (`[plugins.shield.tor]` or flat `shield.tor_*` options) or standalone
+/// [`Tor`](super::Tor) (`[plugins.tor]`).
 ///
 /// An option that is not listed here is an error, so a typo does not turn a
 /// protection off without a word.
@@ -188,8 +189,8 @@ impl TorConfig {
 
     /// Sets [`require_bootstrapped`](Self::require_bootstrapped).
     #[must_use]
-    pub fn require_bootstrapped(mut self, require: bool) -> Self {
-        self.require_bootstrapped = require;
+    pub fn require_bootstrapped(mut self, require: impl crate::toggle::IntoToggle) -> Self {
+        self.require_bootstrapped = require.into_toggle().is_enabled();
         self
     }
 

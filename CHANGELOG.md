@@ -3,6 +3,25 @@
 All notable changes to the crates in this repository. The crates share one
 version across all published plugins and plugin crates.
 
+## [Unreleased]
+
+## [0.17.0] - 2026-12-26
+
+### Changed
+
+- **Combined `crx` into `seleniumbase-rs-plugin-browser` (`crx` feature, enabled by default)**:
+  - Folded `.crx` (CRX3/CRX2), `.zip`, and unpacked Manifest V3 extension loading plus optional service-worker readiness waits into `seleniumbase-rs-plugin-browser` (`pub mod crx`, re-exporting `CrxConfig`, `CrxConfigBuilder`, `CrxError`, `WorkerWait`, `ManifestPolicy`, `archive`, and `unpack`).
+  - Added `SessionConfigBuilder` methods (`crx_config`, `extension_zip`/`crx_zip`, `extension_dir`/`crx_dir`, `wait_for_extension_workers`, `extension_worker_timeout_secs`, `require_manifest_v3`) and `BrowserSession::with_extensions`.
+  - Exposed flat and nested `Configurable` options on `browser` (`crx`, `crx_zip`/`extension_zip`, `crx_dir`/`extension_dir`, `wait_for_workers`, `worker_timeout_secs`, `require_manifest_v3`) and wired `before_launch`, `on_browser`, `per_launch`, and `on_close` hooks cleanly.
+  - Removed the redundant standalone `plugins/crx` (`seleniumbase-rs-plugin-crx`) workspace crate and `crx` feature from `seleniumbase-rs-plugins-builtin`.
+  - Modularized `plugins/browser/src/` (`config/`, `crx/`, `hooks.rs`, `io.rs`, `metadata.rs`), eliminated `catch_unwind` in `spawn_blocking_io`, and added semantic toggle enums (`SaveOnClose`, `RestoreTabs`, `InteractiveMode`, `WorkerWait`, `ManifestPolicy`).
+- **Polished `tor` as a first-class option inside `seleniumbase-rs-plugin-shield`**:
+  - Added flat CLI/config options (`tor_socks`, `tor_control`, `tor_control_auth`, `tor_control_cookie`, `tor_control_password_env`, `tor_isolation`, `tor_require_bootstrapped`) alongside `tor = true | false | { ... }`, documented in `Shield::describe()` and `plugins/shield/README.md`.
+  - Added `ShieldConfig` builder helpers (`tor_socks`, `tor_control`, `tor_isolation`, `tor_require_bootstrapped`, `sweep_stale_profiles`, `clear_between_tests`) and semantic `Toggle`/`IntoToggle` support, fixing the stale `.tor_enabled()` snippet in `plugins/shield/README.md`.
+- **Workspace hygiene & CI**:
+  - Removed obsolete `deslopfy.toml` (replaced by `unsloppy.toml`).
+  - Updated `mise.toml` `lint` and `nextest` tasks to check `--all-features` across the consolidated workspace.
+
 ## [0.16.1] - 2026-12-26
 
 ### Added

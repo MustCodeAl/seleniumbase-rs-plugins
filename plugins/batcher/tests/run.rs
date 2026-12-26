@@ -260,7 +260,7 @@ fn the_pause_before_a_retry_doubles_by_the_clock() {
     let rig = Rig::new();
     let input = jobs(1, 0);
     let cx = TaskContext::new(&rig.browser, &input, &rig.sink, &set, &rig.clock, &NoPrompt);
-    let mut run = Box::pin(set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
 
     assert!(poll_once(&mut run).is_pending());
     assert_eq!(worker.total(), 1, "first try, then a pause of 100 ms");
@@ -297,7 +297,7 @@ fn a_job_that_never_answers_is_cut_off_at_the_time_limit_and_its_tab_is_closed()
         let rig = Rig::new();
         let input = jobs(1, 0);
         let cx = TaskContext::new(&rig.browser, &input, &rig.sink, &set, &rig.clock, &NoPrompt);
-        let mut run = Box::pin(set.task("batcher").unwrap().run(&cx));
+        let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
 
         assert!(poll_once(&mut run).is_pending());
         assert_eq!(rig.browser.live_pages(), 1);
@@ -579,7 +579,7 @@ fn run_at_epoch_and_cron_jitter_and_rate_limit_work_and_emit_metrics() {
         &rig.clock,
         &NoPrompt,
     );
-    let mut run = Box::pin(set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
     let mut summary = None;
     for _ in 0..20 {
         match poll_once(&mut run) {
@@ -678,7 +678,7 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
         &rig.clock,
         &NoPrompt,
     );
-    let mut run = Box::pin(plugin_set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(plugin_set.task("batcher").unwrap().run(&cx));
     assert!(
         poll_once(&mut run).is_pending(),
         "expected 2s Retry-After cooldown"
