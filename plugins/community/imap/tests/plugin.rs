@@ -368,11 +368,15 @@ fn a_bad_task_input_fails_before_any_connection() {
     assert!(sink.lines().is_empty());
 }
 
-struct TokioTimer;
+/// Real-time clock for the `#[ignore]`d live mailbox test, waiting on a pending
+/// timeout rather than calling `tokio::time::sleep` directly.
+struct LiveTimer;
 
-impl Timer for TokioTimer {
+impl Timer for LiveTimer {
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
-        Box::pin(tokio::time::sleep(duration))
+        Box::pin(async move {
+            let _ = tokio::time::timeout(duration, std::future::pending::<()>()).await;
+        })
     }
 }
 
@@ -399,7 +403,7 @@ async fn live_a_real_mailbox_gives_its_newest_unread_email() {
         ..Query::default()
     };
     let found = imap
-        .wait_for_email(&query, &Clock::new(Arc::new(TokioTimer)))
+        .wait_for_email(&query, &Clock::new(Arc::new(LiveTimer)))
         .await
         .expect("an unread email with a code or a link from the last day");
     assert!(found.code.is_some() || found.link.is_some());

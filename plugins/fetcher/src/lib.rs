@@ -431,8 +431,8 @@ impl Task for Fetcher {
     /// that fails does not stop the others; a missing capability does. The
     /// summary is `{"total", "ok", "failed", "captured"}`.
     async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let input = TaskInput::parse(cx.input)?;
-        let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
+        let input = TaskInput::parse(cx.input())?;
+        let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
         let page = browser.new_page(None).await?;
         let jobs = input.jobs();
         let total = jobs.len();
@@ -442,7 +442,7 @@ impl Task for Fetcher {
         let mut outcome = Ok(());
         for (index, (url, job)) in jobs.into_iter().enumerate() {
             if index > 0 && !input.delay().is_zero() {
-                cx.clock.sleep(input.delay()).await;
+                cx.clock().sleep(input.delay()).await;
             }
             let fetched = async {
                 let site = origin(&url)?;
@@ -469,7 +469,7 @@ impl Task for Fetcher {
                     json!({ "index": index, "url": url, "error": error.to_string() })
                 }
             };
-            if let Err(error) = cx.sink.record(&line) {
+            if let Err(error) = cx.sink().record(&line) {
                 outcome = Err(error);
                 break;
             }

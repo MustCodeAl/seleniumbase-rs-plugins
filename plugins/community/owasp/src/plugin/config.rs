@@ -1,19 +1,14 @@
-//! OWASP plugin configuration, thread-safe audit session state, and task input.
+//! OWASP plugin configuration, toggle types, and task input model.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
 
 use seleniumbase_rs_plugin::{PluginError, Result as PluginResult};
 use serde::{Deserialize, Serialize};
 
-use crate::auditors::cookies::{CookieAuditContext, audit_set_cookie};
-use crate::auditors::sca::DetectedComponent;
-use crate::error::Result as OwaspResult;
-use crate::ptk::{PtkExtensionConfig, PtkExtensionStatus};
-use crate::report::OwaspAuditReport;
-use crate::types::Finding;
+use crate::ptk::PtkExtensionConfig;
+use crate::report::IntoDeduplicationMode;
+use crate::types::Severity;
 
 /// Plugin identifier name.
 pub const NAME: &str = "owasp";
@@ -22,6 +17,52 @@ pub const NAME: &str = "owasp";
 pub const DEFAULT_MAX_OBSERVED_RESPONSES: usize = 1_024;
 /// Maximum passive findings kept in memory per session by default.
 pub const DEFAULT_MAX_FINDINGS: usize = 2_048;
+
+/// Enables or disables an individual passive OWASP auditor in [`OwaspConfig`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CheckToggle {
+    /// Run this passive auditor.
+    #[default]
+    Enabled,
+    /// Skip this passive auditor.
+    Disabled,
+}
+
+impl CheckToggle {
+    /// Returns `true` when this toggle is [`Self::Enabled`].
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for bool {}
+    impl Sealed for super::CheckToggle {}
+}
+
+/// Accepts either [`CheckToggle`] or a `bool` (`true` maps to [`CheckToggle::Enabled`]).
+pub trait IntoCheckToggle: sealed::Sealed {
+    /// Converts this value into a [`CheckToggle`].
+    fn into_check_toggle(self) -> CheckToggle;
+}
+
+impl IntoCheckToggle for CheckToggle {
+    fn into_check_toggle(self) -> CheckToggle {
+        self
+    }
+}
+
+impl IntoCheckToggle for bool {
+    fn into_check_toggle(self) -> CheckToggle {
+        if self {
+            CheckToggle::Enabled
+        } else {
+            CheckToggle::Disabled
+        }
+    }
+}
 
 /// Configuration for [`OwaspPlugin`](super::OwaspPlugin).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,17 +78,22 @@ pub struct OwaspConfig {
     pub dom: bool,
     /// Enable passive `<form>` and `<input>` posture auditing (transport, method, CSRF token, autocomplete).
     pub forms: bool,
+    /// Enable passive endpoint, source map, error disclosure, and response-body secret auditing.
+    pub exposure: bool,
     /// Enable passive client-side SCA library/version and EOL auditing.
     pub sca: bool,
+    /// Optional severity gate causing `Task::run` to return an error when findings meet or exceed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on: Option<Severity>,
     /// Optional OWASP PTK extension and `modules.json` configuration.
     pub ptk: Option<PtkExtensionConfig>,
     /// URL glob filters passed to [`NetworkInterest::observe`](seleniumbase_rs_plugin::NetworkInterest::observe) (empty observes all URLs).
     pub observe_urls: Vec<String>,
-    /// Maximum observed response metadata records kept in [`AuditSession`].
+    /// Maximum observed response metadata records kept in [`AuditSession`](super::AuditSession).
     pub max_observed_responses: usize,
-    /// Maximum passive findings kept in [`AuditSession`].
+    /// Maximum passive findings kept in [`AuditSession`](super::AuditSession).
     pub max_findings: usize,
-    /// Deduplicate identical findings when compiling [`OwaspAuditReport`].
+    /// Deduplicate identical findings when compiling [`OwaspAuditReport`](crate::OwaspAuditReport).
     pub deduplicate: bool,
     /// Emit informational DOM sink inventory findings for inline scripts.
     pub inventory_dom_sinks: bool,
@@ -61,7 +107,9 @@ impl Default for OwaspConfig {
             jwt: true,
             dom: true,
             forms: true,
+            exposure: true,
             sca: true,
+            fail_on: None,
             ptk: None,
             observe_urls: Vec::new(),
             max_observed_responses: DEFAULT_MAX_OBSERVED_RESPONSES,
@@ -98,55 +146,83 @@ impl OwaspConfig {
     }
 
     /// Enables or disables header/CSP/CORS auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn headers(mut self, enabled: bool) -> Self {
-        self.headers = enabled;
+    pub fn headers(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.headers = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Enables or disables cookie auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn cookies(mut self, enabled: bool) -> Self {
-        self.cookies = enabled;
+    pub fn cookies(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.cookies = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Enables or disables passive JWT auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn jwt(mut self, enabled: bool) -> Self {
-        self.jwt = enabled;
+    pub fn jwt(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.jwt = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Enables or disables passive DOM/storage auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn dom(mut self, enabled: bool) -> Self {
-        self.dom = enabled;
+    pub fn dom(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.dom = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Enables or disables passive `<form>` and `<input>` posture auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn forms(mut self, enabled: bool) -> Self {
-        self.forms = enabled;
+    pub fn forms(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.forms = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Enables or disables passive client-side SCA auditing.
+    ///
+    /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
-    pub fn sca(mut self, enabled: bool) -> Self {
-        self.sca = enabled;
+    pub fn sca(mut self, toggle: impl IntoCheckToggle) -> Self {
+        self.sca = toggle.into_check_toggle().is_enabled();
         self
     }
 
     /// Controls finding deduplication during report generation.
+    ///
+    /// Accepts either [`DeduplicationMode`](crate::report::DeduplicationMode) or a `bool`.
     #[must_use]
-    pub fn deduplicate(mut self, deduplicate: bool) -> Self {
-        self.deduplicate = deduplicate;
+    pub fn deduplicate(mut self, mode: impl IntoDeduplicationMode) -> Self {
+        self.deduplicate = mode.into_deduplication_mode().should_deduplicate();
         self
     }
 
-    /// Validates configuration invariants before building [`OwaspPlugin`].
+    /// Disables passive endpoint, source map, error disclosure, and response-body secret auditing.
+    #[must_use]
+    pub const fn without_exposure(mut self) -> Self {
+        self.exposure = false;
+        self
+    }
+
+    /// Sets a minimum [`Severity`] threshold that causes [`OwaspPlugin`](super::OwaspPlugin) task runs to fail.
+    #[must_use]
+    pub const fn fail_on(mut self, threshold: Severity) -> Self {
+        self.fail_on = Some(threshold);
+        self
+    }
+
+    /// Validates configuration invariants before building [`OwaspPlugin`](super::OwaspPlugin).
     pub(crate) fn check(&self) -> PluginResult<()> {
         const MAX_CONFIG_LIMIT: usize = 100_000;
         if !(1..=MAX_CONFIG_LIMIT).contains(&self.max_observed_responses) {
@@ -168,240 +244,7 @@ impl OwaspConfig {
     }
 }
 
-/// Passive HTTP response metadata recorded by [`OwaspPlugin`](super::OwaspPlugin) via [`Plugin::on_response`](seleniumbase_rs_plugin::Plugin::on_response) or protocol events.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ObservedResponse {
-    /// Request URL.
-    pub url: String,
-    /// HTTP status code (`0` when blocked/failed before response).
-    pub status: u16,
-    /// Response MIME type.
-    pub mime: String,
-    /// Observed headers (`name`, `value`).
-    pub headers: Vec<(String, String)>,
-}
-
-/// Thread-safe collector accumulating passive network observations and findings across hooks.
-#[derive(Debug)]
-pub struct AuditSession {
-    max_responses: usize,
-    max_findings: usize,
-    responses: Mutex<VecDeque<ObservedResponse>>,
-    findings: Mutex<Vec<Finding>>,
-    components: Mutex<Vec<DetectedComponent>>,
-    observed_count: AtomicUsize,
-    dropped_findings: AtomicUsize,
-    ptk_modules_loaded: AtomicUsize,
-    last_target_url: Mutex<Option<String>>,
-}
-
-impl Default for AuditSession {
-    fn default() -> Self {
-        Self::new(DEFAULT_MAX_OBSERVED_RESPONSES, DEFAULT_MAX_FINDINGS)
-    }
-}
-
-impl AuditSession {
-    /// Creates a bounded thread-safe audit session collector.
-    #[must_use]
-    pub fn new(max_responses: usize, max_findings: usize) -> Self {
-        Self {
-            max_responses: max_responses.max(1),
-            max_findings: max_findings.max(1),
-            responses: Mutex::new(VecDeque::new()),
-            findings: Mutex::new(Vec::new()),
-            components: Mutex::new(Vec::new()),
-            observed_count: AtomicUsize::new(0),
-            dropped_findings: AtomicUsize::new(0),
-            ptk_modules_loaded: AtomicUsize::new(0),
-            last_target_url: Mutex::new(None),
-        }
-    }
-
-    fn responses_lock(&self) -> MutexGuard<'_, VecDeque<ObservedResponse>> {
-        seleniumbase_rs_plugin::lock_unpoisoned(&self.responses)
-    }
-
-    fn findings_lock(&self) -> MutexGuard<'_, Vec<Finding>> {
-        seleniumbase_rs_plugin::lock_unpoisoned(&self.findings)
-    }
-
-    pub(crate) fn components_lock(&self) -> MutexGuard<'_, Vec<DetectedComponent>> {
-        seleniumbase_rs_plugin::lock_unpoisoned(&self.components)
-    }
-
-    /// Records a passively observed HTTP response and updates `last_target_url`.
-    pub fn record_response(
-        &self,
-        url: String,
-        status: u16,
-        mime: String,
-        headers: Vec<(String, String)>,
-    ) {
-        self.observed_count.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut last = seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url);
-            if last.is_none() || mime.to_ascii_lowercase().contains("html") {
-                *last = Some(url.clone());
-            }
-        }
-        let mut guard = self.responses_lock();
-        while guard.len() >= self.max_responses {
-            guard.pop_front();
-        }
-        guard.push_back(ObservedResponse {
-            url,
-            status,
-            mime,
-            headers,
-        });
-    }
-
-    /// Appends passive findings up to the configured session limit.
-    pub fn record_findings(&self, new_findings: impl IntoIterator<Item = Finding>) {
-        let mut guard = self.findings_lock();
-        for finding in new_findings {
-            if guard.len() < self.max_findings {
-                guard.push(finding);
-            } else {
-                self.dropped_findings.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
-
-    /// Records passively detected SCA components.
-    pub fn record_components(&self, new_components: impl IntoIterator<Item = DetectedComponent>) {
-        let mut guard = self.components_lock();
-        for comp in new_components {
-            if !guard
-                .iter()
-                .any(|c| c.name == comp.name && c.version == comp.version)
-            {
-                guard.push(comp);
-            }
-        }
-    }
-
-    /// Snapshot of all findings accumulated in this session.
-    #[must_use]
-    pub fn findings(&self) -> Vec<Finding> {
-        self.findings_lock().clone()
-    }
-
-    /// Drains and returns all findings accumulated in this session.
-    #[must_use]
-    pub fn take_findings(&self) -> Vec<Finding> {
-        std::mem::take(&mut *self.findings_lock())
-    }
-
-    /// Snapshot of all observed response metadata.
-    #[must_use]
-    pub fn observed_responses(&self) -> Vec<ObservedResponse> {
-        self.responses_lock().iter().cloned().collect()
-    }
-
-    /// Total number of responses observed during this session.
-    #[must_use]
-    pub fn observed_count(&self) -> usize {
-        self.observed_count.load(Ordering::Relaxed)
-    }
-
-    /// Count of findings dropped after reaching `max_findings`.
-    #[must_use]
-    pub fn dropped_findings(&self) -> usize {
-        self.dropped_findings.load(Ordering::Relaxed)
-    }
-
-    /// Records the number of passive PTK modules loaded from `modules.json`.
-    pub fn set_ptk_modules_loaded(&self, count: usize) {
-        self.ptk_modules_loaded.store(count, Ordering::Relaxed);
-    }
-
-    /// Number of passive PTK modules loaded.
-    #[must_use]
-    pub fn ptk_modules_loaded(&self) -> usize {
-        self.ptk_modules_loaded.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn record_extra_cookies(&self, headers: &[(String, String)]) {
-        let url = seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url).clone();
-        let ctx = CookieAuditContext::from_url(url.as_deref());
-        let mut findings = Vec::new();
-        for (header_name, header_val) in headers {
-            if header_name.eq_ignore_ascii_case("set-cookie") {
-                for line in header_val.lines() {
-                    if !line.trim().is_empty() {
-                        findings.extend(audit_set_cookie(line, &ctx));
-                    }
-                }
-            }
-        }
-        self.record_findings(findings);
-    }
-
-    fn record_ptk_catalog(&self, status: &PtkExtensionStatus) {
-        if let Some(catalog) = &status.catalog {
-            self.ptk_modules_loaded
-                .store(catalog.passive_modules().len(), Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn validate_ptk(&self, ptk: &PtkExtensionConfig) -> OwaspResult<PtkExtensionStatus> {
-        let status = ptk.validate()?;
-        self.record_ptk_catalog(&status);
-        Ok(status)
-    }
-
-    pub(crate) async fn validate_ptk_for_launch(
-        &self,
-        ptk: PtkExtensionConfig,
-    ) -> PluginResult<PtkExtensionStatus> {
-        let status = tokio::task::spawn_blocking(move || ptk.validate_for_launch())
-            .await
-            .map_err(|err| PluginError::with_source("owasp", err))?
-            .map_err(|err| PluginError::with_source("owasp", err))?;
-        self.record_ptk_catalog(&status);
-        Ok(status)
-    }
-
-    pub(crate) fn fork_empty(&self, max_responses: usize, max_findings: usize) -> Self {
-        let session = Self::new(max_responses, max_findings);
-        session.ptk_modules_loaded.store(
-            self.ptk_modules_loaded.load(Ordering::Relaxed),
-            Ordering::Relaxed,
-        );
-        session
-    }
-
-    /// Clears collected responses, findings, and components.
-    pub fn clear(&self) {
-        self.responses_lock().clear();
-        self.findings_lock().clear();
-        self.components_lock().clear();
-        self.observed_count.store(0, Ordering::Relaxed);
-        self.dropped_findings.store(0, Ordering::Relaxed);
-        *seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url) = None;
-    }
-
-    /// Compiles an [`OwaspAuditReport`] from the current session state.
-    #[must_use]
-    pub fn build_report(&self, target_url: Option<String>, deduplicate: bool) -> OwaspAuditReport {
-        let resolved_target = target_url
-            .or_else(|| seleniumbase_rs_plugin::lock_unpoisoned(&self.last_target_url).clone());
-        OwaspAuditReport::from_parts(
-            resolved_target,
-            self.findings(),
-            self.components_lock().clone(),
-            self.observed_count(),
-            self.ptk_modules_loaded(),
-            None,
-            deduplicate,
-        )
-    }
-}
-
-/// Optional input accepted by [`OwaspPlugin`] `Task` and `JobRunner`.
+/// Optional input accepted by [`OwaspPlugin`](super::OwaspPlugin) `Task` and `JobRunner`.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct AuditTaskInput {

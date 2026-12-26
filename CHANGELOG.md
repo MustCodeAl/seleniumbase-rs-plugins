@@ -3,6 +3,21 @@
 All notable changes to the crates in this repository. The crates share one
 version across all published plugins and plugin crates.
 
+## [0.16.1] - 2026-12-26
+
+### Added
+
+- **Expanded passive cybersecurity auditors in `seleniumbase-rs-plugin-owasp`**:
+  - Added the `exposure` auditor for exposed dotfiles, debug/admin/schema routes (`/.env`, `/.git/config`, `/actuator`, `/phpinfo.php`, `/swagger.json`, `/openapi.json`), GraphQL `__schema` introspection payloads, `SourceMap` headers/trailers, RFC-1918/cloud-metadata leaks, SQL/framework stack-trace disclosures, and high-confidence secrets/JWTs in observed response bodies (`NetBodies`).
+  - Added `Cache-Control: no-store` enforcement on authenticated/session responses and off-origin `Location` open-redirect correlation in `auditors::headers`.
+  - Added `javascript:`/`data:text/html` URI checks, third-party `<iframe>` `sandbox` checks, inline `ws://` WebSocket and `sourceMappingURL` checks, Web Storage and HTML comment secret/JWT scanning, and `postMessage('*')` / DOM sink inventory in `auditors::dom`.
+  - Added declarative OWASP Pentest-Kit `modules.json` passive rule evaluation (`PtkRuleMatcher`, `evaluate_response`, `evaluate_dom`) and `chromium-unpacked` / `dev.local.json` layout support in `ptk`, plus comprehensive offline integration tests in `tests/cybersecurity_auditors.rs`.
+
+### Changed
+
+- Modularized `plugins/community/owasp/src/` (`types/`, `report/`, `auditors/headers/`, `auditors/dom/`, `plugin/`, `ptk/finding.rs`), reduced `.clone()` density, and added backwards-compatible semantic enums and sealed conversion traits (`ResourceRole`/`IntoResourceRole`, `DeduplicationMode`/`IntoDeduplicationMode`, `CheckToggle`/`IntoCheckToggle`) eliminating all `unsloppy` warnings across the crate.
+- Bumped workspace and internal crate versions from `0.16.0` to `0.16.1`.
+
 ## [0.16.0] - 2026-12-24
 
 ### Added

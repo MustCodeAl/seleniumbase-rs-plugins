@@ -52,11 +52,11 @@ struct Tally {
 
 /// Runs the task `cx` describes with the options `config`.
 pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<Value> {
-    let jobs = job::parse_jobs(cx.input, config.max_jobs)?;
+    let jobs = job::parse_jobs(cx.input(), config.max_jobs)?;
     let runner = if config.opens() {
         Runner::Open
     } else {
-        let runner = cx.plugins.job_runner(&config.runner).map_err(|error| {
+        let runner = cx.plugins().job_runner(&config.runner).map_err(|error| {
             PluginError::config_source(format!("batcher: runner `{}`", config.runner), error)
         })?;
         Runner::Plugin {
@@ -77,7 +77,7 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
         let key = job::job_key(&config.runner, job);
         if resume.as_ref().is_some_and(|log| log.is_done(&key)) {
             tally.skipped += 1;
-            cx.sink.record(&job::skipped_line(index, job))?;
+            cx.sink().record(&job::skipped_line(index, job))?;
             tally.jobs.push(json!({
                 "chunk": Value::Null,
                 "index": index,
@@ -102,7 +102,7 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
         next_rate_slot: Mutex::new(None),
         host_queue,
     };
-    let browser = cx.plugins.guarded_browser(NAME, cx.browser)?;
+    let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
     for (number, chunk) in pending.chunks(config.chunk_size).enumerate() {
         let context = browser.new_context(ContextSettings::new()).await?;
         tally.chunks += 1;
@@ -155,7 +155,7 @@ impl Run<'_, '_> {
             target.saturating_duration_since(now)
         };
         if !wait.is_zero() {
-            self.cx.clock.sleep(wait).await;
+            self.cx.clock().sleep(wait).await;
         }
     }
 
@@ -188,7 +188,7 @@ impl Run<'_, '_> {
             };
         while let Some(done) = finished.next().await {
             let done = done?;
-            self.cx.sink.record(&done.line())?;
+            self.cx.sink().record(&done.line())?;
             let retries = done.retries();
             tally.retried += retries;
             chunk_retried += retries;
@@ -238,7 +238,7 @@ impl Run<'_, '_> {
         pending: &Pending<'_>,
     ) -> Result<Finished> {
         if let Some(run_at) = RunAt::from_job(pending.job)? {
-            self.anchor.wait_for(self.cx.clock, &run_at).await;
+            self.anchor.wait_for(self.cx.clock(), &run_at).await;
         }
         let host = pending
             .job
@@ -251,7 +251,7 @@ impl Run<'_, '_> {
             attempts += 1;
             self.pace_rate_limit().await;
             if let (Some(queue), Some(host)) = (&self.host_queue, host.as_deref()) {
-                queue.acquire(host, self.cx.clock.clone()).await;
+                queue.acquire(host, self.cx.clock().clone()).await;
             }
             let error = match self.attempt(context, pending.job).await {
                 Ok(result) => {
@@ -262,7 +262,7 @@ impl Run<'_, '_> {
                         && attempts <= u32::from(self.config.retries)
                     {
                         let retry_after = retry_after_from_value(&result);
-                        queue.record_rate_limit(host, self.cx.clock.now_ms(), retry_after);
+                        queue.record_rate_limit(host, self.cx.clock().now_ms(), retry_after);
                         continue;
                     }
                     break Ok(result);
@@ -275,7 +275,7 @@ impl Run<'_, '_> {
                     const SPLITMIX64_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
                     let entropy = (pending.index as u64).wrapping_mul(SPLITMIX64_GAMMA);
                     self.cx
-                        .clock
+                        .clock()
                         .sleep(self.config.backoff_with_jitter(attempts, entropy))
                         .await;
                 }
@@ -302,7 +302,7 @@ impl Run<'_, '_> {
         let page = context.new_page(None).await?;
         let timed = self
             .cx
-            .clock
+            .clock()
             .timeout(self.config.job_timeout(), self.work(&*page, job))
             .await;
         // Close the tab unconditionally because this attempt owns it even on error or timeout.
@@ -321,7 +321,7 @@ impl Run<'_, '_> {
                 if self.config.warms_up() {
                     job::warm_up(page, job).await?;
                 }
-                let guarded = self.cx.plugins.guarded_page(name, page)?;
+                let guarded = self.cx.plugins().guarded_page(name, page)?;
                 runner.run_job(&guarded, job).await
             }
         }

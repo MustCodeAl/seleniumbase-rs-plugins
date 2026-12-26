@@ -163,9 +163,9 @@ impl Task for Imap {
     /// `{"from", "subject", "date", "code"?, "link"?, "text"}`. The summary
     /// says what was found: `{"matched": true, "code": bool, "link": bool}`.
     async fn run(&self, cx: &TaskContext<'_>) -> Result<Value> {
-        let query = Query::parse(cx.input)?;
-        let found = self.wait_for_email(&query, cx.clock).await?;
-        cx.sink.record(&found.to_json())?;
+        let query = Query::parse(cx.input())?;
+        let found = self.wait_for_email(&query, cx.clock()).await?;
+        cx.sink().record(&found.to_json())?;
         Ok(json!({
             "matched": true,
             "code": found.code.is_some(),

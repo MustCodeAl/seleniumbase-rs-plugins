@@ -244,11 +244,22 @@ impl DomSnapshot {
                     item.get("attr").and_then(Value::as_str),
                     item.get("url").and_then(Value::as_str),
                 ) {
-                    snap.active_elements.push(ResourceRef {
-                        tag: tag.to_owned(),
-                        attr: attr.to_owned(),
-                        url: res_url.to_owned(),
-                    });
+                    let sandbox = item
+                        .get("sandbox")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    let exists = snap
+                        .active_elements
+                        .iter()
+                        .any(|el| el.tag == tag && el.attr == attr && el.url == res_url);
+                    if !exists {
+                        snap.active_elements.push(ResourceRef {
+                            tag: tag.to_owned(),
+                            attr: attr.to_owned(),
+                            url: res_url.to_owned(),
+                            sandbox,
+                        });
+                    }
                 }
             }
         }
@@ -264,6 +275,7 @@ impl DomSnapshot {
                         tag: tag.to_owned(),
                         attr: attr.to_owned(),
                         url: res_url.to_owned(),
+                        sandbox: None,
                     });
                 }
             }

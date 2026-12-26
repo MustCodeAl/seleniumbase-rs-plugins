@@ -20,6 +20,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tor_support::{
     Answer, FakeSocksUpstream, dead_address, open, read_n, request_name, run, run_paused,
+    wait_until_closed,
 };
 
 const NO_LOCAL_DNS: &str = "MAP * ^NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost";
@@ -52,16 +53,6 @@ async fn launched(plugins: &PluginSet) -> LaunchSettings {
 
 async fn is_listening(address: SocketAddr) -> bool {
     TcpStream::connect(address).await.is_ok()
-}
-
-async fn wait_until_closed(address: SocketAddr) {
-    for _ in 0..300 {
-        if !is_listening(address).await {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("{address} is still listening");
 }
 
 /// A CONNECT to a name through the forwarder at `proxy`.
@@ -506,16 +497,23 @@ fn a_context_that_never_reports_in_does_not_block_the_next_one() {
         let mut abandoned = ContextSettings::new();
         plugins.before_context(&mut abandoned).await.unwrap();
 
-        let started = tokio::time::Instant::now();
         let mut next = ContextSettings::new();
-        plugins.before_context(&mut next).await.unwrap();
-        let waited = started.elapsed();
+        let mut second = Box::pin(plugins.before_context(&mut next));
         assert!(
-            waited >= Duration::from_secs(4) && waited <= Duration::from_secs(10),
-            "{waited:?}: it waits for the first context, but less than a hook's time limit"
+            tokio::time::timeout(Duration::from_secs(4), &mut second)
+                .await
+                .is_err(),
+            "it waits for the first context (at least 4s) before reclaiming the gate"
         );
+        tokio::time::timeout(Duration::from_secs(6), second)
+            .await
+            .expect("it finishes in less than a hook's time limit (10s total)")
+            .unwrap();
         assert!(next.proxy.is_some());
         assert_ne!(abandoned.proxy, next.proxy);
+        // Resume real time before probing the OS loopback socket so the timeout
+        // in `wait_until_closed` is not auto-advanced while `connect` is pending.
+        tokio::time::resume();
         wait_until_closed(proxy_address(&abandoned.proxy.expect("a proxy"))).await;
         assert_eq!(tor.live_forwarders(), 1);
     });

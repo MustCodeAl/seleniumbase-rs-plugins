@@ -359,10 +359,10 @@ impl Plugin for CloudLoggingPlugin {
 #[async_trait]
 impl Task for CloudLoggingPlugin {
     async fn run(&self, cx: &TaskContext<'_>) -> PluginResult<Value> {
-        let input: TaskInput = if cx.input.is_null() {
+        let input: TaskInput = if cx.input().is_null() {
             TaskInput::default()
         } else {
-            options(NAME, cx.input)?
+            options(NAME, cx.input())?
         };
         let provider = input.provider.unwrap_or(self.config.provider);
         let path = input
@@ -387,7 +387,7 @@ impl Task for CloudLoggingPlugin {
             "artifact_path": path.display().to_string(),
             "uploaded": true,
         });
-        cx.sink.record(&summary)?;
+        cx.sink().record(&summary)?;
         Ok(summary)
     }
 }

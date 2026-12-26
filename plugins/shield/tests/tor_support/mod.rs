@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// Runs a future on a small runtime.
@@ -177,6 +178,7 @@ async fn serve_inner(
 pub struct CountingListener {
     addr: SocketAddr,
     count: Arc<AtomicUsize>,
+    accepted_notify: Arc<Notify>,
     task: JoinHandle<()>,
 }
 
@@ -185,15 +187,23 @@ impl CountingListener {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
         let count = Arc::new(AtomicUsize::new(0));
+        let accepted_notify = Arc::new(Notify::new());
         let counter = Arc::clone(&count);
+        let notify = Arc::clone(&accepted_notify);
         let task = tokio::spawn(async move {
             let mut held = Vec::new();
             while let Ok((stream, _)) = listener.accept().await {
                 counter.fetch_add(1, Ordering::SeqCst);
+                notify.notify_waiters();
                 held.push(stream);
             }
         });
-        Self { addr, count, task }
+        Self {
+            addr,
+            count,
+            accepted_notify,
+            task,
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -209,11 +219,19 @@ impl CountingListener {
     /// the number of non-sentinel connections accepted.
     pub async fn sync_accepted(self) -> usize {
         let before = self.accepted();
+        let notified = self.accepted_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
         let probe = TcpStream::connect(self.addr).await.expect("sync probe");
-        wait_for("sentinel connection to be accepted", || {
-            self.accepted() > before
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while self.accepted() <= before {
+                notified.as_mut().await;
+                notified.set(self.accepted_notify.notified());
+                notified.as_mut().enable();
+            }
         })
-        .await;
+        .await
+        .expect("timed out waiting for sentinel connection to be accepted");
         drop(probe);
         self.accepted() - 1
     }
@@ -269,15 +287,29 @@ pub async fn expect_closed(stream: &mut TcpStream) {
     }
 }
 
-/// Polls `condition` every 10 ms for three seconds.
+/// Yields to the runtime until `condition` becomes true, or fails after three seconds.
 pub async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
-    for _ in 0..300 {
-        if condition() {
-            return;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !condition() {
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("timed out waiting for {what}");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+/// Yields until `address` stops accepting connections, or fails after three seconds.
+pub async fn wait_until_closed(address: SocketAddr) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            tokio::task::yield_now().await;
+            if TcpStream::connect(address).await.is_err() {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{address} is still listening"));
 }
 
 /// Connects to `addr`, offers no authentication and checks the answer.
