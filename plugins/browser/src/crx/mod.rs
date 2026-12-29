@@ -144,7 +144,8 @@ mod tests {
         let header = b"\x12\x03fake-signed-header";
         let mut crx = b"Cr24".to_vec();
         crx.extend(3u32.to_le_bytes());
-        crx.extend((header.len() as u32).to_le_bytes());
+        let header_len = u32::try_from(header.len()).expect("test header fits in u32");
+        crx.extend(header_len.to_le_bytes());
         crx.extend(header);
         crx.extend(zip);
         crx

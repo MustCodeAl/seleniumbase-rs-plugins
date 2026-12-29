@@ -1,7 +1,7 @@
 //! Launch settings, packages, and interaction descriptors.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -53,9 +53,27 @@ pub struct LaunchSettings {
     /// Whether to turn QUIC off.
     pub disable_quic: bool,
     profile: ProfileView,
+    family: BrowserFamily,
+    user_data_dir: Option<PathBuf>,
 }
 
 impl LaunchSettings {
+    /// The browser family being launched, read-only for plugins (defaults to [`BrowserFamily::Chromium`]).
+    #[must_use]
+    pub const fn family(&self) -> BrowserFamily {
+        self.family
+    }
+
+    /// Sets the browser family. For the host, before plugins run.
+    pub fn set_family(&mut self, family: BrowserFamily) {
+        self.family = family;
+    }
+
+    /// Inserts a Firefox preference into [`Self::prefs`].
+    pub fn firefox_pref(&mut self, name: impl Into<String>, value: impl Into<Value>) {
+        self.prefs.insert(name.into(), value.into());
+    }
+
     /// The browser profile, read-only for plugins.
     #[must_use]
     pub fn profile(&self) -> &ProfileView {
@@ -65,6 +83,18 @@ impl LaunchSettings {
     /// Sets the profile. For the host, before plugins run.
     pub fn set_profile(&mut self, profile: ProfileView) {
         self.profile = profile;
+    }
+
+    /// Optional custom browser user-data directory requested by a plugin.
+    #[must_use]
+    pub fn user_data_dir(&self) -> Option<&Path> {
+        self.user_data_dir.as_deref()
+    }
+
+    /// Sets the browser user-data directory to launch with.
+    /// Requires [`Capability::LaunchProfile`](crate::Capability::LaunchProfile).
+    pub fn set_user_data_dir(&mut self, dir: impl Into<PathBuf>) {
+        self.user_data_dir = Some(dir.into());
     }
 
     /// Validates and appends a 44-character standard Base64 SHA-256 SPKI pin to
@@ -201,7 +231,11 @@ enum Hosts {
 ///
 /// let intro = Package::script_url("https://cdn.jsdelivr.net/npm/intro.js@7.2.0/intro.min.js")
 ///     .only_on(["example.com"]);
-/// assert!(intro.init_script().unwrap().contains("intro.min.js"));
+/// assert!(
+///     intro
+///         .init_script()
+///         .is_some_and(|script| script.contains("intro.min.js"))
+/// );
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Package {
@@ -275,11 +309,9 @@ impl Package {
             Hosts::Only(hosts) => js(hosts.clone()),
             Hosts::Everywhere => "null".to_owned(),
         };
-        let integrity = self
-            .integrity
-            .as_ref()
-            .map(|hash| format!("el.integrity = {}; ", js(hash.as_str())))
-            .unwrap_or_default();
+        let integrity = self.integrity.as_ref().map_or_else(String::new, |hash| {
+            format!("el.integrity = {}; ", js(hash.as_str()))
+        });
         let add = match &self.kind {
             Kind::ScriptUrl(url) => format!(
                 "const el = document.createElement('script'); el.src = {}; el.crossOrigin = 'anonymous'; {integrity}(document.head || document.documentElement).appendChild(el);",

@@ -8,19 +8,12 @@ use serde_json::Value;
 
 use crate::error::ExtractError;
 
+use super::element_text;
+
 static JSON_LD_SEL: LazyLock<ScraperSelector> = LazyLock::new(|| {
     ScraperSelector::parse("script[type='application/ld+json']")
         .expect("valid JSON-LD script selector")
 });
-
-#[inline]
-fn element_text(element: &scraper::ElementRef) -> String {
-    let mut text = String::new();
-    for chunk in element.text() {
-        text.push_str(chunk);
-    }
-    text.trim().to_string()
-}
 
 /// Extracts all raw JSON-LD blocks from `<script type="application/ld+json">` elements.
 ///
@@ -114,9 +107,10 @@ fn flatten_json_ld_item(value: Value, out: &mut Vec<Value>) {
 ///     </script>
 /// "#;
 ///
-/// let products: Vec<Product> = extract_json_ld(html).unwrap();
+/// let products: Vec<Product> = extract_json_ld(html)?;
 /// assert_eq!(products.len(), 1);
 /// assert_eq!(products[0].name, "Ferris Mascot");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn extract_json_ld<T: DeserializeOwned>(html_text: &str) -> Result<Vec<T>, ExtractError> {
     let raw_items = extract_json_ld_raw(html_text);

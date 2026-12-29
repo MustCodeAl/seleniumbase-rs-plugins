@@ -31,60 +31,20 @@ pub(super) async fn audit_page_with_input(
     input: &AuditTaskInput,
 ) -> Result<OwaspAuditReport> {
     let eval_reply = page.evaluate(PAGE_AUDIT_JS).await?;
-    let page_url = eval_reply
-        .get("url")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or(input.url.as_deref());
-
-    let resolved_url = match page_url {
-        Some(url) => url.to_owned(),
-        None => page
-            .url()
-            .await
-            .unwrap_or_else(|_| "about:blank".to_owned()),
-    };
-
-    let mut snapshot = if eval_reply.is_object() {
-        DomSnapshot::from_value(&resolved_url, &eval_reply)
-    } else if let Some(html) = input.html.as_deref() {
-        DomSnapshot::from_html(resolved_url.as_str(), html)
-    } else {
-        DomSnapshot::new(resolved_url.as_str())
-    };
-    if snapshot.html.is_empty()
-        && let Some(html) = input.html.as_deref()
-    {
-        merge_html_fallback(&mut snapshot, &resolved_url, html);
-    }
+    let resolved_url = resolve_page_url(page, &eval_reply, input).await;
+    let snapshot = build_page_snapshot(&resolved_url, &eval_reply, input);
 
     let mut findings = session.findings();
     let mut components = session.components();
     let mut combined_headers = session.headers_for_url(&resolved_url);
 
-    if let Some(extra_headers) = &input.headers {
-        let extra_start = combined_headers.len();
-        combined_headers.extend(
-            extra_headers
-                .iter()
-                .map(|(name, val)| (name.to_owned(), val.to_owned())),
-        );
-        let extra_slice = &combined_headers[extra_start..];
-        run_header_pipeline(
-            config,
-            &resolved_url,
-            HTTP_STATUS_OK,
-            "text/html",
-            ResourceRole::Document,
-            extra_slice,
-            &mut findings,
-        );
-        if config.exposure {
-            let exp_ctx =
-                ExposureAuditContext::new(&resolved_url, HTTP_STATUS_OK, "text/html", extra_slice);
-            findings.extend(audit_exposure(&exp_ctx));
-        }
-    }
+    audit_extra_input_headers(
+        config,
+        &resolved_url,
+        input,
+        &mut combined_headers,
+        &mut findings,
+    );
 
     if config.cookies {
         let cookie_ctx = CookieAuditContext::from_url(Some(&resolved_url));
@@ -151,6 +111,78 @@ pub(super) async fn audit_page_with_input(
         ptk_agent,
         config.deduplicate,
     ))
+}
+
+async fn resolve_page_url(
+    page: &dyn PageHandle,
+    eval_reply: &Value,
+    input: &AuditTaskInput,
+) -> String {
+    let page_url = eval_reply
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or(input.url.as_deref());
+
+    match page_url {
+        Some(url) => url.to_owned(),
+        None => page
+            .url()
+            .await
+            .unwrap_or_else(|_| "about:blank".to_owned()),
+    }
+}
+
+fn build_page_snapshot(
+    resolved_url: &str,
+    eval_reply: &Value,
+    input: &AuditTaskInput,
+) -> DomSnapshot {
+    let mut snapshot = if eval_reply.is_object() {
+        DomSnapshot::from_value(resolved_url, eval_reply)
+    } else if let Some(html) = input.html.as_deref() {
+        DomSnapshot::from_html(resolved_url, html)
+    } else {
+        DomSnapshot::new(resolved_url)
+    };
+    if snapshot.html.is_empty()
+        && let Some(html) = input.html.as_deref()
+    {
+        merge_html_fallback(&mut snapshot, resolved_url, html);
+    }
+    snapshot
+}
+
+fn audit_extra_input_headers(
+    config: &OwaspConfig,
+    resolved_url: &str,
+    input: &AuditTaskInput,
+    combined_headers: &mut Vec<(String, String)>,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(extra_headers) = &input.headers {
+        let extra_start = combined_headers.len();
+        combined_headers.extend(
+            extra_headers
+                .iter()
+                .map(|(name, val)| (name.to_owned(), val.to_owned())),
+        );
+        let extra_slice = &combined_headers[extra_start..];
+        run_header_pipeline(
+            config,
+            resolved_url,
+            HTTP_STATUS_OK,
+            "text/html",
+            ResourceRole::Document,
+            extra_slice,
+            findings,
+        );
+        if config.exposure {
+            let exp_ctx =
+                ExposureAuditContext::new(resolved_url, HTTP_STATUS_OK, "text/html", extra_slice);
+            findings.extend(audit_exposure(&exp_ctx));
+        }
+    }
 }
 
 pub(super) fn audit_observed_response(

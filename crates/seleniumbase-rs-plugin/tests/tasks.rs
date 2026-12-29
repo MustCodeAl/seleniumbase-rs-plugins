@@ -40,7 +40,7 @@ impl Plugin for Worker {
         Metadata::new(Category::Core).capabilities(self.caps.clone())
     }
     fn task(&self) -> Option<&dyn Task> {
-        self.with_task.then_some(self as &dyn Task)
+        if self.with_task { Some(self) } else { None }
     }
     fn job_runner(&self) -> Option<&dyn JobRunner> {
         Some(self)
@@ -79,7 +79,8 @@ impl JobRunner for Worker {
 fn a_task_gets_the_browser_input_sink_plugins_and_clock() {
     let set = PluginSet::new().with(Worker::new("worker")).unwrap();
     let timer = Arc::new(ManualTimer::new());
-    let clock = Clock::new(timer.clone());
+    let timer_clone = Arc::clone(&timer);
+    let clock = Clock::new(timer_clone);
     let browser = RecordingBrowser::new();
     let sink = VecSink::new();
     let input = json!({"depth": 2});
@@ -208,7 +209,8 @@ fn the_sink_and_prompt_defaults_do_nothing_or_refuse() {
 #[test]
 fn the_clock_times_out_a_future_and_lets_a_finished_one_through() {
     let timer = Arc::new(ManualTimer::new());
-    let clock = Clock::new(timer.clone());
+    let timer_clone = Arc::clone(&timer);
+    let clock = Clock::new(timer_clone);
     let quick = clock.timeout(Duration::from_secs(5), async { 7 });
     assert_eq!(block_on(quick).unwrap(), 7);
     let stuck = clock.timeout(Duration::from_secs(5), std::future::pending::<u8>());
@@ -224,10 +226,11 @@ fn the_clock_times_out_a_future_and_lets_a_finished_one_through() {
 
 #[test]
 fn a_sleep_ends_when_the_timer_reaches_it_and_now_follows_the_timer() {
+    use std::task::{Context, Poll, Waker};
+
     let timer = ManualTimer::new();
     let before = timer.now_ms();
     let mut sleep = timer.sleep(Duration::from_secs(2));
-    use std::task::{Context, Poll, Waker};
     let mut cx = Context::from_waker(Waker::noop());
     assert!(sleep.as_mut().poll(&mut cx).is_pending());
     timer.advance(Duration::from_millis(1999));
@@ -269,8 +272,9 @@ fn task_context_artifacts_enforces_capability_and_path_safety() {
     ));
 
     let mem = Arc::new(MemoryArtifactWriter::new());
+    let mem_clone = Arc::clone(&mem);
     let with_writer = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
-        .with_artifacts(mem.clone());
+        .with_artifacts(mem_clone);
     assert!(with_writer.has_artifacts());
     let writer = with_writer.artifacts("writer").unwrap();
     writer.write("nested/report.json", br#"{"ok":1}"#).unwrap();

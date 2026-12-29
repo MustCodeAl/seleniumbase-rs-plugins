@@ -20,6 +20,7 @@ crawler = ["dep:seleniumbase-rs-plugin-crawler"]
 browser = ["dep:seleniumbase-rs-plugin-browser"]
 json-capture = ["dep:seleniumbase-rs-plugin-json-capture"]
 proxy-health = ["dep:seleniumbase-rs-plugin-proxy-health"]
+renderer = ["dep:seleniumbase-rs-plugin-renderer"]
 response-cache = ["dep:seleniumbase-rs-plugin-response-cache"]
 
 [dependencies]
@@ -32,7 +33,11 @@ seleniumbase-rs-plugin-crawler = { workspace = true, optional = true }
 seleniumbase-rs-plugin-browser = { workspace = true, optional = true }
 seleniumbase-rs-plugin-json-capture = { workspace = true, optional = true }
 seleniumbase-rs-plugin-proxy-health = { workspace = true, optional = true }
+seleniumbase-rs-plugin-renderer = { workspace = true, optional = true }
 seleniumbase-rs-plugin-response-cache = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[lints]
+workspace = true

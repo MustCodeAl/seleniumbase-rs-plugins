@@ -30,13 +30,14 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    Configurable, Engine, LaunchSettings, Metadata, NavOutcome, NetworkInterest, Package,
-    PageHandle, Plugin, PluginError, ProfileView, RequestFilter, Requirements, ResponseView,
-    Result, TestInfo, TestOutcome, TestVerdict, WebRtcPolicy, async_trait,
+    BrowserFamily, Configurable, Engine, LaunchSettings, Metadata, NavOutcome, NetworkInterest,
+    Package, PageHandle, Plugin, PluginError, ProfileView, RequestFilter, Requirements,
+    ResponseView, Result, TestInfo, TestOutcome, TestVerdict, async_trait, try_join_all,
+    url_origin,
 };
 #[cfg(feature = "tor")]
 use seleniumbase_rs_plugin::{ContextHandle, ContextId, ContextSettings};
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub use config::{Level, ShieldConfig, WebRtcMode};
 pub use toggle::{IntoToggle, Toggle};
@@ -122,7 +123,7 @@ impl Shield {
     /// `https` URL, lower case, without credentials, path, query, fragment or
     /// default port.
     pub fn remember_origin(&self, url: &str) {
-        let Some(origin) = origin_of(url) else {
+        let Some(origin) = url_origin(url) else {
             return;
         };
         let mut seen = seleniumbase_rs_plugin::lock_unpoisoned(&self.seen);
@@ -171,67 +172,6 @@ impl Shield {
             })
             .collect()
     }
-
-    /// The preferences for these options.
-    fn prefs(&self) -> Vec<(&'static str, Value)> {
-        let mut prefs = vec![
-            ("net.network_prediction_options", json!(2)),
-            ("search.suggest_enabled", json!(false)),
-            ("alternate_error_pages.enabled", json!(false)),
-            ("spellcheck.use_spelling_service", json!(false)),
-            ("privacy_sandbox.m1.topics_enabled", json!(false)),
-            ("privacy_sandbox.m1.fledge_enabled", json!(false)),
-            ("privacy_sandbox.m1.ad_measurement_enabled", json!(false)),
-        ];
-        if self.config.block_third_party_cookies {
-            prefs.push(("profile.cookie_controls_mode", json!(1)));
-        }
-        if !self.config.safe_browsing {
-            prefs.push(("safebrowsing.enabled", json!(false)));
-        }
-        prefs
-    }
-}
-
-/// Appends the items of `new` that `list` does not have yet.
-fn extend_unique(list: &mut Vec<String>, new: impl IntoIterator<Item = String>) {
-    for item in new {
-        if !list.contains(&item) {
-            list.push(item);
-        }
-    }
-}
-
-/// `scheme://host[:port]` of an `http` or `https` URL, lower case, without
-/// credentials; `None` for anything else.
-fn origin_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let valid = !host.is_empty()
-        && !host.starts_with(':')
-        && host.bytes().all(|b| b.is_ascii_graphic())
-        && !host.contains(['\\', '<', '>', '"', '`', '{', '}', '|', '^']);
-    if !valid {
-        return None;
-    }
-    let mut host = host.to_ascii_lowercase();
-    if let Some(colon) = host.rfind(':').filter(|i| !host[*i..].contains(']')) {
-        let default = if scheme == "https" { "443" } else { "80" };
-        let port = &host[colon + 1..];
-        if port.is_empty() || port == default {
-            host.truncate(colon);
-        } else if !port.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-    }
-    Some(format!("{scheme}://{host}"))
 }
 
 #[async_trait]
@@ -257,7 +197,7 @@ impl Plugin for Shield {
         if self.tor.is_some() {
             return Requirements::CHROMIUM_ONLY | Requirements::LAUNCH_ONLY;
         }
-        Requirements::CHROMIUM_ONLY
+        Requirements::empty()
     }
 
     /// A pooled browser gets its own origin list and Tor forwarders.
@@ -294,37 +234,22 @@ impl Plugin for Shield {
         }
 
         if self.config.sweep_stale_profiles {
-            tokio::task::spawn_blocking(profile_sweep::sweep_default_temp_dir)
-                .await
-                .map_err(|error| PluginError::with_source("shield: profile sweep", error))?;
+            profile_sweep::spawn_default_temp_dir_sweep_once();
         }
 
-        extend_unique(
-            &mut launch.args,
-            telemetry::SWITCHES.iter().map(|s| (*s).to_owned()),
-        );
-        extend_unique(
-            &mut launch.disable_features,
-            telemetry::FEATURES.iter().map(|s| (*s).to_owned()),
-        );
-        for (key, value) in self.prefs() {
-            launch.prefs.insert(key.to_owned(), value);
-        }
-        if self.config.webrtc != WebRtcMode::Off {
-            launch.webrtc_policy = Some(WebRtcPolicy::DisableNonProxiedUdp);
-        }
-        if self.config.level == Level::Strict {
-            extend_unique(
-                &mut launch.host_resolver_rules,
-                telemetry::BROWSER_HOSTS
-                    .iter()
-                    .map(|host| telemetry::resolver_rule(host)),
-            );
+        match launch.family() {
+            BrowserFamily::Chromium => telemetry::apply_chromium_launch(&self.config, launch),
+            BrowserFamily::Firefox => telemetry::apply_firefox_launch(&self.config, launch),
+            // Safari (`safaridriver`) refuses custom launch args/prefs; packages() still apply.
+            _ => {}
         }
         Ok(())
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
+        if page.engine() != Engine::Cdp {
+            return Ok(());
+        }
         let patterns = self.page_patterns();
         if patterns.is_empty() {
             return Ok(());
@@ -365,14 +290,15 @@ impl Plugin for Shield {
         let origins = self.take_origins();
         if let Some(page) = page {
             if page.engine() == Engine::Cdp {
-                page.send("Network.clearBrowserCookies", json!({})).await?;
+                let mut calls = Vec::with_capacity(origins.len().saturating_add(1));
+                calls.push(page.send("Network.clearBrowserCookies", json!({})));
                 for origin in origins {
-                    page.send(
+                    calls.push(page.send(
                         "Storage.clearDataForOrigin",
                         json!({ "origin": origin, "storageTypes": "all" }),
-                    )
-                    .await?;
+                    ));
                 }
+                try_join_all(calls).await?;
             } else {
                 page.evaluate(
                     "(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (_) {} })()",

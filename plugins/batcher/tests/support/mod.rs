@@ -23,9 +23,9 @@ use seleniumbase_rs_plugin_testing::{ManualTimer, RecordingBrowser, VecSink, blo
 use serde_json::{Value, json};
 
 /// Gives the other futures a turn: pending once, then ready.
-pub struct YieldNow(bool);
+pub(crate) struct YieldNow(bool);
 
-pub fn yield_now() -> YieldNow {
+pub(crate) fn yield_now() -> YieldNow {
     YieldNow(false)
 }
 
@@ -45,7 +45,7 @@ impl Future for YieldNow {
 
 /// What a [`Worker`] does with a job.
 #[derive(Clone, Copy, Debug)]
-pub enum Mode {
+pub(crate) enum Mode {
     /// Answers `{"echo": job}`.
     Echo,
     /// Fails with a browser error for the first `n` tries of a job, then
@@ -67,7 +67,7 @@ pub enum Mode {
 
 /// A plugin with a job runner. A job is `{"n": id, "yields": k}`: the runner
 /// gives the other jobs `k` turns before it acts.
-pub struct Worker {
+pub(crate) struct Worker {
     name: &'static str,
     mode: Mode,
     tries: Mutex<HashMap<u64, usize>>,
@@ -75,7 +75,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(name: &'static str, mode: Mode) -> Arc<Self> {
+    pub(crate) fn new(name: &'static str, mode: Mode) -> Arc<Self> {
         Arc::new(Self {
             name,
             mode,
@@ -85,12 +85,12 @@ impl Worker {
     }
 
     /// How often the runner was called.
-    pub fn total(&self) -> usize {
+    pub(crate) fn total(&self) -> usize {
         self.total.load(Ordering::SeqCst)
     }
 
     /// How often the runner was called for the job `job_index`.
-    pub fn tries_of(&self, job_index: u64) -> usize {
+    pub(crate) fn tries_of(&self, job_index: u64) -> usize {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.tries)
             .get(&job_index)
             .copied()
@@ -129,13 +129,12 @@ impl JobRunner for Worker {
             yield_now().await;
         }
         match self.mode {
-            Mode::Echo => Ok(json!({ "echo": job })),
             Mode::FailTimes(failures) if tries <= failures => Err(PluginError::other(format!(
                 "net::ERR_CONNECTION_RESET (try {tries})"
             ))),
             Mode::FailTimes(_) => Ok(json!({ "echo": job, "tries": tries })),
             Mode::FailOdd if job_index % 2 == 1 => Err(PluginError::other("net::ERR_FAILED")),
-            Mode::FailOdd => Ok(json!({ "echo": job })),
+            Mode::Echo | Mode::FailOdd => Ok(json!({ "echo": job })),
             Mode::Cancelled => Err(PluginError::NavigationCancelled {
                 plugin: "policy".into(),
                 url: "https://a.test/".into(),
@@ -159,11 +158,11 @@ impl JobRunner for Worker {
 }
 
 /// A plugin without a job runner.
-pub struct Plain;
+pub(crate) struct Plain;
 
 #[async_trait]
 impl Plugin for Plain {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "plain"
     }
 
@@ -173,74 +172,90 @@ impl Plugin for Plain {
 }
 
 /// The batcher built from `options`.
-pub fn batcher(options: Value) -> Batcher {
-    Batcher::configure(&options).unwrap()
+pub(crate) fn batcher(options: &Value) -> Batcher {
+    Batcher::configure(options).expect("configure test batcher")
 }
 
 /// A strict set with the batcher and the workers.
-pub fn set_with(options: Value, workers: &[&Arc<Worker>]) -> PluginSet {
-    let mut set = PluginSet::strict().with(batcher(options)).unwrap();
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values across call sites"
+)]
+pub(crate) fn set_with(options: Value, workers: &[&Arc<Worker>]) -> PluginSet {
+    let mut set = PluginSet::strict()
+        .with(batcher(&options))
+        .expect("register batcher");
     for worker in workers {
-        set = set
-            .with_shared(Arc::clone(*worker) as Arc<dyn Plugin>)
-            .unwrap();
+        let worker_clone = Arc::clone(*worker);
+        let plugin: Arc<dyn Plugin> = worker_clone;
+        set = set.with_shared(plugin).expect("register worker plugin");
     }
     set
 }
 
 /// `count` jobs `{"n": i, "yields": yields, "url": ...}`.
-pub fn jobs(count: u64, yields: u64) -> Value {
+pub(crate) fn jobs(count: u64, yields: u64) -> Value {
     json!({ "jobs": (0..count)
         .map(|n| json!({ "n": n, "yields": yields, "url": format!("https://a.test/{n}") }))
         .collect::<Vec<_>>() })
 }
 
 /// The `index` of each line, in the order they were written.
-pub fn indexes(lines: &[Value]) -> Vec<u64> {
+pub(crate) fn indexes(lines: &[Value]) -> Vec<u64> {
     lines
         .iter()
-        .map(|line| line["index"].as_u64().unwrap())
+        .map(|line| line["index"].as_u64().expect("numeric job index"))
         .collect()
 }
 
 /// A fake browser that counts contexts and tabs, a sink, and a clock that
 /// moves when a test says so.
-pub struct Rig {
-    pub browser: RecordingBrowser,
-    pub sink: VecSink,
-    pub timer: Arc<ManualTimer>,
-    pub clock: Clock,
+pub(crate) struct Rig {
+    pub(crate) browser: RecordingBrowser,
+    pub(crate) sink: VecSink,
+    pub(crate) timer: Arc<ManualTimer>,
+    pub(crate) clock: Clock,
 }
 
 impl Rig {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_browser(RecordingBrowser::builder().contexts().build())
     }
 
-    pub fn with_browser(browser: RecordingBrowser) -> Self {
+    pub(crate) fn with_browser(browser: RecordingBrowser) -> Self {
         let timer = Arc::new(ManualTimer::new());
+        let timer_clone = Arc::clone(&timer);
         Self {
             browser,
             sink: VecSink::new(),
-            clock: Clock::new(timer.clone()),
+            clock: Clock::new(timer_clone),
             timer,
         }
     }
 
     /// Runs the batcher's task to the end. The fakes never wait, so no time
     /// has to pass.
-    pub fn run(&self, set: &PluginSet, input: &Value) -> Result<Value> {
+    pub(crate) fn run(&self, set: &PluginSet, input: &Value) -> Result<Value> {
         self.run_with(set, input, &self.sink)
     }
 
-    pub fn run_with(&self, set: &PluginSet, input: &Value, sink: &dyn Sink) -> Result<Value> {
+    pub(crate) fn run_with(
+        &self,
+        set: &PluginSet,
+        input: &Value,
+        sink: &dyn Sink,
+    ) -> Result<Value> {
         let cx = TaskContext::new(&self.browser, input, sink, set, &self.clock, &NoPrompt);
-        block_on(set.task("batcher").unwrap().run(&cx))
+        block_on(
+            set.task("batcher")
+                .expect("batcher task registered")
+                .run(&cx),
+        )
     }
 }
 
 /// Polls `future` once with a waker that does nothing.
-pub fn poll_once<F: Future + ?Sized>(future: &mut Pin<&mut F>) -> Poll<F::Output> {
+pub(crate) fn poll_once<F: Future + ?Sized>(future: &mut Pin<&mut F>) -> Poll<F::Output> {
     future
         .as_mut()
         .poll(&mut Context::from_waker(std::task::Waker::noop()))

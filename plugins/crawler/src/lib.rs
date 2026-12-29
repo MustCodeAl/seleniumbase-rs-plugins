@@ -98,6 +98,7 @@
 
 mod config;
 mod crawl;
+mod crawlee;
 pub mod graph;
 mod nav;
 mod report;
@@ -106,15 +107,31 @@ mod state;
 mod url;
 pub mod warc;
 
+pub use crawlee::{autoscaled, proxy, request, router, session_pool, statistics, storages};
+
+pub use autoscaled::{AcquireDecision, AutoscaledPool, ConcurrencySettings, TaskOutcome};
 pub use config::{
     CrawlerConfig, Expect, MAX_DELAY_MS, MAX_DEPTH_LIMIT, MAX_LINKS_LIMIT, MAX_LIST,
     MAX_PAGES_LIMIT, Scope,
 };
-pub use crawl::{Crawler, MAX_EDGES, MAX_QUEUE};
+pub use crawl::{Crawler, MAX_EDGES, MAX_QUEUE, page_snapshot_script};
 pub use graph::{
     LinkGraphDiff, LinkGraphStore, LinkPageRecord, LinkStatusChange, MAX_GRAPH_BYTES,
     PageRankMetric,
 };
+pub use proxy::{ProxyConfiguration, ProxyInfo, ProxyTier, redact_proxy_url};
 pub use report::{Broken, JsError, MAX_JS_ERRORS, Report};
+pub use request::{CrawlRequest, DEFAULT_MAX_RETRIES, EnqueueFilter, EnqueueStrategy};
+pub use router::{CrawlContext, CrawlRouter, RouteHandler, RouteOutcome};
+pub use session_pool::{
+    CrawlSession, DEFAULT_BLOCKED_STATUS_CODES, DEFAULT_ERROR_SCORE_DECREMENT,
+    DEFAULT_MAX_ERROR_SCORE, DEFAULT_MAX_POOL_SIZE, DEFAULT_MAX_USAGE_COUNT, SessionPool,
+    SessionPoolConfig, SessionState,
+};
 pub use sitemap::parse_sitemap_urls;
+pub use statistics::{CrawlStatistics, CrawlStatisticsSnapshot};
+pub use storages::{
+    Dataset, EnqueueReport, KeyValueStore, MAX_STORAGE_BYTES, QueueOrder, ReclaimOutcome,
+    RequestQueue, StorageError,
+};
 pub use warc::{WarcRecordType, WarcWriter};

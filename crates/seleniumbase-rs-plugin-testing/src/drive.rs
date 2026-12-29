@@ -13,6 +13,10 @@ use crate::runtime::block_on;
 /// Asks `set` what happens to `request`, as the host does for a request it
 /// paused: see [`PluginSet::on_request`].
 #[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "ergonomic test helper accepting temporary RequestView values directly"
+)]
 pub fn drive_request(set: &PluginSet, request: RequestView) -> RequestDecision {
     block_on(set.on_request(&request))
 }
@@ -20,6 +24,10 @@ pub fn drive_request(set: &PluginSet, request: RequestView) -> RequestDecision {
 /// Gives `response` to `set`, as the host does: see [`PluginSet::on_response`].
 /// Returns the errors the plugins' hooks gave.
 #[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "ergonomic test helper accepting temporary ResponseView values directly"
+)]
 pub fn drive_response(set: &PluginSet, response: ResponseView<'_>) -> Vec<PluginError> {
     block_on(set.on_response(&response))
 }

@@ -184,6 +184,10 @@ fn ptk_catalog_parses_object_root_modules_json() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end PTK import, export, and SARIF 2.1.0 compliance verification"
+)]
 fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
     let findings = vec![
         Finding::new(
@@ -320,7 +324,12 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
     assert_eq!(rules.len(), 2);
     assert_eq!(results.len(), 2);
     for result in results {
-        let idx = result["ruleIndex"].as_u64().unwrap() as usize;
+        let idx = usize::try_from(
+            result["ruleIndex"]
+                .as_u64()
+                .expect("SARIF result ruleIndex"),
+        )
+        .expect("ruleIndex fits in usize");
         assert_eq!(rules[idx]["id"], result["ruleId"]);
         assert!(matches!(
             result["level"].as_str(),

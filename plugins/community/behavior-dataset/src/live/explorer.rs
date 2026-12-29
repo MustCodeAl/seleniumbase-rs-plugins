@@ -21,7 +21,10 @@ use crate::scenario::{PointerAction, ScenarioKind, ScenarioOutput};
 use super::discovery::DISCOVER_SITE_ELEMENTS_JS;
 use super::discovery::parse_page_discovery;
 #[cfg(feature = "plugin")]
-use super::dispatch::{dispatch_pointer_approach, dispatch_scroll_burst, dispatch_typing_sequence};
+use super::dispatch::{
+    DispatchContext, LiveDispatchMode, dispatch_pointer_approach, dispatch_scroll_burst,
+    dispatch_typing_sequence,
+};
 use super::types::DiscoveredElement;
 #[cfg(feature = "plugin")]
 use super::types::{
@@ -106,135 +109,19 @@ impl SiteExplorer {
     #[cfg(feature = "plugin")]
     pub async fn explore_page(&self, page: &dyn PageHandle) -> PluginResult<SiteExplorationReport> {
         let seed = self.config.base_seed;
-        let persona_kind = if self.config.personas.is_empty() {
-            let idx = usize::try_from(seed % (PersonaKind::ALL.len() as u64)).unwrap_or(0);
-            PersonaKind::ALL[idx]
-        } else {
-            let idx = usize::try_from(seed % (self.config.personas.len() as u64)).unwrap_or(0);
-            self.config.personas[idx]
-        };
-
+        let persona_kind = pick_persona_kind(&self.config.personas, seed);
         let profile = PersonaProfile::sample(persona_kind, seed);
         let humanizer = profile
             .humanizer()
             .map_err(|err| PluginError::config_source("behavior-dataset", err))?;
 
-        let mut session = ExplorationSession {
-            config: &self.config,
-            profile,
-            humanizer,
-            rng: Rng::new(seed ^ EXPLORER_RNG_XOR_SALT),
-            max_steps: self.config.max_steps.max(1),
-            max_pages: self.config.max_pages.max(1),
-            timeline: TimelineBuilder::new(),
-            target_widths: Vec::new(),
-            expected_texts: Vec::new(),
-            visited_urls: Vec::new(),
-            visits: Vec::new(),
-            steps: Vec::new(),
-            action_path: Vec::new(),
-            target_selectors: Vec::new(),
-            cdp_supported: page.engine() == Engine::Cdp,
-            cdp_input_dispatched: false,
-            anchored: false,
-        };
-
+        let mut session = ExplorationSession::new(&self.config, profile, humanizer, seed, page);
         let initial_url = resolve_page_url(page, self.config.url.as_deref()).await;
         let start_origin = url_origin(&initial_url);
 
-        for _page_idx in 0..session.max_pages {
-            if session.steps.len() >= session.max_steps {
-                break;
-            }
+        session.explore_pages(page, start_origin.as_deref()).await?;
 
-            let current_hint =
-                resolve_page_url(page, session.visited_urls.last().map(String::as_str)).await;
-            let eval_expr = discovery_expression(&current_hint);
-            let raw_dom = page.evaluate(&eval_expr).await?;
-            let discovery = parse_page_discovery(&current_hint, &raw_dom);
-            let page_url = discovery.url.clone();
-
-            if !session.visited_urls.iter().any(|url| url == &page_url) {
-                session.visited_urls.push(page_url.clone());
-            }
-
-            if !session.anchored {
-                let start_pt = session
-                    .humanizer
-                    .resting_point(discovery.viewport_width, discovery.viewport_height);
-                session.timeline.anchor_at(start_pt);
-                session.anchored = true;
-            }
-
-            let mut page_actions = 0usize;
-            page_actions += session.perform_reading_pause(&discovery, &page_url);
-            page_actions += session
-                .perform_hover_inspection(page, &discovery, &page_url)
-                .await?;
-            page_actions += session
-                .perform_text_input(page, &discovery, &page_url)
-                .await?;
-            page_actions += session
-                .perform_scroll_burst(page, &discovery, &page_url)
-                .await?;
-            page_actions += session
-                .perform_button_click(page, &discovery, &page_url)
-                .await?;
-            let navigated_next = session
-                .perform_link_navigation(page, &discovery, &page_url, start_origin.as_deref())
-                .await?;
-            if navigated_next.is_some() {
-                page_actions += 1;
-            }
-
-            session.visits.push(SiteVisitSummary {
-                url: page_url,
-                title: discovery.title,
-                viewport_width: discovery.viewport_width,
-                viewport_height: discovery.viewport_height,
-                scroll_height: discovery.scroll_height,
-                discovered_elements: discovery.elements.len(),
-                actions_taken: page_actions,
-            });
-
-            if navigated_next.is_none() {
-                break;
-            }
-        }
-
-        let start_url = session.visited_urls.first().cloned().unwrap_or(initial_url);
-        let scenario = infer_journey_scenario(&session.steps);
-        let total_duration_ms = session.timeline.timestamp_ms();
-        let output = ScenarioOutput {
-            events: session.timeline.finish(),
-            stroke_target_widths: session.target_widths,
-            expected_texts: session.expected_texts,
-            total_duration_ms,
-        };
-
-        let sample = build_live_sample(
-            format!("live_{seed:08x}_human"),
-            session.profile,
-            scenario,
-            seed,
-            output,
-            Some(start_url.clone()),
-            session.action_path.clone(),
-            session.target_selectors.clone(),
-        );
-
-        Ok(SiteExplorationReport {
-            seed,
-            persona: persona_kind,
-            start_url,
-            visited_urls: session.visited_urls,
-            visits: session.visits,
-            steps: session.steps,
-            action_path: session.action_path,
-            target_selectors: session.target_selectors,
-            cdp_input_dispatched: session.cdp_input_dispatched,
-            sample,
-        })
+        Ok(session.into_report(seed, persona_kind, initial_url))
     }
 }
 
@@ -260,7 +147,148 @@ struct ExplorationSession<'a> {
 }
 
 #[cfg(feature = "plugin")]
-impl ExplorationSession<'_> {
+impl<'a> ExplorationSession<'a> {
+    fn new(
+        config: &'a DatasetConfig,
+        profile: PersonaProfile,
+        humanizer: seleniumbase_rs::sb_cdp::human::Humanizer,
+        seed: u64,
+        page: &dyn PageHandle,
+    ) -> Self {
+        Self {
+            config,
+            profile,
+            humanizer,
+            rng: Rng::new(seed ^ EXPLORER_RNG_XOR_SALT),
+            max_steps: config.max_steps.max(1),
+            max_pages: config.max_pages.max(1),
+            timeline: TimelineBuilder::new(),
+            target_widths: Vec::new(),
+            expected_texts: Vec::new(),
+            visited_urls: Vec::new(),
+            visits: Vec::new(),
+            steps: Vec::new(),
+            action_path: Vec::new(),
+            target_selectors: Vec::new(),
+            cdp_supported: page.engine() == Engine::Cdp,
+            cdp_input_dispatched: false,
+            anchored: false,
+        }
+    }
+
+    async fn explore_pages(
+        &mut self,
+        page: &dyn PageHandle,
+        start_origin: Option<&str>,
+    ) -> PluginResult<()> {
+        for _page_idx in 0..self.max_pages {
+            if self.steps.len() >= self.max_steps {
+                break;
+            }
+            if !self.explore_single_page(page, start_origin).await? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn explore_single_page(
+        &mut self,
+        page: &dyn PageHandle,
+        start_origin: Option<&str>,
+    ) -> PluginResult<bool> {
+        let current_hint =
+            resolve_page_url(page, self.visited_urls.last().map(String::as_str)).await;
+        let eval_expr = discovery_expression(&current_hint);
+        let raw_dom = page.evaluate(&eval_expr).await?;
+        let discovery = parse_page_discovery(&current_hint, &raw_dom);
+        let page_url = discovery.url.clone();
+
+        if !self.visited_urls.iter().any(|url| url == &page_url) {
+            self.visited_urls.push(page_url.clone());
+        }
+
+        if !self.anchored {
+            let start_pt = self
+                .humanizer
+                .resting_point(discovery.viewport_width, discovery.viewport_height);
+            self.timeline.anchor_at(start_pt);
+            self.anchored = true;
+        }
+
+        let mut page_actions = 0usize;
+        page_actions += self.perform_reading_pause(&discovery, &page_url);
+        page_actions += self
+            .perform_hover_inspection(page, &discovery, &page_url)
+            .await?;
+        page_actions += self.perform_text_input(page, &discovery, &page_url).await?;
+        page_actions += self
+            .perform_scroll_burst(page, &discovery, &page_url)
+            .await?;
+        page_actions += self
+            .perform_button_click(page, &discovery, &page_url)
+            .await?;
+        let navigated_next = self
+            .perform_link_navigation(page, &discovery, &page_url, start_origin)
+            .await?;
+        if navigated_next.is_some() {
+            page_actions += 1;
+        }
+
+        self.visits.push(SiteVisitSummary {
+            url: page_url,
+            title: discovery.title,
+            viewport_width: discovery.viewport_width,
+            viewport_height: discovery.viewport_height,
+            scroll_height: discovery.scroll_height,
+            discovered_elements: discovery.elements.len(),
+            actions_taken: page_actions,
+        });
+
+        Ok(navigated_next.is_some())
+    }
+
+    fn into_report(
+        self,
+        seed: u64,
+        persona_kind: PersonaKind,
+        initial_url: String,
+    ) -> SiteExplorationReport {
+        let start_url = self.visited_urls.first().cloned().unwrap_or(initial_url);
+        let scenario = infer_journey_scenario(&self.steps);
+        let total_duration_ms = self.timeline.timestamp_ms();
+        let output = ScenarioOutput {
+            events: self.timeline.finish(),
+            stroke_target_widths: self.target_widths,
+            expected_texts: self.expected_texts,
+            total_duration_ms,
+        };
+
+        let sample = build_live_sample(
+            format!("live_{seed:08x}_human"),
+            self.profile,
+            scenario,
+            seed,
+            output,
+            Some(start_url.clone()),
+            self.action_path.clone(),
+            self.target_selectors.clone(),
+        );
+
+        SiteExplorationReport {
+            seed,
+            persona: persona_kind,
+            start_url,
+            visited_urls: self.visited_urls,
+            visits: self.visits,
+            steps: self.steps,
+            action_path: self.action_path,
+            target_selectors: self.target_selectors,
+            cdp_input_dispatched: self.cdp_input_dispatched,
+            sample,
+        }
+    }
+
     fn perform_reading_pause(&mut self, discovery: &ParsedPageDiscovery, page_url: &str) -> usize {
         if self.steps.len() >= self.max_steps {
             return 0;
@@ -274,7 +302,11 @@ impl ExplorationSession<'_> {
         };
 
         let (ev_before, t_before) = (self.timeline.event_count(), self.timeline.timestamp_ms());
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_precision_loss,
+            reason = "DOM word count is clamped to MAX_READING_WORDS (120) immediately after conversion"
+        )]
         let words = (readable.word_count.max(MIN_READING_WORDS) as f64).min(MAX_READING_WORDS);
         let wpm = self.profile.reading_wpm.max(MIN_READING_WPM);
         let dwell_ms = ((words / wpm)
@@ -320,17 +352,20 @@ impl ExplorationSession<'_> {
         };
 
         let (ev_before, t_before) = (self.timeline.event_count(), self.timeline.timestamp_ms());
-        let used_cdp = dispatch_pointer_approach(
+        let mut dispatch_ctx = DispatchContext {
             page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.rng,
-            &mut self.timeline,
+            humanizer: &mut self.humanizer,
+            profile: &self.profile,
+            rng: &mut self.rng,
+            timeline: &mut self.timeline,
+            mode: LiveDispatchMode::from_enabled(self.config.dispatch_live_inputs),
+            cdp_supported: &mut self.cdp_supported,
+        };
+        let used_cdp = dispatch_pointer_approach(
+            &mut dispatch_ctx,
             &mut self.target_widths,
             hover_el,
             PointerAction::HoverOnly,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
         )
         .await?;
         self.cdp_input_dispatched |= used_cdp;
@@ -373,34 +408,26 @@ impl ExplorationSession<'_> {
         };
 
         let (ev_before, t_before) = (self.timeline.event_count(), self.timeline.timestamp_ms());
-        let click_cdp = dispatch_pointer_approach(
+        let phrase = pick_typing_phrase(&self.config.typing_samples, &mut self.rng);
+        self.expected_texts.push(phrase.clone());
+        let mut dispatch_ctx = DispatchContext {
             page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.rng,
-            &mut self.timeline,
+            humanizer: &mut self.humanizer,
+            profile: &self.profile,
+            rng: &mut self.rng,
+            timeline: &mut self.timeline,
+            mode: LiveDispatchMode::from_enabled(self.config.dispatch_live_inputs),
+            cdp_supported: &mut self.cdp_supported,
+        };
+        let click_cdp = dispatch_pointer_approach(
+            &mut dispatch_ctx,
             &mut self.target_widths,
             input_el,
             PointerAction::Click,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
         )
         .await?;
-
-        let phrase = pick_typing_phrase(&self.config.typing_samples, &mut self.rng);
-        self.expected_texts.push(phrase.clone());
-        let type_cdp = dispatch_typing_sequence(
-            page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.rng,
-            &mut self.timeline,
-            &input_el.selector,
-            &phrase,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
-        )
-        .await?;
+        let type_cdp =
+            dispatch_typing_sequence(&mut dispatch_ctx, &input_el.selector, &phrase).await?;
         let used_cdp = click_cdp || type_cdp;
         self.cdp_input_dispatched |= used_cdp;
 
@@ -441,16 +468,16 @@ impl ExplorationSession<'_> {
             MIN_SCROLL_BURST_PX,
             max_scrollable.max(MIN_SCROLL_UPPER_BOUND_PX),
         );
-        let used_cdp = dispatch_scroll_burst(
+        let mut dispatch_ctx = DispatchContext {
             page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.timeline,
-            dy,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
-        )
-        .await?;
+            humanizer: &mut self.humanizer,
+            profile: &self.profile,
+            rng: &mut self.rng,
+            timeline: &mut self.timeline,
+            mode: LiveDispatchMode::from_enabled(self.config.dispatch_live_inputs),
+            cdp_supported: &mut self.cdp_supported,
+        };
+        let used_cdp = dispatch_scroll_burst(&mut dispatch_ctx, dy).await?;
         self.cdp_input_dispatched |= used_cdp;
 
         self.action_path.push(format!("scroll:{dy:.0}"));
@@ -489,17 +516,20 @@ impl ExplorationSession<'_> {
         };
 
         let (ev_before, t_before) = (self.timeline.event_count(), self.timeline.timestamp_ms());
-        let used_cdp = dispatch_pointer_approach(
+        let mut dispatch_ctx = DispatchContext {
             page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.rng,
-            &mut self.timeline,
+            humanizer: &mut self.humanizer,
+            profile: &self.profile,
+            rng: &mut self.rng,
+            timeline: &mut self.timeline,
+            mode: LiveDispatchMode::from_enabled(self.config.dispatch_live_inputs),
+            cdp_supported: &mut self.cdp_supported,
+        };
+        let used_cdp = dispatch_pointer_approach(
+            &mut dispatch_ctx,
             &mut self.target_widths,
             btn_el,
             PointerAction::Click,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
         )
         .await?;
         self.cdp_input_dispatched |= used_cdp;
@@ -561,17 +591,20 @@ impl ExplorationSession<'_> {
         };
 
         let (ev_before, t_before) = (self.timeline.event_count(), self.timeline.timestamp_ms());
-        let used_cdp = dispatch_pointer_approach(
+        let mut dispatch_ctx = DispatchContext {
             page,
-            &mut self.humanizer,
-            &self.profile,
-            &mut self.rng,
-            &mut self.timeline,
+            humanizer: &mut self.humanizer,
+            profile: &self.profile,
+            rng: &mut self.rng,
+            timeline: &mut self.timeline,
+            mode: LiveDispatchMode::from_enabled(self.config.dispatch_live_inputs),
+            cdp_supported: &mut self.cdp_supported,
+        };
+        let used_cdp = dispatch_pointer_approach(
+            &mut dispatch_ctx,
             &mut self.target_widths,
             link_el,
             PointerAction::Click,
-            self.config.dispatch_live_inputs,
-            &mut self.cdp_supported,
         )
         .await?;
         self.cdp_input_dispatched |= used_cdp;
@@ -620,6 +653,18 @@ fn discovery_expression(url_hint: &str) -> String {
 }
 
 #[cfg(feature = "plugin")]
+fn pick_persona_kind(personas: &[PersonaKind], seed: u64) -> PersonaKind {
+    let pool = if personas.is_empty() {
+        &PersonaKind::ALL[..]
+    } else {
+        personas
+    };
+    let len_u64 = u64::try_from(pool.len()).unwrap_or(1);
+    let idx = usize::try_from(seed % len_u64).unwrap_or(0);
+    pool[idx]
+}
+
+#[cfg(feature = "plugin")]
 fn pick_element<'a>(
     elements: &'a [DiscoveredElement],
     role: ElementRole,
@@ -629,10 +674,12 @@ fn pick_element<'a>(
     if matching.is_empty() {
         None
     } else {
-        #[allow(
+        #[expect(
+            clippy::as_conversions,
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
+            clippy::cast_precision_loss,
+            reason = "random index in [0, matching.len()) is non-negative and clamped to matching.len() - 1"
         )]
         let idx = (rng.range(0.0, matching.len() as f64) as usize).min(matching.len() - 1);
         Some(matching[idx])
@@ -649,10 +696,12 @@ fn pick_typing_phrase(samples: &[String], rng: &mut Rng) -> String {
     if non_empty.is_empty() {
         (*rng.pick(&DEFAULT_TYPING_SAMPLES)).to_owned()
     } else {
-        #[allow(
+        #[expect(
+            clippy::as_conversions,
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
+            clippy::cast_precision_loss,
+            reason = "random index in [0, non_empty.len()) is non-negative and clamped to non_empty.len() - 1"
         )]
         let idx = (rng.range(0.0, non_empty.len() as f64) as usize).min(non_empty.len() - 1);
         non_empty[idx].to_owned()

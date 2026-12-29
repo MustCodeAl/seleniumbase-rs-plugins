@@ -101,6 +101,8 @@ impl PtkFinding {
     /// Converts an internal [`Finding`] into a [`PtkFinding`].
     #[must_use]
     pub fn from_finding(finding: &Finding) -> Self {
+        const FULL_CONFIDENCE: u8 = 100;
+
         let engine = match finding.auditor {
             AuditorKind::Headers
             | AuditorKind::Cookies
@@ -110,11 +112,10 @@ impl PtkFinding {
             AuditorKind::Sca => PtkEngine::Sca,
             AuditorKind::Ptk => PtkEngine::Passive,
         };
-        const FULL_CONFIDENCE: u8 = 100;
         Self {
-            id: finding.rule_id.to_owned(),
+            id: finding.rule_id.clone(),
             engine,
-            name: finding.title.to_owned(),
+            name: finding.title.clone(),
             severity: finding.severity,
             effective_severity: finding.severity,
             owasp: Some(finding.category.code().to_owned()),
@@ -122,10 +123,10 @@ impl PtkFinding {
             wstg: finding.wstg.clone(),
             url: finding.location.clone(),
             evidence: finding.evidence.clone(),
-            description: (!finding.description.is_empty()).then(|| finding.description.to_owned()),
-            remediation: (!finding.remediation.is_empty()).then(|| finding.remediation.to_owned()),
+            description: (!finding.description.is_empty()).then(|| finding.description.clone()),
+            remediation: (!finding.remediation.is_empty()).then(|| finding.remediation.clone()),
             module_id: Some(format!("sbrs-owasp-{}", finding.auditor.as_str())),
-            rule_id: Some(finding.rule_id.to_owned()),
+            rule_id: Some(finding.rule_id.clone()),
             confidence: Some(FULL_CONFIDENCE),
         }
     }
@@ -140,8 +141,10 @@ impl PtkFinding {
             .unwrap_or(OwaspCategory::A05SecurityMisconfiguration);
         let auditor = match self.engine {
             PtkEngine::Sca => AuditorKind::Sca,
-            PtkEngine::IastPassive | PtkEngine::SastPassive => AuditorKind::Ptk,
-            PtkEngine::DastPassive | PtkEngine::Passive => AuditorKind::Ptk,
+            PtkEngine::IastPassive
+            | PtkEngine::SastPassive
+            | PtkEngine::DastPassive
+            | PtkEngine::Passive => AuditorKind::Ptk,
         };
         let mut out = Finding::new(
             self.rule_id.as_deref().unwrap_or(&self.id),

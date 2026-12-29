@@ -1,3 +1,5 @@
+//! Integration tests for `PluginSet` ordering, checks, and lifecycle hooks.
+
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
@@ -27,7 +29,9 @@ impl Probe {
 
     fn note(&self, hook: &str) {
         if let Some(log) = &self.log {
-            log.lock().unwrap().push(format!("{}:{hook}", self.name));
+            log.lock()
+                .expect("lock probe log")
+                .push(format!("{}:{hook}", self.name));
         }
     }
 
@@ -184,12 +188,12 @@ fn a_failing_hook_stops_the_launch_before_later_plugins_run() {
     let set = PluginSet::new()
         .with(Probe {
             fail: true,
-            log: Some(log.clone()),
+            log: Some(Arc::clone(&log)),
             ..Probe::named("proxy")
         })
         .unwrap()
         .with(Probe {
-            log: Some(log.clone()),
+            log: Some(Arc::clone(&log)),
             ..Probe::named("later")
         })
         .unwrap();
@@ -207,12 +211,12 @@ fn every_plugin_closes_even_when_one_fails() {
     let set = PluginSet::new()
         .with(Probe {
             fail: true,
-            log: Some(log.clone()),
+            log: Some(Arc::clone(&log)),
             ..Probe::named("a")
         })
         .unwrap()
         .with(Probe {
-            log: Some(log.clone()),
+            log: Some(Arc::clone(&log)),
             ..Probe::named("b")
         })
         .unwrap();

@@ -27,7 +27,7 @@ pub enum PtkEngine {
 }
 
 impl PtkEngine {
-    /// Canonical snake_case engine identifier.
+    /// Canonical `snake_case` engine identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -62,16 +62,13 @@ impl FromStr for PtkEngine {
 }
 
 pub(crate) fn string_array(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    value.and_then(Value::as_array).map_or_default(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// Optional passive match predicates extracted from a PTK `modules.json` rule entry.

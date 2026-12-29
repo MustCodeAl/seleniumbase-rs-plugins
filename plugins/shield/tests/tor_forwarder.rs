@@ -1,7 +1,7 @@
-#![cfg(feature = "tor")]
-//! The forwarder against a fake Tor SocksPort: what Tor is sent, that a name
+//! The forwarder against a fake Tor `SocksPort`: what Tor is sent, that a name
 //! reaches it unresolved, that the target is never dialled, and that bad
 //! input, load and shutdown are handled.
+#![cfg(feature = "tor")]
 
 mod tor_support;
 
@@ -26,10 +26,12 @@ async fn forwarder(upstream: std::net::SocketAddr) -> Forwarder {
 /// The RFC 1929 request for the token `bytes`: version 1, the marker user
 /// name, `sbrs-` and the token in hexadecimal.
 fn auth_for(bytes: [u8; 16]) -> Vec<u8> {
-    let password = format!(
-        "sbrs-{}",
-        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    );
+    use std::fmt::Write as _;
+
+    let mut password = String::from("sbrs-");
+    for byte in bytes {
+        let _ = write!(password, "{byte:02x}");
+    }
     let mut auth = vec![1, 9];
     auth.extend_from_slice(b"<torS0X>0");
     auth.push(u8::try_from(password.len()).expect("short"));
@@ -217,7 +219,10 @@ fn bind_and_udp_associate_get_reply_7_and_tor_is_not_asked() {
             );
             expect_closed(&mut client).await;
         }
-        assert!(upstream.seen().is_empty());
+        assert!(
+            upstream.seen().is_empty(),
+            "refused SOCKS commands must not reach upstream"
+        );
     });
 }
 
@@ -236,7 +241,10 @@ fn an_unknown_address_type_gets_reply_8() {
             [5, 8, 0, 1, 0, 0, 0, 0, 0, 0]
         );
         expect_closed(&mut client).await;
-        assert!(upstream.seen().is_empty());
+        assert!(
+            upstream.seen().is_empty(),
+            "unknown address type must not reach upstream"
+        );
     });
 }
 
@@ -249,7 +257,10 @@ fn only_no_authentication_is_accepted_from_the_browser() {
         client.write_all(&[5, 1, 2]).await.unwrap();
         assert_eq!(read_n(&mut client, 2).await, [5, 0xff]);
         expect_closed(&mut client).await;
-        assert!(upstream.seen().is_empty());
+        assert!(
+            upstream.seen().is_empty(),
+            "rejected auth greeting must not reach upstream"
+        );
     });
 }
 
@@ -276,9 +287,9 @@ fn bad_handshakes() -> Vec<Vec<u8>> {
         state
     };
     for round in 0..120u64 {
-        let length = usize::try_from(next() % 80).unwrap();
+        let length = usize::try_from(next() % 80).expect("mod 80 fits in usize");
         let mut bytes: Vec<u8> = (0..length)
-            .map(|_| u8::try_from(next() % 256).unwrap())
+            .map(|_| u8::try_from(next() % 256).expect("mod 256 fits in u8"))
             .collect();
         if round % 3 == 0 && bytes.len() > 8 {
             bytes[..3].copy_from_slice(&[5, 1, 0]);

@@ -10,12 +10,12 @@ keywords = ["seleniumbase-rs", "plugin", "langchain", "llm", "ai"]
 
 [dependencies]
 seleniumbase-rs = { workspace = true, features = ["webdriver"] }
-seleniumbase-rs-plugin-extractor = { path = "../../extractor" }
+seleniumbase-rs-plugin-extractor.workspace = true
 seleniumbase-rs-plugin = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tracing = "0.1"
+tracing.workspace = true
 
 [features]
 default = ["plugin"]
@@ -23,4 +23,7 @@ plugin = ["dep:seleniumbase-rs-plugin"]
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

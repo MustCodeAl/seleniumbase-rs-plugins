@@ -118,7 +118,6 @@
 //! ```
 
 mod capability;
-mod cert_trust;
 pub mod config;
 mod error;
 mod guard;
@@ -139,11 +138,9 @@ pub use capability::{
     Capability, CapabilitySet, Enforcement, HostScope, NetScope, ParseCapabilityError, PathScope,
     RawKind, Risk,
 };
-pub use cert_trust::{
-    CertTrustError, SPKI_SHA256_PIN_LEN, is_valid_spki_sha256_pin, merge_spki_pins,
-    spki_sha256_pin_from_cert_bytes, spki_sha256_pin_from_der, spki_sha256_pin_from_pem,
-    validate_spki_sha256_pin,
-};
+/// Pure-Rust X.509 certificate SPKI SHA-256 pin extraction and validation.
+pub use seleniumbase_rs_cert_trust as cert_trust;
+
 pub use config::{Configurable, Descriptor, PluginSpec, Registry};
 pub use error::{PluginError, Result};
 pub use guard::{Guarded, cdp_policy};
@@ -159,15 +156,22 @@ pub use launch::{
 pub use metadata::{Budgets, Category, Metadata, OptionSpec, OptionType, Phase, Seals};
 pub use network::{
     FulfilledResponse, NetRule, NetworkInterest, Outcome, ProtocolEvent, REDACTED, RequestDecision,
-    RequestFilter, RequestView, ResourceKind, ResponseView, RuleAction,
+    RequestFilter, RequestView, ResourceKind, ResponseView, RuleAction, glob_match,
+};
+pub use seleniumbase_rs_cert_trust::{
+    CertTrustError, SPKI_SHA256_PIN_LEN, is_valid_spki_sha256_pin, merge_spki_pins,
+    spki_sha256_pin_from_cert_bytes, spki_sha256_pin_from_der, spki_sha256_pin_from_pem,
+    spki_sha256_pins_from_bytes, spki_sha256_pins_from_pem, validate_spki_sha256_pin,
 };
 pub use set::{
-    ArtifactWriter, AuditRow, DirArtifactWriter, JobRunner, MAX_REDIRECTS, MemoryArtifactWriter,
-    NavDecision, NavOrigin, NavOutcome, Navigation, NoPrompt, NullSink, Plugin, PluginSet,
-    PluginSetBuilder, Prompt, Sink, Task, TaskContext, TestInfo, TestOutcome, TestVerdict,
-    validate_artifact_path,
+    ArtifactWriter, AuditRow, DirArtifactWriter, HttpScheme, JobRunner, MAX_REDIRECTS,
+    MemoryArtifactWriter, NavDecision, NavOrigin, NavOutcome, Navigation, NoPrompt, NullSink,
+    OriginError, Plugin, PluginSet, PluginSetBuilder, Prompt, Sink, Task, TaskContext, TestInfo,
+    TestOutcome, TestVerdict, format_http_origin, http_origin, url_origin, validate_artifact_path,
 };
-pub use timer::{Clock, Timer};
+#[cfg(not(target_arch = "wasm32"))]
+pub use set::{PrivateFilePolicy, write_atomic_private};
+pub use timer::{Clock, Timer, try_join_all};
 
 /// Acquires a [`std::sync::Mutex`] guard, recovering cleanly if another task panicked while
 /// holding the lock.

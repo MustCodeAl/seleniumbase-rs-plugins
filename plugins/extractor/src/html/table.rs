@@ -7,22 +7,43 @@ use std::sync::LazyLock;
 
 use crate::error::ExtractError;
 
-static TABLE_SEL: LazyLock<ScraperSelector> =
-    LazyLock::new(|| ScraperSelector::parse("table").expect("valid table selector"));
-static TH_SEL: LazyLock<ScraperSelector> =
-    LazyLock::new(|| ScraperSelector::parse("th").expect("valid th selector"));
-static TR_SEL: LazyLock<ScraperSelector> =
-    LazyLock::new(|| ScraperSelector::parse("tr").expect("valid tr selector"));
-static TD_SEL: LazyLock<ScraperSelector> =
-    LazyLock::new(|| ScraperSelector::parse("td").expect("valid td selector"));
+use super::element_text;
 
-#[inline]
-fn element_text(element: &scraper::ElementRef) -> String {
-    let mut text = String::new();
-    for chunk in element.text() {
-        text.push_str(chunk);
-    }
-    text.trim().to_string()
+static TABLE_SEL: LazyLock<Option<ScraperSelector>> =
+    LazyLock::new(|| ScraperSelector::parse("table").ok());
+
+fn contains_table_tag(html: &str) -> bool {
+    html.as_bytes()
+        .windows(6)
+        .any(|window| window.eq_ignore_ascii_case(b"<table"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CellKind {
+    Header,
+    Data,
+}
+
+fn direct_rows(container: scraper::ElementRef<'_>) -> Vec<scraper::ElementRef<'_>> {
+    container
+        .child_elements()
+        .filter(|child| child.value().name().eq_ignore_ascii_case("tr"))
+        .collect()
+}
+
+fn direct_cells(row: scraper::ElementRef<'_>) -> Vec<(CellKind, String)> {
+    row.child_elements()
+        .filter_map(|child| {
+            let name = child.value().name();
+            if name.eq_ignore_ascii_case("th") {
+                Some((CellKind::Header, element_text(&child)))
+            } else if name.eq_ignore_ascii_case("td") {
+                Some((CellKind::Data, element_text(&child)))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// Structured HTML table data.
@@ -54,13 +75,14 @@ fn element_text(element: &scraper::ElementRef) -> String {
 ///     </table>
 /// "#;
 ///
-/// let table = TableData::from_html(html).unwrap();
+/// let table = TableData::from_html(html)?;
 /// assert_eq!(table.headers(), &["host", "status", "latency_ms"]);
 /// assert_eq!(table.rows().len(), 2);
 ///
-/// let records: Vec<ServerStatus> = table.to_records().unwrap();
+/// let records: Vec<ServerStatus> = table.to_records()?;
 /// assert_eq!(records[0].host, "node-1");
 /// assert_eq!(records[1].status, "offline");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TableData {
@@ -87,6 +109,12 @@ impl TableData {
         &self.rows
     }
 
+    /// Consumes this table and returns `(headers, rows)` without cloning.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<String>, Vec<Vec<String>>) {
+        (self.headers, self.rows)
+    }
+
     /// Number of rows in the table.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -99,38 +127,91 @@ impl TableData {
         self.rows.is_empty()
     }
 
-    /// Parses a `TableData` from an HTML fragment containing a `<table>`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ExtractError::InvalidInput`] if no `<table>` element is present.
-    pub fn from_html(html_text: &str) -> Result<Self, ExtractError> {
-        let fragment = Html::parse_fragment(html_text);
-
-        let Some(table_elem) = fragment.select(&TABLE_SEL).next() else {
-            return Err(ExtractError::InvalidInput(
-                "no <table> element found in provided HTML".to_string(),
-            ));
-        };
-
-        let mut headers = Vec::new();
-        let mut rows = Vec::new();
-
-        for th in table_elem.select(&TH_SEL) {
-            headers.push(element_text(&th));
+    fn from_element(table_elem: scraper::ElementRef<'_>) -> Self {
+        let mut thead_rows = Vec::new();
+        let mut body_rows = Vec::new();
+        for child in table_elem.child_elements() {
+            let tag = child.value().name();
+            if tag.eq_ignore_ascii_case("thead") {
+                thead_rows.extend(direct_rows(child));
+            } else if tag.eq_ignore_ascii_case("tbody") || tag.eq_ignore_ascii_case("tfoot") {
+                body_rows.extend(direct_rows(child));
+            } else if tag.eq_ignore_ascii_case("tr") {
+                body_rows.push(child);
+            }
         }
 
-        for tr in table_elem.select(&TR_SEL) {
-            let mut row = Vec::new();
-            for td in tr.select(&TD_SEL) {
-                row.push(element_text(&td));
+        let mut headers = Vec::new();
+        let mut data_rows_start = 0;
+        if let Some(header_row) = thead_rows
+            .into_iter()
+            .map(direct_cells)
+            .find(|cells| !cells.is_empty())
+        {
+            headers = header_row.into_iter().map(|(_, text)| text).collect();
+        } else if let Some(first) = body_rows.first() {
+            let first_cells = direct_cells(*first);
+            if !first_cells.is_empty()
+                && first_cells
+                    .iter()
+                    .all(|(kind, _)| *kind == CellKind::Header)
+            {
+                headers = first_cells.into_iter().map(|(_, text)| text).collect();
+                data_rows_start = 1;
             }
+        }
+
+        let mut rows = Vec::new();
+        for tr in body_rows.into_iter().skip(data_rows_start) {
+            let row: Vec<String> = direct_cells(tr).into_iter().map(|(_, text)| text).collect();
             if !row.is_empty() {
                 rows.push(row);
             }
         }
 
-        Ok(Self { headers, rows })
+        Self { headers, rows }
+    }
+
+    /// Parses the first `<table>` in an HTML fragment into [`TableData`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtractError::InvalidInput`] if no `<table>` element is present.
+    pub fn from_html(html_text: &str) -> Result<Self, ExtractError> {
+        let Some(table_sel) = TABLE_SEL.as_ref() else {
+            return Err(ExtractError::InvalidInput(
+                "invalid built-in <table> selector".to_string(),
+            ));
+        };
+        let fragment = Html::parse_fragment(html_text);
+
+        let Some(table_elem) = fragment.select(table_sel).next() else {
+            return Err(ExtractError::InvalidInput(
+                "no <table> element found in provided HTML".to_string(),
+            ));
+        };
+
+        Ok(Self::from_element(table_elem))
+    }
+
+    /// Extracts every non-empty `<table>` from `html_text` in a single document pass.
+    #[must_use]
+    pub fn all_from_html(html_text: &str) -> Vec<Self> {
+        if !contains_table_tag(html_text) {
+            return Vec::new();
+        }
+        let Some(table_sel) = TABLE_SEL.as_ref() else {
+            return Vec::new();
+        };
+        let document = Html::parse_document(html_text);
+        let mut tables = Vec::new();
+        for table_elem in document.select(table_sel) {
+            let parsed = Self::from_element(table_elem);
+            if !parsed.headers.is_empty() || !parsed.rows.is_empty() {
+                tables.push(parsed);
+            }
+        }
+        tables
     }
 
     /// Converts table rows into typed records `T` matching column headers.
@@ -155,6 +236,12 @@ impl TableData {
 
         Ok(records)
     }
+}
+
+/// Extracts every non-empty `<table>` element from an HTML document in a single parse pass.
+#[must_use]
+pub fn extract_tables(html_text: &str) -> Vec<TableData> {
+    TableData::all_from_html(html_text)
 }
 
 #[cfg(test)]
@@ -195,5 +282,115 @@ mod tests {
         assert_eq!(records[0].score, "100");
         assert_eq!(records[1].name, "Bob");
         assert_eq!(records[1].score, "95");
+    }
+
+    #[test]
+    fn row_header_th_cells_stay_aligned_with_columns() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        struct MetricRow {
+            metric: String,
+            value: String,
+        }
+
+        let html = r#"
+            <table>
+                <thead>
+                    <tr><th>metric</th><th>value</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th scope="row">CPU</th><td>42%</td></tr>
+                    <tr><th scope="row">MEM</th><td>64%</td></tr>
+                </tbody>
+            </table>
+        "#;
+
+        let table = TableData::from_html(html).unwrap();
+        assert_eq!(table.headers(), &["metric", "value"]);
+        assert_eq!(table.rows(), &[vec!["CPU", "42%"], vec!["MEM", "64%"]]);
+        let records: Vec<MetricRow> = table.to_records().unwrap();
+        assert_eq!(
+            records,
+            vec![
+                MetricRow {
+                    metric: "CPU".to_owned(),
+                    value: "42%".to_owned(),
+                },
+                MetricRow {
+                    metric: "MEM".to_owned(),
+                    value: "64%".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_table_does_not_corrupt_outer_headers_or_rows() {
+        let html = r#"
+            <table id="outer">
+                <thead>
+                    <tr><th>item</th><th>details</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Widget</td>
+                        <td>
+                            <table id="inner">
+                                <thead><tr><th>attr</th><th>val</th></tr></thead>
+                                <tbody><tr><td>color</td><td>blue</td></tr></tbody>
+                            </table>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        "#;
+
+        let table = TableData::from_html(html).unwrap();
+        assert_eq!(table.headers(), &["item", "details"]);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.rows()[0].len(), 2);
+        assert_eq!(table.rows()[0][0], "Widget");
+        assert!(table.rows()[0][1].contains("blue"));
+    }
+
+    #[test]
+    fn header_row_without_thead_uses_first_all_th_row() {
+        let html = "
+            <table>
+                <tr><th>name</th><th>score</th></tr>
+                <tr><td>Ada</td><td>99</td></tr>
+            </table>
+        ";
+        let table = TableData::from_html(html).unwrap();
+        assert_eq!(table.headers(), &["name", "score"]);
+        assert_eq!(table.rows(), &[vec!["Ada", "99"]]);
+    }
+
+    #[test]
+    fn extract_tables_parses_multiple_tables_and_skips_empty_ones() {
+        assert!(
+            extract_tables("<p>no tables here</p>").is_empty(),
+            "expected no tables from paragraph HTML"
+        );
+
+        let html = "
+            <html><body>
+                <table></table>
+                <table>
+                    <thead><tr><th>Service</th><th>Status</th></tr></thead>
+                    <tbody><tr><td>CDP</td><td>Online</td></tr></tbody>
+                </table>
+                <table>
+                    <tr><th>Key</th><th>Val</th></tr>
+                    <tr><td>k1</td><td>v1</td></tr>
+                </table>
+            </body></html>
+        ";
+        let tables = extract_tables(html);
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].headers(), &["Service", "Status"]);
+        assert_eq!(tables[0].rows(), &[vec!["CDP", "Online"]]);
+        let (headers, rows) = tables[1].clone().into_parts();
+        assert_eq!(headers, vec!["Key", "Val"]);
+        assert_eq!(rows, vec![vec!["k1", "v1"]]);
     }
 }

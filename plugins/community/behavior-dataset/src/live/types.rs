@@ -28,7 +28,7 @@ pub enum ElementRole {
 }
 
 impl ElementRole {
-    /// Canonical snake_case role identifier.
+    /// Canonical `snake_case` role identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

@@ -3,7 +3,7 @@
 use crate::auditors::cwe;
 use crate::types::{AuditorKind, Finding, OwaspCategory, Severity};
 
-use super::csp::{CspPolicy, CspSource};
+use super::csp::{CspDirective, CspPolicy, CspSource};
 
 const ONE_YEAR_SECS: u64 = 31_536_000;
 
@@ -147,116 +147,141 @@ pub(crate) fn audit_csp_policy(url: &str, policy: &CspPolicy, findings: &mut Vec
                 .remediation("Add `default-src 'self'` and a strict `script-src` policy."),
             );
         }
-        Some(dir) => {
-            let has_nonce_or_hash = dir
-                .sources
-                .iter()
-                .any(|s| matches!(s, CspSource::Nonce(_) | CspSource::Hash(_)));
-            let has_strict_dynamic = dir.sources.contains(&CspSource::StrictDynamic);
-
-            if dir.sources.contains(&CspSource::UnsafeInline) {
-                let (sev, desc) = if has_nonce_or_hash || has_strict_dynamic {
-                    (
-                        Severity::Low,
-                        "CSP includes `'unsafe-inline'` alongside a nonce/hash; modern CSP2+ browsers ignore `'unsafe-inline'`, though legacy clients still permit inline execution.",
-                    )
-                } else {
-                    (
-                        Severity::High,
-                        "CSP allows `'unsafe-inline'` in scripts without nonces/hashes, permitting arbitrary inline script execution.",
-                    )
-                };
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-UNSAFE-INLINE",
-                        format!("CSP `{}` permits `'unsafe-inline'`", dir.name),
-                        sev,
-                        OwaspCategory::A03Injection,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(cwe::CROSS_SITE_SCRIPTING)
-                    .wstg("WSTG-CLNT-03")
-                    .location(url)
-                    .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
-                    .description(desc)
-                    .remediation("Remove `'unsafe-inline'` and adopt per-request cryptographic nonces or SRI hashes."),
-                );
-            }
-
-            if dir.sources.contains(&CspSource::UnsafeEval) {
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-UNSAFE-EVAL",
-                        format!("CSP `{}` permits `'unsafe-eval'`", dir.name),
-                        Severity::Medium,
-                        OwaspCategory::A03Injection,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(cwe::EVAL_INJECTION)
-                    .wstg("WSTG-CLNT-03")
-                    .location(url)
-                    .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
-                    .description("`'unsafe-eval'` permits dynamic code evaluation via `eval()`, `Function()`, and string timers.")
-                    .remediation("Eliminate `eval()`/`new Function()` calls and remove `'unsafe-eval'` from CSP."),
-                );
-            }
-
-            if dir.sources.contains(&CspSource::Wildcard) {
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-WILDCARD-SCRIPT",
-                        format!("CSP `{}` allows wildcard `*` script origin", dir.name),
-                        Severity::High,
-                        OwaspCategory::A05SecurityMisconfiguration,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
-                    .wstg("WSTG-CLNT-03")
-                    .location(url)
-                    .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
-                    .description("Wildcard `*` allows scripts to be loaded from any arbitrary network host.")
-                    .remediation("Replace `*` with explicit trusted origins or `'strict-dynamic'` with nonces."),
-                );
-            }
-
-            if dir.sources.iter().any(|s| s.is_scheme("data:")) {
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-DATA-SCRIPT",
-                        format!("CSP `{}` permits `data:` URIs for scripts", dir.name),
-                        Severity::High,
-                        OwaspCategory::A03Injection,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(cwe::CROSS_SITE_SCRIPTING)
-                    .wstg("WSTG-CLNT-03")
-                    .location(url)
-                    .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
-                    .description("Allowing `data:` in `script-src` lets attackers inject executable JavaScript via data URLs.")
-                    .remediation("Remove `data:` from `script-src` / `default-src`."),
-                );
-            }
-
-            if dir.sources.iter().any(|s| s.is_scheme("http:")) {
-                findings.push(
-                    Finding::new(
-                        "OWASP-CSP-HTTP-SCRIPT",
-                        format!("CSP `{}` permits plaintext `http:` script sources", dir.name),
-                        Severity::High,
-                        OwaspCategory::A02CryptographicFailures,
-                        AuditorKind::Headers,
-                    )
-                    .cwe(cwe::INSUFFICIENT_VERIFICATION_OF_DATA_AUTHENTICITY)
-                    .wstg("WSTG-CRYP-03")
-                    .location(url)
-                    .evidence(format!("{} {}", dir.name, dir.raw_tokens.join(" ")))
-                    .description("Allowing `http:` script sources permits network modification of executable scripts.")
-                    .remediation("Restrict script origins strictly to HTTPS (`https:` or explicit `https://` hosts)."),
-                );
-            }
-        }
+        Some(dir) => audit_csp_script_directive(url, dir, findings),
     }
 
+    audit_csp_wildcards_and_required_directives(url, policy, script_dir, findings);
+}
+
+fn audit_csp_script_directive(url: &str, dir: &CspDirective, findings: &mut Vec<Finding>) {
+    let has_nonce_or_hash = dir
+        .sources
+        .iter()
+        .any(|s| matches!(s, CspSource::Nonce(_) | CspSource::Hash(_)));
+    let has_strict_dynamic = dir.sources.contains(&CspSource::StrictDynamic);
+
+    let evidence = format!("{} {}", dir.name, dir.raw_tokens.join(" "));
+    if dir.sources.contains(&CspSource::UnsafeInline) {
+        let (sev, desc) = if has_nonce_or_hash || has_strict_dynamic {
+            (
+                Severity::Low,
+                "CSP includes `'unsafe-inline'` alongside a nonce/hash; modern CSP2+ browsers ignore `'unsafe-inline'`, though legacy clients still permit inline execution.",
+            )
+        } else {
+            (
+                Severity::High,
+                "CSP allows `'unsafe-inline'` in scripts without nonces/hashes, permitting arbitrary inline script execution.",
+            )
+        };
+        findings.push(
+            Finding::new(
+                "OWASP-CSP-UNSAFE-INLINE",
+                format!("CSP `{}` permits `'unsafe-inline'`", dir.name),
+                sev,
+                OwaspCategory::A03Injection,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::CROSS_SITE_SCRIPTING)
+            .wstg("WSTG-CLNT-03")
+            .location(url)
+            .evidence(evidence.clone())
+            .description(desc)
+            .remediation("Remove `'unsafe-inline'` and adopt per-request cryptographic nonces or SRI hashes."),
+        );
+    }
+
+    if dir.sources.contains(&CspSource::UnsafeEval) {
+        findings.push(
+            Finding::new(
+                "OWASP-CSP-UNSAFE-EVAL",
+                format!("CSP `{}` permits `'unsafe-eval'`", dir.name),
+                Severity::Medium,
+                OwaspCategory::A03Injection,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::EVAL_INJECTION)
+            .wstg("WSTG-CLNT-03")
+            .location(url)
+            .evidence(evidence.clone())
+            .description("`'unsafe-eval'` permits dynamic code evaluation via `eval()`, `Function()`, and string timers.")
+            .remediation("Eliminate `eval()`/`new Function()` calls and remove `'unsafe-eval'` from CSP."),
+        );
+    }
+
+    audit_csp_script_sources(url, dir, &evidence, findings);
+}
+
+fn audit_csp_script_sources(
+    url: &str,
+    dir: &CspDirective,
+    evidence: &str,
+    findings: &mut Vec<Finding>,
+) {
+    if dir.sources.contains(&CspSource::Wildcard) {
+        findings.push(
+            Finding::new(
+                "OWASP-CSP-WILDCARD-SCRIPT",
+                format!("CSP `{}` allows wildcard `*` script origin", dir.name),
+                Severity::High,
+                OwaspCategory::A05SecurityMisconfiguration,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
+            .wstg("WSTG-CLNT-03")
+            .location(url)
+            .evidence(evidence)
+            .description(
+                "Wildcard `*` allows scripts to be loaded from any arbitrary network host.",
+            )
+            .remediation(
+                "Replace `*` with explicit trusted origins or `'strict-dynamic'` with nonces.",
+            ),
+        );
+    }
+
+    if dir.sources.iter().any(|s| s.is_scheme("data:")) {
+        findings.push(
+            Finding::new(
+                "OWASP-CSP-DATA-SCRIPT",
+                format!("CSP `{}` permits `data:` URIs for scripts", dir.name),
+                Severity::High,
+                OwaspCategory::A03Injection,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::CROSS_SITE_SCRIPTING)
+            .wstg("WSTG-CLNT-03")
+            .location(url)
+            .evidence(evidence)
+            .description("Allowing `data:` in `script-src` lets attackers inject executable JavaScript via data URLs.")
+            .remediation("Remove `data:` from `script-src` / `default-src`."),
+        );
+    }
+
+    if dir.sources.iter().any(|s| s.is_scheme("http:")) {
+        findings.push(
+            Finding::new(
+                "OWASP-CSP-HTTP-SCRIPT",
+                format!("CSP `{}` permits plaintext `http:` script sources", dir.name),
+                Severity::High,
+                OwaspCategory::A02CryptographicFailures,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::INSUFFICIENT_VERIFICATION_OF_DATA_AUTHENTICITY)
+            .wstg("WSTG-CRYP-03")
+            .location(url)
+            .evidence(evidence)
+            .description("Allowing `http:` script sources permits network modification of executable scripts.")
+            .remediation("Restrict script origins strictly to HTTPS (`https:` or explicit `https://` hosts)."),
+        );
+    }
+}
+
+fn audit_csp_wildcards_and_required_directives(
+    url: &str,
+    policy: &CspPolicy,
+    script_dir: Option<&CspDirective>,
+    findings: &mut Vec<Finding>,
+) {
     for check_dir in [
         "default-src",
         "connect-src",

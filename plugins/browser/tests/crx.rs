@@ -1,6 +1,6 @@
-#![cfg(feature = "crx")]
 //! Integration tests for Chromium extension loading (`crx` option) inside
-//! [`BrowserSession`].
+//! `BrowserSession`.
+#![cfg(feature = "crx")]
 
 use std::io::{Cursor, Write};
 use std::sync::Arc;
@@ -34,7 +34,11 @@ fn crx3(zip: &[u8]) -> Vec<u8> {
     let header = b"\x12\x03fake-signed-header";
     let mut crx = b"Cr24".to_vec();
     crx.extend(3u32.to_le_bytes());
-    crx.extend((header.len() as u32).to_le_bytes());
+    crx.extend(
+        u32::try_from(header.len())
+            .expect("test CRX header fits in u32")
+            .to_le_bytes(),
+    );
     crx.extend(header);
     crx.extend(zip);
     crx
@@ -283,11 +287,13 @@ fn wait_for_extension_workers_polls_until_worker_starts() {
         ])
         .build();
 
+    let timer_cloned = std::sync::Arc::clone(&timer);
+    let timer_handle: std::sync::Arc<dyn seleniumbase_rs_plugin::Timer> = timer_cloned;
     let set = PluginSet::strict()
         .with(plugin)
         .expect("strict set")
         .into_builder()
-        .timer(timer.clone())
+        .timer(timer_handle)
         .build();
     block_on_advancing(&timer, Duration::from_millis(250), set.on_browser(&browser))
         .expect("worker started on second poll");

@@ -13,8 +13,12 @@ seleniumbase-rs-plugin.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 seleniumbase-rs-plugin-fetcher.workspace = true
 seleniumbase-rs-plugin-testing.workspace = true
-tempfile = "3.27"
+tempfile.workspace = true
+
+[lints]
+workspace = true

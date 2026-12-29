@@ -1,22 +1,24 @@
 //! Async Burp CA certificate fetcher and optional loopback Burp REST / Montoya API client.
 
 use std::fmt;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use reqwest::{Client, Proxy};
 use seleniumbase_rs_plugin::spki_sha256_pin_from_cert_bytes;
+use seleniumbase_rs_security_common::proxy::{
+    endpoint_url as join_endpoint_url, install_rustls_ring_provider, is_loopback_url,
+    is_success_status, truncate_preview,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::config::{BurpConfig, is_loopback_url, validate_http_url};
+use crate::config::{BurpConfig, validate_http_url};
 use crate::error::{BurpError, Result};
 
 const CONNECT_TIMEOUT_CAP_SECS: u64 = 10;
-const ERROR_BODY_PREVIEW_CHARS: usize = 256;
 const HEADER_AUTHORIZATION: &str = "Authorization";
 const BURP_AUTH_HEADER_NAME: &str = "X-Burp-Api-Key";
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
@@ -193,7 +195,7 @@ impl fmt::Debug for BurpClient {
             .field("base_url", &self.base_url.as_str())
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("timeout", &self.timeout)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -305,9 +307,8 @@ impl BurpClient {
     ///
     /// Returns [`BurpError`] on HTTP failure or unexpected JSON format.
     pub async fn fetch_issues(&self, url_prefix: Option<&str>) -> Result<Vec<BurpIssue>> {
-        let params: Vec<(&str, &str)> = url_prefix
-            .map(|prefix| vec![("urlPrefix", prefix)])
-            .unwrap_or_default();
+        let params: Vec<(&str, &str)> =
+            url_prefix.map_or_default(|prefix| vec![("urlPrefix", prefix)]);
         let url = self.endpoint_url(ENDPOINT_ISSUES, &params)?;
         let value = self.get_json(ENDPOINT_ISSUES, url).await?;
         let raw_list = value
@@ -354,21 +355,10 @@ impl BurpClient {
     }
 
     fn endpoint_url(&self, path: &str, params: &[(&str, &str)]) -> Result<Url> {
-        let relative = path.trim_start_matches('/');
-        let mut url = self
-            .base_url
-            .join(relative)
-            .map_err(|source| BurpError::InvalidUrl {
-                context: "failed to join Burp API endpoint path",
-                source,
-            })?;
-        if !params.is_empty() {
-            let mut pairs = url.query_pairs_mut();
-            for (key, value) in params {
-                pairs.append_pair(key, value);
-            }
-        }
-        Ok(url)
+        join_endpoint_url(&self.base_url, path, params).map_err(|source| BurpError::InvalidUrl {
+            context: "failed to join Burp API endpoint path",
+            source,
+        })
     }
 
     async fn get_json(&self, endpoint: &str, url: Url) -> Result<Value> {
@@ -397,17 +387,6 @@ impl BurpClient {
         let resp = req.send().await?;
         decode_json_response(endpoint, resp).await
     }
-}
-
-fn install_rustls_ring_provider() {
-    static PROVIDER_INIT: OnceLock<()> = OnceLock::new();
-    let _ = PROVIDER_INIT.get_or_init(|| {
-        #[expect(
-            deprecated,
-            reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
-        )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
 }
 
 async fn decode_json_response(endpoint: &str, resp: reqwest::Response) -> Result<Value> {
@@ -441,20 +420,5 @@ fn parse_issue_value(value: &Value) -> BurpIssue {
         confidence: str_field("confidence", "certainty"),
         url: str_field("url", "origin"),
         detail: str_field("detail", "description"),
-    }
-}
-
-const fn is_success_status(status: u16) -> bool {
-    const HTTP_OK_START: u16 = 200;
-    const HTTP_OK_END: u16 = 300;
-    status >= HTTP_OK_START && status < HTTP_OK_END
-}
-
-fn truncate_preview(text: &str) -> String {
-    if text.chars().count() <= ERROR_BODY_PREVIEW_CHARS {
-        text.to_owned()
-    } else {
-        let prefix: String = text.chars().take(ERROR_BODY_PREVIEW_CHARS).collect();
-        format!("{prefix}...")
     }
 }

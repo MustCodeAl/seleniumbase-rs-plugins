@@ -275,14 +275,18 @@ impl Configurable for WasmPlugin {
         let limits = config.build_limits();
         let plugin = Self::from_file_with(path, &limits)?;
         if let Some(allowed_set) = allowed {
-            for cap in plugin.metadata().capabilities.iter() {
-                if !allowed_set.covers(cap) {
-                    return Err(PluginError::Capability {
-                        plugin: plugin.name.clone(),
-                        capability: cap.to_string(),
-                        reason: "not listed in `wasm.allowed_capabilities`".to_owned(),
-                    });
-                }
+            let denied = plugin
+                .metadata()
+                .capabilities
+                .iter()
+                .find(|cap| !allowed_set.covers(cap))
+                .map(ToString::to_string);
+            if let Some(capability) = denied {
+                return Err(PluginError::Capability {
+                    plugin: plugin.name,
+                    capability,
+                    reason: "not listed in `wasm.allowed_capabilities`".to_owned(),
+                });
             }
         }
         Ok(plugin)

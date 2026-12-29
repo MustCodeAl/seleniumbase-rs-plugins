@@ -1,3 +1,7 @@
+use crate::challenge::contains_ascii_ignore_case;
+use crate::challenge::markers::{
+    AWS_WAF_ACTION_HEADER, AWS_WAF_CAPTCHA, AWS_WAF_INTEGRATION, ProtectionVendor,
+};
 use crate::rules::context::DetectionContext;
 use crate::rules::{CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH};
 use crate::types::{
@@ -47,10 +51,12 @@ pub(crate) fn detect(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> 
 fn detect_cookies(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for cookie in ctx.cookies {
         let name = cookie.name.trim();
-        if name.eq_ignore_ascii_case("aws-waf-token") {
+        if let Some(clearance) = ProtectionVendor::AwsWaf.clearance_cookie()
+            && name.eq_ignore_ascii_case(clearance)
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
-                "aws-waf-token",
+                clearance,
                 &cookie.name,
                 CONFIDENCE_DEFINITIVE,
             ));
@@ -63,11 +69,8 @@ fn detect_scripts(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>
         ("token.awswaf.com", "AWS WAF token script"),
         ("challenge.awswaf.com", "AWS WAF challenge script"),
         ("awswaf.js", "awswaf.js SDK"),
-        (
-            "window.awswafintegration",
-            "window.AwsWafIntegration object",
-        ),
-        ("window.awswafcaptcha", "window.AwsWafCaptcha object"),
+        (AWS_WAF_INTEGRATION, "AwsWafIntegration object"),
+        (AWS_WAF_CAPTCHA, "AwsWafCaptcha object"),
     ];
 
     for (pattern, name) in aws_scripts {
@@ -139,11 +142,10 @@ fn detect_headers(
     is_blocked: &mut bool,
 ) {
     for (key, val) in ctx.headers {
-        let lower_key = key.to_ascii_lowercase();
-        if lower_key == "x-amzn-waf-action" {
+        if key.eq_ignore_ascii_case(AWS_WAF_ACTION_HEADER) {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
-                "x-amzn-waf-action",
+                AWS_WAF_ACTION_HEADER,
                 format!("{key}: {val}"),
                 CONFIDENCE_DEFINITIVE,
             ));
@@ -153,7 +155,9 @@ fn detect_headers(
             {
                 *is_blocked = true;
             }
-        } else if lower_key == "x-amzn-errortype" && val.to_ascii_lowercase().contains("waf") {
+        } else if key.eq_ignore_ascii_case("x-amzn-errortype")
+            && contains_ascii_ignore_case(val.as_bytes(), b"waf")
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
                 "x-amzn-errortype",

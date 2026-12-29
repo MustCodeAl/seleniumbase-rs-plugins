@@ -3,11 +3,13 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, LaunchSettings, Metadata, NetScope, OptionSpec, OptionType,
     PathScope, Plugin, PluginError, Requirements, Result as PluginResult, Task, TaskContext,
-    config::options, lock_unpoisoned,
+    async_trait, config::options, lock_unpoisoned,
+};
+use seleniumbase_rs_security_common::proxy::{
+    LoopbackRouting, configure_proxy_launch, to_plugin_error,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +18,7 @@ use tokio::fs;
 use crate::client::{ActiveScanRequest, ActiveScanScope, AlertQuery, InScopeFilter, ZapClient};
 use crate::config::{
     CaCertSource, DEFAULT_API_KEY_ENV, DEFAULT_HTTP_TIMEOUT_SECS, DEFAULT_PROXY_URL,
-    LOOPBACK_PROXY_BYPASS_SWITCH, LoopbackBypass, NAME, PassiveScanWait, ZapConfig, ZapScanMode,
+    LoopbackBypass, NAME, PassiveScanWait, ZapConfig, ZapScanMode,
 };
 use crate::error::ZapError;
 use crate::report::ZapRisk;
@@ -107,6 +109,7 @@ impl Configurable for ZapPlugin {
                 Capability::LaunchProxy,
                 Capability::LaunchCertTrust,
                 Capability::LaunchArgs,
+                Capability::LaunchPrefs,
                 Capability::Task,
                 Capability::HostNet(NetScope::Loopback),
             ])
@@ -180,22 +183,21 @@ impl Plugin for ZapPlugin {
     }
 
     async fn before_launch(&self, launch: &mut LaunchSettings) -> PluginResult<()> {
-        launch.proxy = Some(self.config.proxy_url.clone());
-        if self.config.loopback_bypass == LoopbackBypass::RouteThroughProxy
-            && !launch
-                .args
-                .iter()
-                .any(|arg| arg == LOOPBACK_PROXY_BYPASS_SWITCH)
-        {
-            launch.args.push(LOOPBACK_PROXY_BYPASS_SWITCH.to_owned());
-        }
         let pin = self
             .resolve_ca_pin()
             .await
             .map_err(|err| to_plugin_error("failed to resolve ZAP CA SPKI pin", err))?;
-        launch
-            .trust_ca_spki(pin.clone())
-            .map_err(|err| to_plugin_error("failed to register ZAP CA SPKI pin", err))?;
+        let routing = match self.config.loopback_bypass {
+            LoopbackBypass::RouteThroughProxy => LoopbackRouting::RouteThroughProxy,
+            LoopbackBypass::Direct => LoopbackRouting::Direct,
+        };
+        configure_proxy_launch(
+            launch,
+            &self.config.proxy_url,
+            routing,
+            &pin,
+            "failed to register ZAP CA SPKI pin",
+        )?;
         *lock_unpoisoned(&self.resolved_spki_pin) = Some(pin);
         Ok(())
     }
@@ -242,6 +244,47 @@ enum ReportFormat {
     Markdown,
 }
 
+impl ZapPlugin {
+    async fn run_alerts_task(
+        &self,
+        client: &ZapClient,
+        base_url: Option<String>,
+        risk: Option<ZapRisk>,
+        format: ReportFormat,
+    ) -> PluginResult<Value> {
+        if self.config.passive_scan_wait == PassiveScanWait::WaitUntilDrained {
+            client
+                .wait_for_passive_scan(
+                    self.config.passive_scan_poll_interval(),
+                    self.config.passive_scan_timeout(),
+                )
+                .await
+                .map_err(|err| to_plugin_error("passive scan wait failed", err))?;
+        }
+        let mut query = AlertQuery::new();
+        if let Some(target) = base_url {
+            query = query.with_base_url(target);
+        }
+        if let Some(min_risk) = risk {
+            query = query.with_risk(min_risk);
+        }
+        let report = client
+            .fetch_report(&query, self.config.scan_mode)
+            .await
+            .map_err(|err| to_plugin_error("failed to fetch ZAP alerts", err))?;
+        match format {
+            ReportFormat::Json => serde_json::to_value(&report)
+                .map_err(|err| to_plugin_error("failed to serialize ZAP report", err)),
+            ReportFormat::Sarif => Ok(report.to_sarif()),
+            ReportFormat::Markdown => Ok(json!({
+                "format": "markdown",
+                "summary": report.summary,
+                "markdown": report.to_markdown(),
+            })),
+        }
+    }
+}
+
 #[async_trait]
 impl Task for ZapPlugin {
     async fn run(&self, ctx: &TaskContext<'_>) -> PluginResult<Value> {
@@ -257,36 +300,8 @@ impl Task for ZapPlugin {
                 risk,
                 format,
             } => {
-                if self.config.passive_scan_wait == PassiveScanWait::WaitUntilDrained {
-                    client
-                        .wait_for_passive_scan(
-                            self.config.passive_scan_poll_interval(),
-                            self.config.passive_scan_timeout(),
-                        )
-                        .await
-                        .map_err(|err| to_plugin_error("passive scan wait failed", err))?;
-                }
-                let mut query = AlertQuery::new();
-                if let Some(target) = base_url {
-                    query = query.with_base_url(target);
-                }
-                if let Some(min_risk) = risk {
-                    query = query.with_risk(min_risk);
-                }
-                let report = client
-                    .fetch_report(&query, self.config.scan_mode)
-                    .await
-                    .map_err(|err| to_plugin_error("failed to fetch ZAP alerts", err))?;
-                match format {
-                    ReportFormat::Json => serde_json::to_value(&report)
-                        .map_err(|err| to_plugin_error("failed to serialize ZAP report", err))?,
-                    ReportFormat::Sarif => report.to_sarif(),
-                    ReportFormat::Markdown => json!({
-                        "format": "markdown",
-                        "summary": report.summary,
-                        "markdown": report.to_markdown(),
-                    }),
-                }
+                self.run_alerts_task(&client, base_url, risk, format)
+                    .await?
             }
             ZapTaskInput::ImportHar {
                 har_json,
@@ -350,11 +365,4 @@ impl Task for ZapPlugin {
         ctx.sink().record(&record)?;
         Ok(record)
     }
-}
-
-fn to_plugin_error(
-    context: &'static str,
-    error: impl std::error::Error + Send + Sync + 'static,
-) -> PluginError {
-    PluginError::with_source(context, error)
 }

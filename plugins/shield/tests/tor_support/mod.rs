@@ -1,9 +1,12 @@
 //! Fakes and helpers shared by the integration tests: a SOCKS5 server that
-//! stands in for Tor's SocksPort and records what it was sent, a listener that
+//! stands in for Tor's `SocksPort` and records what it was sent, a listener that
 //! counts connections, and small socket helpers.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared Tor integration test support used across multiple test binaries; individual binaries use subsets"
+)]
 
-pub mod control;
+pub(crate) mod control;
 
 use std::future::Future;
 use std::io;
@@ -18,7 +21,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// Runs a future on a small runtime.
-pub fn run<F: Future>(future: F) -> F::Output {
+pub(crate) fn run<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -28,7 +31,7 @@ pub fn run<F: Future>(future: F) -> F::Output {
 
 /// Runs a future on a small runtime whose clock stands still until every task
 /// waits for it, then jumps to the next timer.
-pub fn run_paused<F: Future>(future: F) -> F::Output {
+pub(crate) fn run_paused<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .start_paused(true)
@@ -37,20 +40,20 @@ pub fn run_paused<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// What one connection to the fake SocksPort sent.
+/// What one connection to the fake `SocksPort` sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
+pub(crate) struct Seen {
     /// The greeting: version, method count, methods.
-    pub greeting: Vec<u8>,
+    pub(crate) greeting: Vec<u8>,
     /// The RFC 1929 request: version, user name length, user name, password length, password.
-    pub auth: Vec<u8>,
+    pub(crate) auth: Vec<u8>,
     /// The CONNECT request, from the version byte to the port.
-    pub request: Vec<u8>,
+    pub(crate) request: Vec<u8>,
 }
 
-/// How the fake SocksPort answers a CONNECT.
+/// How the fake `SocksPort` answers a CONNECT.
 #[derive(Clone, Copy, Debug)]
-pub enum Answer {
+pub(crate) enum Answer {
     /// Success, then echo every byte back.
     Succeed,
     /// This reply code, then close.
@@ -62,14 +65,14 @@ pub enum Answer {
 }
 
 /// A SOCKS5 server on a loopback port that records what it receives.
-pub struct FakeSocksUpstream {
+pub(crate) struct FakeSocksUpstream {
     addr: SocketAddr,
     seen: Arc<Mutex<Vec<Seen>>>,
     task: JoinHandle<()>,
 }
 
 impl FakeSocksUpstream {
-    pub async fn start(answer: Answer) -> Self {
+    pub(crate) async fn start(answer: Answer) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
@@ -83,11 +86,11 @@ impl FakeSocksUpstream {
         Self { addr, seen, task }
     }
 
-    pub fn addr(&self) -> SocketAddr {
+    pub(crate) fn addr(&self) -> SocketAddr {
         self.addr
     }
 
-    pub fn seen(&self) -> Vec<Seen> {
+    pub(crate) fn seen(&self) -> Vec<Seen> {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.seen).clone()
     }
 }
@@ -158,24 +161,23 @@ async fn serve_inner(
     }
     entry.request = request;
     push(entry);
-    match answer {
-        Answer::Reply(code) => stream.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await,
-        _ => {
-            stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-            let mut buffer = [0u8; 1024];
-            loop {
-                let bytes_read = stream.read(&mut buffer).await?;
-                if bytes_read == 0 {
-                    return Ok(());
-                }
-                stream.write_all(&buffer[..bytes_read]).await?;
+    if let Answer::Reply(code) = answer {
+        stream.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await
+    } else {
+        stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        let mut buffer = [0u8; 1024];
+        loop {
+            let bytes_read = stream.read(&mut buffer).await?;
+            if bytes_read == 0 {
+                return Ok(());
             }
+            stream.write_all(&buffer[..bytes_read]).await?;
         }
     }
 }
 
 /// A listener that only counts the connections it accepts: the "target".
-pub struct CountingListener {
+pub(crate) struct CountingListener {
     addr: SocketAddr,
     count: Arc<AtomicUsize>,
     accepted_notify: Arc<Notify>,
@@ -183,7 +185,7 @@ pub struct CountingListener {
 }
 
 impl CountingListener {
-    pub async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
         let count = Arc::new(AtomicUsize::new(0));
@@ -206,18 +208,18 @@ impl CountingListener {
         }
     }
 
-    pub fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> u16 {
         self.addr.port()
     }
 
-    pub fn accepted(&self) -> usize {
+    pub(crate) fn accepted(&self) -> usize {
         self.count.load(Ordering::SeqCst)
     }
 
     /// Connects a sentinel client and waits for the listener loop to accept it
     /// so any connection queued earlier has already been counted, then returns
     /// the number of non-sentinel connections accepted.
-    pub async fn sync_accepted(self) -> usize {
+    pub(crate) async fn sync_accepted(self) -> usize {
         let before = self.accepted();
         let notified = self.accepted_notify.notified();
         tokio::pin!(notified);
@@ -244,13 +246,13 @@ impl Drop for CountingListener {
 }
 
 /// A loopback address nothing listens on.
-pub fn dead_address() -> SocketAddr {
+pub(crate) fn dead_address() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.local_addr().expect("address")
 }
 
 /// `05 01 00 03 <len> <host> <port>`: CONNECT to a name.
-pub fn request_name(host: &str, port: u16) -> Vec<u8> {
+pub(crate) fn request_name(host: &str, port: u16) -> Vec<u8> {
     let length = u8::try_from(host.len()).expect("a name of at most 255 bytes");
     [
         &[5, 1, 0, 3, length][..],
@@ -261,12 +263,12 @@ pub fn request_name(host: &str, port: u16) -> Vec<u8> {
 }
 
 /// `05 01 00 01 <ip> <port>`: CONNECT to an IPv4 address.
-pub fn request_v4(ip: [u8; 4], port: u16) -> Vec<u8> {
+pub(crate) fn request_v4(ip: [u8; 4], port: u16) -> Vec<u8> {
     [&[5, 1, 0, 1][..], &ip, &port.to_be_bytes()].concat()
 }
 
 /// Reads exactly `count` bytes, or fails the test after five seconds.
-pub async fn read_n(stream: &mut TcpStream, count: usize) -> Vec<u8> {
+pub(crate) async fn read_n(stream: &mut TcpStream, count: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; count];
     tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut bytes))
         .await
@@ -276,11 +278,11 @@ pub async fn read_n(stream: &mut TcpStream, count: usize) -> Vec<u8> {
 }
 
 /// Reads until the peer closes, or fails the test after three seconds.
-pub async fn expect_closed(stream: &mut TcpStream) {
+pub(crate) async fn expect_closed(stream: &mut TcpStream) {
     let mut sink = [0u8; 512];
     loop {
         match tokio::time::timeout(Duration::from_secs(3), stream.read(&mut sink)).await {
-            Err(_) => panic!("the connection is still open"),
+            Err(elapsed) => panic!("the connection is still open after {elapsed}"),
             Ok(Ok(0) | Err(_)) => return,
             Ok(Ok(_)) => {}
         }
@@ -288,7 +290,7 @@ pub async fn expect_closed(stream: &mut TcpStream) {
 }
 
 /// Yields to the runtime until `condition` becomes true, or fails after three seconds.
-pub async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
+pub(crate) async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(3), async {
         while !condition() {
             tokio::task::yield_now().await;
@@ -299,7 +301,7 @@ pub async fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
 }
 
 /// Yields until `address` stops accepting connections, or fails after three seconds.
-pub async fn wait_until_closed(address: SocketAddr) {
+pub(crate) async fn wait_until_closed(address: SocketAddr) {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             tokio::task::yield_now().await;
@@ -313,9 +315,13 @@ pub async fn wait_until_closed(address: SocketAddr) {
 }
 
 /// Connects to `addr`, offers no authentication and checks the answer.
-pub async fn open(addr: SocketAddr) -> TcpStream {
+pub(crate) async fn open(addr: SocketAddr) -> TcpStream {
     let mut stream = TcpStream::connect(addr).await.expect("connect");
     stream.write_all(&[5, 1, 0]).await.expect("greeting");
-    assert_eq!(read_n(&mut stream, 2).await, [5, 0]);
+    assert_eq!(
+        read_n(&mut stream, 2).await,
+        [5, 0],
+        "expected SOCKS5 no-auth selection reply"
+    );
     stream
 }

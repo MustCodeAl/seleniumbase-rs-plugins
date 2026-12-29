@@ -1,21 +1,21 @@
 //! Persistent disk-backed response cache store and URL deduplication.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use seleniumbase_rs_plugin::{PrivateFilePolicy, lock_unpoisoned, write_atomic_private};
 use serde::{Deserialize, Serialize};
-use tempfile::NamedTempFile;
 use thiserror::Error;
 
 /// Maximum serialized size of a single cached response entry (4 MiB).
 pub const MAX_CACHE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const FNV1A_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
 const FNV1A_128_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
-#[cfg(unix)]
-const CACHE_FILE_MODE: u32 = 0o600;
 
 /// Errors returned by [`ResponseCacheStore`].
 #[derive(Debug, Error)]
@@ -56,16 +56,60 @@ pub struct CachedResponse {
 pub struct ResponseCacheStore {
     dir: PathBuf,
     ttl: Duration,
+    dir_ready: Arc<AtomicBool>,
+    index: Arc<Mutex<HashMap<u128, Option<u64>>>>,
 }
 
 impl ResponseCacheStore {
     /// Create or open a [`ResponseCacheStore`] rooted at `dir` with entry `ttl`.
     #[must_use]
     pub fn new(dir: impl Into<PathBuf>, ttl: Duration) -> Self {
-        Self {
-            dir: dir.into(),
-            ttl,
+        let dir = dir.into();
+        let mut initial = HashMap::new();
+        let mut dir_exists = false;
+        if let Ok(entries) = fs::read_dir(&dir) {
+            dir_exists = true;
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json"))
+                    && stem.len() == 32
+                    && let Ok(hash) = u128::from_str_radix(stem, 16)
+                {
+                    initial.insert(hash, None);
+                }
+            }
         }
+        Self {
+            dir,
+            ttl,
+            dir_ready: Arc::new(AtomicBool::new(dir_exists)),
+            index: Arc::new(Mutex::new(initial)),
+        }
+    }
+
+    pub(crate) fn maybe_fresh_at(&self, key: &str, now_s: u64) -> bool {
+        let hash = fnv1a_128(key.as_bytes());
+        let mut index = lock_unpoisoned(&self.index);
+        match index.get(&hash).copied() {
+            None => false,
+            Some(None) => true,
+            Some(Some(stored_at)) => {
+                if now_s.saturating_sub(stored_at) > self.ttl.as_secs() {
+                    index.remove(&hash);
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    fn ensure_dir(&self) -> io::Result<()> {
+        if !self.dir_ready.load(Ordering::Acquire) {
+            fs::create_dir_all(&self.dir)?;
+            self.dir_ready.store(true, Ordering::Release);
+        }
+        Ok(())
     }
 
     /// Normalize a URL into a canonical cache key (lowercase scheme/host,
@@ -177,10 +221,44 @@ impl ResponseCacheStore {
         key: &str,
         now_s: u64,
     ) -> std::result::Result<Option<CachedResponse>, ResponseCacheError> {
-        let path = self.path_for_normalized_key(key);
+        let hash = fnv1a_128(key.as_bytes());
+        let cached_ts = {
+            let index = lock_unpoisoned(&self.index);
+            let Some(&ts) = index.get(&hash) else {
+                return Ok(None);
+            };
+            ts
+        };
+        let path = self.path_for_hash(hash);
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                lock_unpoisoned(&self.index).remove(&hash);
+                return Ok(None);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        let file_len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+        if file_len > MAX_CACHE_ENTRY_BYTES {
+            return Err(ResponseCacheError::TooLarge { size: file_len });
+        }
+        if let Some(stored_at) = cached_ts
+            && now_s.saturating_sub(stored_at) > self.ttl.as_secs()
+        {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+            lock_unpoisoned(&self.index).remove(&hash);
+            return Ok(None);
+        }
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                lock_unpoisoned(&self.index).remove(&hash);
+                return Ok(None);
+            }
             Err(err) => return Err(err.into()),
         };
         if bytes.len() > MAX_CACHE_ENTRY_BYTES {
@@ -193,8 +271,10 @@ impl ResponseCacheStore {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {}
                 Err(err) => return Err(err.into()),
             }
+            lock_unpoisoned(&self.index).remove(&hash);
             return Ok(None);
         }
+        lock_unpoisoned(&self.index).insert(hash, Some(entry.stored_at_epoch_s));
         Ok(Some(entry))
     }
 
@@ -256,8 +336,9 @@ impl ResponseCacheStore {
         body: impl Into<String>,
         now_s: u64,
     ) -> std::result::Result<PathBuf, ResponseCacheError> {
-        fs::create_dir_all(&self.dir)?;
-        let target = self.path_for_normalized_key(&key);
+        self.ensure_dir()?;
+        let hash = fnv1a_128(key.as_bytes());
+        let target = self.path_for_hash(hash);
         let entry = CachedResponse {
             url: key,
             status,
@@ -269,13 +350,13 @@ impl ResponseCacheStore {
         if bytes.len() > MAX_CACHE_ENTRY_BYTES {
             return Err(ResponseCacheError::TooLarge { size: bytes.len() });
         }
-        write_atomic_0600(&self.dir, &target, &bytes)?;
+        write_atomic_private(&self.dir, &target, &bytes, PrivateFilePolicy::BestEffort)?;
+        lock_unpoisoned(&self.index).insert(hash, Some(now_s));
         Ok(target)
     }
 
-    fn path_for_normalized_key(&self, key: &str) -> PathBuf {
-        self.dir
-            .join(format!("{:032x}.json", fnv1a_128(key.as_bytes())))
+    fn path_for_hash(&self, hash: u128) -> PathBuf {
+        self.dir.join(format!("{hash:032x}.json"))
     }
 }
 
@@ -292,24 +373,4 @@ fn fnv1a_128(bytes: &[u8]) -> u128 {
         hash = hash.wrapping_mul(FNV1A_128_PRIME);
     }
     hash
-}
-
-#[cfg(unix)]
-fn set_mode_0600(file: &fs::File) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    file.set_permissions(fs::Permissions::from_mode(CACHE_FILE_MODE))
-}
-
-#[cfg(not(unix))]
-fn set_mode_0600(_file: &fs::File) -> std::io::Result<()> {
-    Ok(())
-}
-
-fn write_atomic_0600(dir: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = NamedTempFile::new_in(dir)?;
-    set_mode_0600(tmp.as_file())?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(target).map_err(|e| e.error)?;
-    Ok(())
 }

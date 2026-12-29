@@ -1,5 +1,5 @@
+//! The start-up checks against a fake `SocksPort` and a fake control port.
 #![cfg(feature = "tor")]
-//! The start-up checks against a fake SocksPort and a fake control port.
 
 mod tor_support;
 
@@ -117,7 +117,10 @@ fn without_a_control_port_only_the_socks_listener_is_checked() {
         let seen = socks.seen();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].greeting, [5, 1, 0]);
-        assert!(seen[0].request.is_empty());
+        assert!(
+            seen[0].request.is_empty(),
+            "health probe should only greet SOCKS5 without sending CONNECT"
+        );
     });
 }
 

@@ -1,3 +1,7 @@
+use crate::challenge::contains_ascii_ignore_case;
+use crate::challenge::markers::{
+    AKAMAI_BLOCK_HOST, AKAMAI_BM_VERIFY, AKAMAI_SERVER_HEADER, ProtectionVendor,
+};
 use crate::rules::context::DetectionContext;
 use crate::rules::{
     CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM, CONFIDENCE_MODERATE,
@@ -50,10 +54,12 @@ pub(crate) fn detect(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> 
 fn detect_cookies(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for cookie in ctx.cookies {
         let name = cookie.name.trim();
-        if name.eq_ignore_ascii_case("_abck") {
+        if let Some(clearance) = ProtectionVendor::Akamai.clearance_cookie()
+            && name.eq_ignore_ascii_case(clearance)
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
-                "_abck",
+                clearance,
                 &cookie.name,
                 CONFIDENCE_DEFINITIVE,
             ));
@@ -114,7 +120,8 @@ fn detect_challenge_markers(
         ("access denied - akamai", "Akamai Access Denied title"),
         ("reference&#32;&#35;", "Akamai reference error marker"),
         ("reference #", "Akamai incident reference"),
-        ("akamaighost", "AkamaiGHost server reference"),
+        (AKAMAI_BM_VERIFY, "Akamai bm-verify redirect"),
+        (AKAMAI_SERVER_HEADER, "AkamaiGHost server reference"),
     ];
 
     for (pattern, name) in challenge_markers {
@@ -129,24 +136,34 @@ fn detect_challenge_markers(
         }
     }
 
-    if ctx.status_code == Some(HTTP_STATUS_FORBIDDEN)
-        && (!signals.is_empty() || ctx.html_lower.contains("denied"))
-    {
-        *is_blocked = true;
+    if ctx.status_code == Some(HTTP_STATUS_FORBIDDEN) {
+        if ctx.html_lower.contains(AKAMAI_BLOCK_HOST) {
+            signals.push(DetectionSignal::new(
+                SignalKind::ChallengeMarker,
+                "Akamai edgesuite block host",
+                AKAMAI_BLOCK_HOST,
+                CONFIDENCE_HIGH,
+            ));
+            *is_blocked = true;
+        }
+        if !signals.is_empty() || ctx.html_lower.contains("denied") {
+            *is_blocked = true;
+        }
     }
 }
 
 fn detect_headers(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for (key, val) in ctx.headers {
-        let lower_key = key.to_ascii_lowercase();
-        if lower_key == "x-akamai-transformed" {
+        if key.eq_ignore_ascii_case("x-akamai-transformed") {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
                 "x-akamai-transformed",
                 format!("{key}: {val}"),
                 CONFIDENCE_STRONG,
             ));
-        } else if lower_key == "server" && val.contains("AkamaiGHost") {
+        } else if key.eq_ignore_ascii_case("server")
+            && contains_ascii_ignore_case(val.as_bytes(), AKAMAI_SERVER_HEADER.as_bytes())
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
                 "server_akamaighost",

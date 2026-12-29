@@ -18,13 +18,14 @@ fn b64url_encode(input: &[u8]) -> String {
         let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
         let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
         let bits = (b0 << 16) | (b1 << 8) | b2;
-        out.push(char::from(TABLE[((bits >> 18) & 0x3F) as usize]));
-        out.push(char::from(TABLE[((bits >> 12) & 0x3F) as usize]));
+        let sextet = |shift: u32| -> usize { usize::try_from((bits >> shift) & 0x3F).unwrap_or(0) };
+        out.push(char::from(TABLE[sextet(18)]));
+        out.push(char::from(TABLE[sextet(12)]));
         if chunk.len() > 1 {
-            out.push(char::from(TABLE[((bits >> 6) & 0x3F) as usize]));
+            out.push(char::from(TABLE[sextet(6)]));
         }
         if chunk.len() > 2 {
-            out.push(char::from(TABLE[(bits & 0x3F) as usize]));
+            out.push(char::from(TABLE[sextet(0)]));
         }
     }
     out

@@ -58,8 +58,12 @@ pub(crate) async fn wait(
         other => other?,
     };
     let loaded = browser.extensions();
-    let workers_owned = workers.to_vec();
-    let wanted = crate::io::spawn_blocking_io(move || identify(&loaded, &workers_owned)).await?;
+    let wanted = if let Some(matched) = identify_exact(&loaded, workers) {
+        matched
+    } else {
+        let workers_owned = workers.to_vec();
+        crate::io::spawn_blocking_io(move || identify(&loaded, &workers_owned)).await?
+    };
     let clock = browser
         .clock()
         .ok_or_else(|| refuse("needs a clock the host did not provide"))?;
@@ -102,6 +106,23 @@ fn absent(wanted: &[Wanted], running: &[ExtensionWorker]) -> Vec<usize> {
         .enumerate()
         .filter(|(_, extension)| running.iter().all(|worker| worker.id != extension.id))
         .map(|(index, _)| index)
+        .collect()
+}
+
+/// Fast-path match by exact path equality without filesystem canonicalization.
+fn identify_exact(loaded: &[LoadedExtension], workers: &[Worker]) -> Option<Vec<Wanted>> {
+    workers
+        .iter()
+        .map(|worker| {
+            let id = loaded
+                .iter()
+                .find(|extension| extension.path == worker.folder)
+                .map(|extension| extension.id.clone())?;
+            Some(Wanted {
+                id,
+                label: worker.label.clone(),
+            })
+        })
         .collect()
 }
 

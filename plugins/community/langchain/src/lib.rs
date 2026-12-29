@@ -42,6 +42,7 @@
 //! ## Agent Tool Calling
 //!
 //! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! use seleniumbase_rs_plugin_langchain::{SeleniumBaseTool, ToolAction, ToolInput};
 //!
 //! let tool = SeleniumBaseTool::new();
@@ -53,8 +54,10 @@
 //!     "action": "navigate",
 //!     "url": "https://example.com"
 //! });
-//! let action: ToolAction = serde_json::from_value(json_call).unwrap();
+//! let action: ToolAction = serde_json::from_value(json_call)?;
 //! assert_eq!(action, ToolAction::Navigate { url: "https://example.com".into() });
+//! # Ok(())
+//! # }
 //! ```
 
 #![warn(missing_docs)]

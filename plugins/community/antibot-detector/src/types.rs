@@ -42,7 +42,7 @@ pub enum BotProtectionKind {
     Imperva,
     /// AWS WAF (Token, Challenge, Captcha).
     AwsWaf,
-    /// FingerprintJS (Browser Fingerprinting).
+    /// `FingerprintJS` (Browser Fingerprinting).
     FingerprintJs,
     /// Google reCAPTCHA (v2, v3, Enterprise).
     ReCaptcha,

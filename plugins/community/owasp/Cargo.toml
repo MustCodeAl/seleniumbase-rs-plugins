@@ -10,7 +10,7 @@ keywords = ["seleniumbase-rs", "plugin", "owasp", "security", "pentestkit"]
 
 [dependencies]
 seleniumbase-rs-plugin = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
+seleniumbase-rs-security-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -18,9 +18,12 @@ tokio = { workspace = true, optional = true }
 
 [features]
 default = ["plugin"]
-plugin = ["dep:seleniumbase-rs-plugin", "dep:async-trait", "dep:tokio"]
+plugin = ["dep:seleniumbase-rs-plugin", "dep:tokio"]
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
-tempfile = "3.27"
-tokio = { workspace = true, features = ["rt", "macros"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

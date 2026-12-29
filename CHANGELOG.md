@@ -5,6 +5,40 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-29
+
+### Added
+
+- **Zero-dependency `seleniumbase-rs-cert-trust` (`crates/cert-trust`)**: Extracted the pure-Rust, WASM-safe PEM/DER X.509 ASN.1 SPKI SHA-256 extractor (including multi-cert PEM bundles `spki_sha256_pins_from_pem` and auto-detect `spki_sha256_pins_from_bytes`) into a standalone zero-dependency crate shared by `seleniumbase-rs-plugin` and `seleniumbase-rs` core.
+- **Unified zero-alloc `antibot_detector::challenge` engine (`plugins/community/antibot-detector`)**: Added an unconditional single-pass Aho-Corasick DFA challenge/WAF/CAPTCHA detector (`ProtectionVendor`, `ChallengeKind`, `WidgetKind`, `ResponseView`, `detect`, `detect_response`, `DEFAULT_CHALLENGE_MARKERS`) shared across `antibot-detector` rules, `plugins/proxy-health`, and `seleniumbase-rs-stealth`.
+- **Internal `seleniumbase-rs-security-common` (`crates/security-common`)**: Consolidated shared proxy launch/TLS/loopback helpers and SARIF v2.1.0 report builders across `burp`, `zap`, and `owasp`.
+- **Pure-Rust AWS SigV4 S3 uploader in `seleniumbase-rs-plugin-cloud-logging`**: Added `S3Uploader` (`CloudProvider::S3`, `ring`-only SHA-256/HMAC-SHA256 with zero `aws-lc-sys` dependency) superseding legacy core `s3_logging_plugin`.
+- **First-class WebDriver BiDi & Multi-Browser plugin support (`seleniumbase-rs-plugin`, `shield`, `browser`, `burp`, `zap`)**: Added `Capability::Bidi(&'static str)`, `HostKind::WebDriverFirefoxBidi` / `HostInfo::webdriver_firefox_bidi()`, `LaunchSettings::{family, set_family, firefox_pref, user_data_dir, set_user_data_dir}`, Firefox/Safari launch & hook support across `shield`, `browser`, `burp`, and `zap`, and completed `plugins/browser` `option_specs()`.
+- **Shared WASM-safe primitives in `seleniumbase-rs-plugin` & `extractor`/`crawler`**: Exported canonical `http_origin`/`url_origin`, `glob_match`, `try_join_all`, `write_atomic_private`, `extractor::html::extract_tables`, and `crawler::page_snapshot_script`, eliminating duplicate copies across plugins and `seleniumbase-rs-web`.
+- **`seleniumbase-rs-plugin-renderer` (`plugins/renderer/`, built-in feature `renderer`)**: Added a unified Axum 0.8 HTTP rendering and Prerender.io service and `RendererPlugin` (`Plugin`, `Task`, `Configurable`) supporting `GET /health`, `GET/POST /render`, `GET/POST /html`, `GET/POST /screenshot`, `GET/POST /pdf`, `GET /prerender?url=...`, and path-prefixed `GET /{*target}` with dot-notation GET query and POST JSON option parsing, `BotDetector` / `check_request_headers` (search/social/AI crawler UAs, `_escaped_fragment_`, `X-Bufferbot`, loop guards, static asset exclusions), `<meta name="prerender-status-code">` and `<meta name="prerender-header">` extraction with hop-by-hop/CRLF rejection, optional executable `<script>` stripping preserving JSON-LD, bounded LRU TTL `PrerenderCache` (`Cache-Control: no-store`/`private` aware, `X-Prerender-Recache` bypass), `SsrfPolicy::PublicOnly` SSRF protection, `tokio::sync::Semaphore` concurrency bounds, per-request timeouts, URL resource blocking (`block_resources` / `default_block_resources`), CDP `PageRenderBackend`, and offline `MockRenderBackend`.
+- **Crawlee-inspired crawl primitives in `seleniumbase-rs-plugin-crawler`**: Added `CrawlRequest`, `EnqueueStrategy`, `EnqueueFilter`, `CrawlRouter` / `CrawlContext` / `RouteHandler` / `RouteOutcome`, `RequestQueue` (FIFO/priority, deduplication, reclaim, atomic persistence), `Dataset` (JSON/JSONL export), `KeyValueStore` (path-safe validated keys + disk persistence), `SessionPool` / `CrawlSession` (error scoring and auto-blocking on `401`/`403`/`429`), `ProxyConfiguration` / `ProxyTier` / `ProxyInfo` (tiered fallback, session stickiness, credential redaction), `ConcurrencySettings` / `AutoscaledPool` (token-bucket + adaptive error/429 scaling), and `CrawlStatistics` / `CrawlStatisticsSnapshot`.
+- Added `renovate.json` for automated weekly Cargo, mise, and GitLab CI dependency updates (keeping internal git-pinned `seleniumbase-rs` manually verified), `rustfmt.toml` (`style_edition = "2024"`), and `template/clippy.toml`.
+
+### Fixed
+
+- **`seleniumbase-rs-plugin` (`PluginSet::on_request`)**: Short-circuit immediately on the first blocking network rule, `RequestDecision::Block`, unauthorized `RequestDecision::Fulfill`, hook error, or timeout so downstream intercept hooks are no longer invoked once a request is blocked.
+- **`seleniumbase-rs-plugin-batcher` (`ResumeLog`)**: Offloaded `ResumeLog` open and append I/O (`open_async`, `mark_async`) off Tokio worker threads via `tokio::task::spawn_blocking` without holding mutex guards across `.await`.
+- **`seleniumbase-rs-plugin-extractor` (`TableData::from_html`)**: Inspected direct table section rows and direct `<th>`/`<td>` child cells so `<th scope="row">` cells stay aligned with columns and nested `<table>` elements no longer corrupt outer headers or rows.
+- **`seleniumbase-rs-plugin-imap` (`find_href`)**: Replaced naive substring search with an HTML opening-tag attribute scanner that ignores `data-href=`, comments, and non-tag text while supporting arbitrary whitespace around `=`, single/double/unquoted values, and boolean attributes.
+
+### Changed
+
+- **Version bump & BeautifulRust workspace lints (`0.19.0`)**: Bumped `[workspace.package].version`, internal workspace path crate pins, and `template/Cargo.toml` to `0.19.0`, enabled `[lints] workspace = true` across all 27 workspace crates, and updated `.gitlab-ci.yml` to `UNSLOPPY_VERSION` `v0.10.1`.
+- **Workspace dependency consolidation & pruning**:
+  - Added workspace `axum` (`0.8`) and `tower` (`0.5`) dependencies and registered the unified `renderer` plugin in `seleniumbase-rs-plugins-builtin`.
+  - Removed redundant direct `async-trait` dependencies from 8 community plugins (`antibot-detector`, `behavior-dataset`, `burp`, `cloud-logging`, `ocr`, `owasp`, `visual-cloud`, `zap`), using the `seleniumbase_rs_plugin::async_trait` re-export instead.
+  - Consolidated shared `base64`, `reqwest`, `rustls`, `tempfile`, `tracing`, and `url` declarations into root `[workspace.dependencies]`, switched `langchain` to `seleniumbase-rs-plugin-extractor.workspace = true`, and removed redundant `tokio` dev-dependency features already enabled by the workspace.
+- **Modularization, CI, template, and docs hygiene**:
+  - Split `crates/seleniumbase-rs-plugin/src/set/core.rs` into focused submodules (`traits.rs`, `core.rs`, `hooks.rs`, `network.rs`, `lifecycle.rs`), keeping every production file under 450 lines.
+  - Updated `.gitlab-ci.yml` to `MISE_VERSION` `v2026.12.21`, `MBX_VERSION` `v2.6.1`, `UNSLOPPY_VERSION` `v0.10.1`, rolling `rust:bookworm` container image, and `mold` linker (`aqua:rui314/mold`) on Linux `mbx` jobs.
+  - Expanded `clippy.toml` with `max-fn-params-bools = 0`, `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`, and `allow-print-in-tests = true`.
+  - Refreshed `template/Cargo.toml` (`rust-version = "1.101"`, `0.19.0` pins, BeautifulRust `[lints]`), `template/src/lib.rs`, `deny.toml` (`BSL-1.0` + comments), `context7.json`, and `README.md`.
+
 ## [0.17.0] - 2026-12-26
 
 ### Changed

@@ -42,6 +42,10 @@ fn bad(why: impl std::fmt::Display) -> PluginError {
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "public serde request schema exposes flat boolean page-part toggles"
+)]
 pub struct Request {
     /// The address to open first; without it the page is read where it is.
     pub url: Option<String>,
@@ -108,10 +112,9 @@ impl Request {
         let wants_page = self.text || self.links || self.tables || self.meta || self.markdown;
         let discover = self.auto.or(self.discover);
         Ok(match discover {
-            Some(true) => Plan::Discover(self.source),
             Some(false) => Plan::Nothing,
             None if wants_page => Plan::Nothing,
-            None => Plan::Discover(self.source),
+            Some(true) | None => Plan::Discover(self.source),
         })
     }
 

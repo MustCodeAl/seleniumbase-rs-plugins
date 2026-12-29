@@ -292,6 +292,41 @@ async fn burp_launch_supports_local_der_file_and_direct_loopback() {
     );
 }
 
+#[tokio::test]
+async fn burp_launch_sets_firefox_pref_without_chromium_switch() {
+    let config = BurpConfig::new()
+        .with_pinned_spki(EC_PIN)
+        .with_loopback_bypass(LoopbackBypass::RouteThroughProxy);
+    let plugin = BurpPlugin::new(config).expect("valid pinned SPKI plugin");
+    let meta = plugin.metadata();
+    assert!(meta.capabilities.covers(&Capability::LaunchPrefs));
+
+    let set = PluginSet::strict().with(plugin).expect("strict set");
+    set.check(&LaunchContext {
+        engine: Engine::WebDriver,
+        family: BrowserFamily::Firefox,
+        headless: true,
+        connecting: false,
+    })
+    .expect("check strict Burp set on Firefox");
+
+    let mut launch = LaunchSettings::default();
+    launch.set_family(BrowserFamily::Firefox);
+    set.before_launch(&mut launch)
+        .await
+        .expect("Firefox before_launch should succeed");
+    assert!(
+        !launch
+            .args
+            .contains(&LOOPBACK_PROXY_BYPASS_SWITCH.to_owned()),
+        "Firefox launch must not receive Chromium bypass switch"
+    );
+    assert_eq!(
+        launch.prefs.get("network.proxy.allow_hijacking_localhost"),
+        Some(&json!(true))
+    );
+}
+
 #[test]
 fn burp_xml_round_trip_escapes_xml_and_har_and_netscape_cookies_render_cleanly() {
     let raw_request = b"POST /api/search?q=a&b=<1> HTTP/1.1\r\nHost: app.example.test\r\nContent-Type: application/json\r\n\r\n{\"q\":\"a&b\"}"
@@ -312,8 +347,7 @@ fn burp_xml_round_trip_escapes_xml_and_har_and_netscape_cookies_render_cleanly()
     .with_host_ip("203.0.113.10")
     .with_comment("needs review <high> & \"quoted\" 'text'");
 
-    let export =
-        BurpXmlExport::new("2026-12-23T20:05:00Z", vec![item.clone()]).with_burp_version("2025.1");
+    let export = BurpXmlExport::new("2026-12-23T20:05:00Z", vec![item]).with_burp_version("2025.1");
     let xml = export.to_xml();
     assert!(xml.contains("burpVersion=\"2025.1\""));
     assert!(xml.contains("exportTime=\"2026-12-23T20:05:00Z\""));
@@ -427,6 +461,19 @@ async fn burp_loopback_api_client_and_export_task_work_offline() {
         .expect("forward to sitemap");
     assert_eq!(sitemap_res["destination"], "sitemap");
 
+    assert_burp_export_task_roundtrip(&api_url).await;
+
+    let recorded = state.lock().expect("state").requests.clone();
+    assert!(recorded.iter().any(|req| {
+        req.method == "POST"
+            && req.target.starts_with("/v0.1/repeater")
+            && req.authorization.as_deref() == Some("Bearer burp-api-secret")
+            && req.body.contains("\"requestBase64\"")
+            && req.body.contains("\"tabName\":\"Login Check\"")
+    }));
+}
+
+async fn assert_burp_export_task_roundtrip(api_url: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let export_path = dir.path().join("traffic.xml");
     let plugin = BurpPlugin::configure(&json!({
@@ -470,26 +517,31 @@ async fn burp_loopback_api_client_and_export_task_work_offline() {
         .run(&ctx)
         .await
         .expect("run Burp XML export task");
-    assert_eq!(summary["format"], "burp-xml");
+    assert_eq!(
+        summary["format"], "burp-xml",
+        "task summary format should be burp-xml"
+    );
 
     let disk_xml = tokio::fs::read_to_string(&export_path)
         .await
         .expect("read exported XML");
     let decoded = BurpXmlExport::from_xml(&disk_xml).expect("parse exported XML");
-    assert_eq!(decoded.items.len(), 1);
+    assert_eq!(
+        decoded.items.len(),
+        1,
+        "exported XML should contain one item"
+    );
 
     let records: Vec<Value> = sink.lines();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0]["format"], "burp-xml");
-
-    let recorded = state.lock().expect("state").requests.clone();
-    assert!(recorded.iter().any(|req| {
-        req.method == "POST"
-            && req.target.starts_with("/v0.1/repeater")
-            && req.authorization.as_deref() == Some("Bearer burp-api-secret")
-            && req.body.contains("\"requestBase64\"")
-            && req.body.contains("\"tabName\":\"Login Check\"")
-    }));
+    assert_eq!(
+        records.len(),
+        1,
+        "sink should receive one export summary record"
+    );
+    assert_eq!(
+        records[0]["format"], "burp-xml",
+        "sink record format should be burp-xml"
+    );
 }
 
 #[tokio::test]

@@ -161,7 +161,8 @@ mod tests {
         );
 
         let timer = Arc::new(ManualTimer::new());
-        let clock = Clock::new(timer.clone());
+        let timer_clone = Arc::clone(&timer);
+        let clock = Clock::new(timer_clone);
         let queue = HostQueue::new(1, Duration::from_secs(1));
 
         block_on(queue.acquire("shop.example", clock.clone()));

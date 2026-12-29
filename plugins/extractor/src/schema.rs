@@ -22,6 +22,7 @@ pub const MAX_PROBLEMS: usize = 200;
 /// Where a schema was found, which says how its fields are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Source {
     /// A JSON-LD block: `item` is the `@type`, a field has a dotted `path`.
     JsonLd,
@@ -60,6 +61,10 @@ pub struct Field {
     pub all: bool,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires a by-reference predicate signature"
+)]
 fn is_zero(count: &usize) -> bool {
     *count == 0
 }
@@ -100,6 +105,7 @@ pub struct Schema {
 /// A field as a caller writes it in a `select` map: a selector, or more.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum FieldSpec {
     /// Just a selector; the text of the first match.
     Selector(String),
@@ -260,12 +266,11 @@ impl Schema {
                 let samples: Vec<String> = raw
                     .get("samples")
                     .and_then(Value::as_array)
-                    .map(|list| {
+                    .map_or_default(|list| {
                         list.iter()
                             .filter_map(|s| s.as_str().map(str::to_owned))
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 let present = raw.get("present").and_then(Value::as_u64)?;
                 let total = raw.get("total").and_then(Value::as_u64)?;
                 Some(Field {

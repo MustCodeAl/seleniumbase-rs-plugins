@@ -278,7 +278,10 @@ fn explore_page_dispatches_cdp_mouse_wheel_key_events_and_traverses_same_origin_
     );
     assert_eq!(report.visits.len(), 2);
     assert!(report.cdp_input_dispatched);
-    assert!(!report.steps.is_empty());
+    assert!(
+        !report.steps.is_empty(),
+        "live site exploration should record action steps"
+    );
     assert!(report.steps.len() <= 10);
 
     assert!(report.target_selectors.contains(&"#search-docs".to_owned()));
@@ -432,7 +435,15 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
     );
     assert_eq!(summary["site_journey"]["pages_visited"], 2);
     assert_eq!(summary["site_journey"]["cdp_input_dispatched"], true);
-    assert!(summary["exported"].as_str().unwrap().lines().count() == 3);
+    assert_eq!(
+        summary["exported"]
+            .as_str()
+            .expect("exported jsonl")
+            .lines()
+            .count(),
+        3,
+        "should export 3 JSONL records"
+    );
 
     let lines = sink.lines();
     assert_eq!(lines.len(), 2);
@@ -442,8 +453,14 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
         live_sample.page_url.as_deref(),
         Some("https://docs.example.com/")
     );
-    assert!(!live_sample.action_path.is_empty());
-    assert!(!live_sample.target_selectors.is_empty());
+    assert!(
+        !live_sample.action_path.is_empty(),
+        "live sample should record action_path"
+    );
+    assert!(
+        !live_sample.target_selectors.is_empty(),
+        "live sample should record target_selectors"
+    );
 
     let page2 = RecordingPage::new()
         .at("about:blank")

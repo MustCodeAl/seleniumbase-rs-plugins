@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::validate_spki_sha256_pin;
+pub use seleniumbase_rs_security_common::proxy::LOOPBACK_PROXY_BYPASS_SWITCH;
+use seleniumbase_rs_security_common::proxy::{clamp_http_timeout_secs, is_loopback_url};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -20,8 +22,6 @@ pub const DEFAULT_CA_CERT_URL: &str = "http://burp/cert";
 pub const DEFAULT_API_KEY_ENV: &str = "BURP_API_KEY";
 /// Default per-request HTTP timeout for Burp CA and API calls in seconds.
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 30;
-/// Chromium proxy bypass rule that routes loopback addresses through the local proxy.
-pub const LOOPBACK_PROXY_BYPASS_SWITCH: &str = "--proxy-bypass-list=<-loopback>";
 
 /// Whether Chromium loopback traffic should be routed through the Burp proxy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -207,13 +207,7 @@ impl BurpConfig {
     /// Sets the per-request HTTP timeout (non-zero sub-second durations are clamped up to 1 second).
     #[must_use]
     pub const fn with_http_timeout(mut self, timeout: Duration) -> Self {
-        self.http_timeout_secs = if timeout.is_zero() {
-            0
-        } else if timeout.as_secs() == 0 {
-            1
-        } else {
-            timeout.as_secs()
-        };
+        self.http_timeout_secs = clamp_http_timeout_secs(timeout);
         self
     }
 
@@ -249,9 +243,7 @@ impl BurpConfig {
     /// Returns `true` when [`Self::proxy_url`] targets a loopback host.
     #[must_use]
     pub fn is_loopback_proxy(&self) -> bool {
-        Url::parse(&self.proxy_url)
-            .ok()
-            .is_some_and(|parsed| is_loopback_url(&parsed))
+        Url::parse(&self.proxy_url).is_ok_and(|parsed| is_loopback_url(&parsed))
     }
 
     /// Validates proxy URL, CA source, optional loopback API URL, and timeout settings.
@@ -309,13 +301,4 @@ pub(crate) fn validate_http_url(raw: &str, context: &'static str) -> Result<Url>
         return Err(BurpError::InvalidConfig(format!("{context}: missing host")));
     }
     Ok(parsed)
-}
-
-pub(crate) fn is_loopback_url(parsed: &Url) -> bool {
-    match parsed.host() {
-        Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
-        Some(url::Host::Ipv6(addr)) => addr.is_loopback(),
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        None => false,
-    }
 }

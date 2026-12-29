@@ -1,7 +1,6 @@
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, Metadata, Plugin, PluginError, Result, Task, TaskContext,
-    config::options,
+    async_trait, config::options,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};

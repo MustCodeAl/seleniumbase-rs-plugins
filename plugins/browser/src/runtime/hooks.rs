@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use seleniumbase_rs_plugin::{
-    BrowserHandle, ContextSettings, Engine, LaunchSettings, Metadata, NavOutcome, NetworkInterest,
-    PageHandle, Plugin, PluginError, Requirements, Result, Task, TaskContext, async_trait,
+    BrowserFamily, BrowserHandle, ContextSettings, Engine, LaunchSettings, Metadata, NavOutcome,
+    NetworkInterest, PageHandle, Plugin, PluginError, Requirements, Result, Task, TaskContext,
+    async_trait,
 };
 use serde_json::{Value, json};
 
@@ -101,10 +102,11 @@ impl Plugin for BrowserSession {
     }
 
     fn task(&self) -> Option<&dyn Task> {
-        self.config
-            .browser
-            .is_chromium()
-            .then_some(self as &dyn Task)
+        if self.config.browser.is_chromium() {
+            Some(self)
+        } else {
+            None
+        }
     }
 
     fn network(&self) -> NetworkInterest {
@@ -138,6 +140,9 @@ impl Plugin for BrowserSession {
 
         match self.config.browser {
             TargetBrowser::Chromium => {
+                if let Some(ref dir) = resolved.user_data_dir {
+                    launch.set_user_data_dir(dir.clone());
+                }
                 if let Some(ref locale) = resolved.locale {
                     let arg = format!("--lang={locale}");
                     if !launch.args.contains(&arg) {
@@ -152,18 +157,26 @@ impl Plugin for BrowserSession {
                 }
             }
             TargetBrowser::Firefox => {
+                if let Some(ref dir) = resolved.user_data_dir {
+                    launch.set_user_data_dir(dir.clone());
+                }
                 if let Some(ref locale) = resolved.locale {
-                    launch
-                        .prefs
-                        .insert("intl.accept_languages".to_owned(), json!(locale));
-                    launch
-                        .prefs
-                        .insert("intl.locale.requested".to_owned(), json!(locale));
+                    launch.firefox_pref("intl.accept_languages", json!(locale));
+                    launch.firefox_pref("intl.locale.requested", json!(locale));
+                }
+                if let Some([lat, lon]) = resolved.geolocation {
+                    launch.firefox_pref("geo.enabled", json!(true));
+                    let provider_payload = json!({
+                        "location": { "lat": lat, "lng": lon },
+                        "accuracy": 100.0
+                    });
+                    launch.firefox_pref(
+                        "geo.provider.network.url",
+                        json!(format!("data:application/json,{provider_payload}")),
+                    );
                 }
                 if let Some(ref ua) = resolved.user_agent {
-                    launch
-                        .prefs
-                        .insert("general.useragent.override".to_owned(), json!(ua));
+                    launch.firefox_pref("general.useragent.override", json!(ua));
                 }
                 if launch.proxy.is_none()
                     && let Some((idx, proxy_url)) = self.next_proxy(ProxyTarget::Browser)
@@ -195,6 +208,7 @@ impl Plugin for BrowserSession {
     }
 
     async fn on_browser(&self, browser: &dyn BrowserHandle) -> Result<()> {
+        self.live().browser_family = Some(browser.family());
         if self.config.save_on_close && browser.engine() != Engine::Cdp {
             return Err(PluginError::other(
                 "browser: `save_on_close` requires the pure CDP engine (`before_close` hook)",
@@ -233,14 +247,20 @@ impl Plugin for BrowserSession {
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
-        let (script, resolved) = {
+        let (script, resolved, browser_family) = {
             let live = self.live();
-            (live.storage_init_script.clone(), live.identity.clone())
+            (
+                live.storage_init_script.clone(),
+                live.identity.clone(),
+                live.browser_family,
+            )
         };
         if let Some(src) = script {
             page.add_init_script(&src).await?;
         }
-        if page.engine() == Engine::Cdp {
+        let is_chromium = self.config.browser.is_chromium()
+            && browser_family.is_none_or(|family| family == BrowserFamily::Chromium);
+        if page.engine() == Engine::Cdp && is_chromium {
             let mut overrides = Vec::with_capacity(MAX_CDP_OVERRIDES);
             if let Some(ref locale) = resolved.locale {
                 overrides.push(Some(

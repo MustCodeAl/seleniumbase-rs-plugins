@@ -385,6 +385,10 @@ impl OptionSpec {
 
     /// Marks whether callers must supply this option.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter mirrors the boolean `required` field"
+    )]
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
         self

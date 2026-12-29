@@ -32,15 +32,32 @@ pub(crate) fn audit_permissions_policy(url: &str, raw: &str, findings: &mut Vec<
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AllowCredentials {
+    Allowed,
+    Disallowed,
+}
+
+impl AllowCredentials {
+    const fn is_allowed(self) -> bool {
+        matches!(self, Self::Allowed)
+    }
+}
+
 pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Finding>) {
     let Some(acao) = find_first_header(ctx.headers, "access-control-allow-origin") else {
         return;
     };
     let acao_trimmed = acao.trim();
-    let allow_creds = find_first_header(ctx.headers, "access-control-allow-credentials")
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+    let allow_creds = if find_first_header(ctx.headers, "access-control-allow-credentials")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    {
+        AllowCredentials::Allowed
+    } else {
+        AllowCredentials::Disallowed
+    };
 
-    if acao_trimmed == "*" && allow_creds {
+    if acao_trimmed == "*" && allow_creds.is_allowed() {
         findings.push(
             Finding::new(
                 "OWASP-CORS-WILDCARD-CREDENTIALS",
@@ -61,7 +78,7 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
             ),
         );
     } else if acao_trimmed.eq_ignore_ascii_case("null") {
-        let sev = if allow_creds {
+        let sev = if allow_creds.is_allowed() {
             Severity::High
         } else {
             Severity::Medium
@@ -78,7 +95,8 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
             .wstg("WSTG-CLNT-07")
             .location(ctx.url)
             .evidence(format!(
-                "Access-Control-Allow-Origin: {acao_trimmed}, Allow-Credentials: {allow_creds}"
+                "Access-Control-Allow-Origin: {acao_trimmed}, Allow-Credentials: {}",
+                allow_creds.is_allowed()
             ))
             .description(
                 "Sandboxed iframes (`sandbox=\"allow-scripts\"`) and `file:`/`data:` contexts send `Origin: null`, bypassing origin restrictions.",
@@ -102,58 +120,68 @@ pub(crate) fn audit_cors(ctx: &HeaderAuditContext<'_>, findings: &mut Vec<Findin
             .remediation("Verify this endpoint carries only public data, or restrict ACAO to specific trusted origins."),
         );
     } else {
-        if let Some(req_origin) = ctx.request_origin
-            && acao_trimmed.eq_ignore_ascii_case(req_origin.trim())
-        {
-            let sev = if allow_creds {
-                Severity::High
-            } else {
-                Severity::Medium
-            };
-            findings.push(
-                Finding::new(
-                    "OWASP-CORS-REFLECTED-ORIGIN",
-                    "CORS `Access-Control-Allow-Origin` reflects request `Origin` header",
-                    sev,
-                    OwaspCategory::A01BrokenAccessControl,
-                    AuditorKind::Headers,
-                )
-                .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
-                .wstg("WSTG-CLNT-07")
-                .location(ctx.url)
-                .evidence(format!(
-                    "Origin={req_origin}, ACAO={acao_trimmed}, Allow-Credentials={allow_creds}"
-                ))
-                .description(
-                    "The response echoes the request's `Origin` header into `Access-Control-Allow-Origin`; ensure only strictly allowlisted origins are reflected.",
-                )
-                .remediation(
-                    "Verify the reflected origin matches a static server-side allowlist (not substring/regex suffix matches) before echoing.",
-                ),
-            );
-        }
+        audit_cors_explicit_origin(ctx, acao_trimmed, allow_creds, findings);
+    }
+}
 
-        let has_vary_origin = find_all_headers(ctx.headers, "vary").iter().any(|v| {
-            v.split(',')
-                .any(|item| item.trim().eq_ignore_ascii_case("origin"))
-        });
-        if !has_vary_origin {
-            findings.push(
-                Finding::new(
-                    "OWASP-CORS-MISSING-VARY-ORIGIN",
-                    "Dynamic `Access-Control-Allow-Origin` omits `Vary: Origin`",
-                    Severity::Low,
-                    OwaspCategory::A05SecurityMisconfiguration,
-                    AuditorKind::Headers,
-                )
-                .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
-                .wstg("WSTG-CLNT-07")
-                .location(ctx.url)
-                .evidence(format!("Access-Control-Allow-Origin: {acao_trimmed}"))
-                .description("Without `Vary: Origin`, shared caches may serve an origin-specific CORS header to unintended origins.")
-                .remediation("Add `Vary: Origin` whenever `Access-Control-Allow-Origin` varies per request."),
-            );
-        }
+fn audit_cors_explicit_origin(
+    ctx: &HeaderAuditContext<'_>,
+    acao_trimmed: &str,
+    allow_creds: AllowCredentials,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(req_origin) = ctx.request_origin
+        && acao_trimmed.eq_ignore_ascii_case(req_origin.trim())
+    {
+        let sev = if allow_creds.is_allowed() {
+            Severity::High
+        } else {
+            Severity::Medium
+        };
+        findings.push(
+            Finding::new(
+                "OWASP-CORS-REFLECTED-ORIGIN",
+                "CORS `Access-Control-Allow-Origin` reflects request `Origin` header",
+                sev,
+                OwaspCategory::A01BrokenAccessControl,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
+            .wstg("WSTG-CLNT-07")
+            .location(ctx.url)
+            .evidence(format!(
+                "Origin={req_origin}, ACAO={acao_trimmed}, Allow-Credentials={}",
+                allow_creds.is_allowed()
+            ))
+            .description(
+                "The response echoes the request's `Origin` header into `Access-Control-Allow-Origin`; ensure only strictly allowlisted origins are reflected.",
+            )
+            .remediation(
+                "Verify the reflected origin matches a static server-side allowlist (not substring/regex suffix matches) before echoing.",
+            ),
+        );
+    }
+
+    let has_vary_origin = find_all_headers(ctx.headers, "vary").iter().any(|v| {
+        v.split(',')
+            .any(|item| item.trim().eq_ignore_ascii_case("origin"))
+    });
+    if !has_vary_origin {
+        findings.push(
+            Finding::new(
+                "OWASP-CORS-MISSING-VARY-ORIGIN",
+                "Dynamic `Access-Control-Allow-Origin` omits `Vary: Origin`",
+                Severity::Low,
+                OwaspCategory::A05SecurityMisconfiguration,
+                AuditorKind::Headers,
+            )
+            .cwe(cwe::PERMISSIVE_CROSS_DOMAIN_POLICY)
+            .wstg("WSTG-CLNT-07")
+            .location(ctx.url)
+            .evidence(format!("Access-Control-Allow-Origin: {acao_trimmed}"))
+            .description("Without `Vary: Origin`, shared caches may serve an origin-specific CORS header to unintended origins.")
+            .remediation("Add `Vary: Origin` whenever `Access-Control-Allow-Origin` varies per request."),
+        );
     }
 }
 

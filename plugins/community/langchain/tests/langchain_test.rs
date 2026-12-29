@@ -190,7 +190,7 @@ fn test_loader_options() {
 
 #[tokio::test]
 async fn test_loader_recording_page() {
-    let html = r#"
+    let html = r"
         <html>
         <head><title>Dynamic Page</title></head>
         <body>
@@ -200,7 +200,7 @@ async fn test_loader_recording_page() {
             </article>
         </body>
         </html>
-    "#;
+    ";
 
     let page = RecordingPage::new()
         .at("https://example.com/dynamic")
@@ -614,7 +614,7 @@ async fn test_task_dispatches_tool_and_loader_actions() {
     assert_eq!(nav_out["result"], "Navigated to https://example.com/start");
     assert_eq!(recording_browser.live_pages(), 0);
 
-    let html = r#"<html><head><title>LangChain Task</title></head><body><h1>Docs</h1><p>Ready.</p></body></html>"#;
+    let html = r"<html><head><title>LangChain Task</title></head><body><h1>Docs</h1><p>Ready.</p></body></html>";
     let page = RecordingPage::new()
         .at("https://example.com/docs")
         .evaluating(

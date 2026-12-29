@@ -357,7 +357,8 @@ mod tests {
             assert!(is_host(good), "{good}");
         }
         let long_label = "a".repeat(64);
-        let long_host = vec!["a"; 127].join(".") + "a";
+        let mut long_host = vec!["a"; 127].join(".");
+        long_host.push('a');
         for bad in [
             "",
             ".",

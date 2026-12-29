@@ -3,12 +3,13 @@
 /// Masks sensitive tokens or secret values so reports never persist raw credentials.
 #[must_use]
 pub fn redact_secret(raw: &str) -> String {
+    const FULL_REDACT_MAX_LEN: usize = 8;
+    const REDACT_PREFIX_LEN: usize = 4;
+
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    const FULL_REDACT_MAX_LEN: usize = 8;
-    const REDACT_PREFIX_LEN: usize = 4;
     let chars: Vec<char> = trimmed.chars().collect();
     if chars.len() <= FULL_REDACT_MAX_LEN {
         return "[redacted]".to_owned();

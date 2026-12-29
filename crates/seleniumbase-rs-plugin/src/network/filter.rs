@@ -182,7 +182,8 @@ impl NetworkInterest {
 
 /// Whether `text` matches `pattern`, where `*` stands for any run of
 /// characters (also none) and `?` for exactly one.
-pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
+#[must_use]
+pub fn glob_match(pattern: &str, text: &str) -> bool {
     if pattern.is_ascii() && text.is_ascii() {
         glob_match_ascii(pattern.as_bytes(), text.as_bytes())
     } else {

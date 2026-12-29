@@ -14,8 +14,10 @@ use crate::report::{JsError, Report};
 use crate::state::{self, Loaded};
 use crate::url::{WebUrl, normalise};
 
-use super::artifacts::persist_artifacts;
-use super::page::{fetch_robots_page, fetch_sitemap_page, record_landed, visit_page};
+use super::artifacts::{ArtifactTargets, persist_artifacts};
+use super::page::{
+    build_page_script, fetch_robots_page, fetch_sitemap_page, record_landed, visit_page,
+};
 use super::types::{Crawl, MAX_STARTS, SAVE_EVERY, TaskInput, Visit, VisitOptions};
 
 /// What the hooks know about the crawl that is running.
@@ -167,7 +169,7 @@ impl Crawler {
             || self.config.warc_output.is_some()
             || self.config.graph_output.is_some();
         let artifacts = if needs_artifacts {
-            Some(cx.artifacts(NAME)?)
+            Some(cx.artifacts_shared(NAME)?)
         } else {
             None
         };
@@ -219,17 +221,19 @@ impl Crawler {
             (live.js_errors.clone(), live.js_total)
         };
         let (report, statuses, warc_pages) = crawl.into_report(&self.config, js_errors, js_total);
-        if let Some(writer) = artifacts {
+        let report = if let Some(writer) = artifacts {
             const MS_PER_SECOND: u64 = 1_000;
-            persist_artifacts(
-                &self.config,
+            self.persist_artifacts_async(
                 writer,
-                &report,
-                &statuses,
-                &warc_pages,
+                report,
+                statuses,
+                warc_pages,
                 cx.clock().now_ms() / MS_PER_SECOND,
-            )?;
-        }
+            )
+            .await?
+        } else {
+            report
+        };
         let mut summary = report.to_json();
         summary["resumed"] = json!(did_resume);
         if let Some(why) = ignored {
@@ -240,6 +244,30 @@ impl Crawler {
             judged: false,
         });
         Ok(summary)
+    }
+
+    async fn persist_artifacts_async(
+        &self,
+        writer: Arc<dyn seleniumbase_rs_plugin::ArtifactWriter>,
+        report: Report,
+        statuses: std::collections::BTreeMap<String, u16>,
+        warc_pages: Vec<super::types::WarcPage>,
+        now_epoch_s: u64,
+    ) -> Result<Report> {
+        let targets = ArtifactTargets::from_config(&self.config);
+        tokio::task::spawn_blocking(move || {
+            persist_artifacts(
+                &targets,
+                writer.as_ref(),
+                &report,
+                &statuses,
+                &warc_pages,
+                now_epoch_s,
+            )?;
+            Ok(report)
+        })
+        .await
+        .map_err(|error| PluginError::with_source("crawler: artifact write failed", error))?
     }
 
     async fn save_async(&self, crawl: &Crawl, hash: &str) -> Result<()> {
@@ -300,8 +328,7 @@ impl Crawler {
                 .or(self.config.wait_for.as_deref()),
             wait_ms: input.wait_ms.or(self.config.wait_ms),
             scroll_y: input.scroll_y.or(self.config.scroll_y),
-            extract: input.extract.as_ref().or(self.config.extract.as_ref()),
-            markdown: input.markdown.unwrap_or(self.config.markdown),
+            page_script: build_page_script(config, input),
         };
 
         while let Some(item) = crawl.next_item(config.max_pages) {
@@ -337,7 +364,7 @@ impl Crawler {
 
             let index = crawl.begin_visit(&item.url);
             self.set_current(Some(&item.url));
-            let line = match visit_page(page, &self.config, &item, &visit_opts).await? {
+            let line = match visit_page(page, &item, &visit_opts).await? {
                 Visit::Failed { error, broken } => {
                     if broken {
                         const SYNTHETIC_NOT_FOUND_STATUS: u16 = 404;

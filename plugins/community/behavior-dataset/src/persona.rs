@@ -42,7 +42,7 @@ impl PersonaKind {
         Self::DistractedBrowser,
     ];
 
-    /// Canonical snake_case identifier for this persona.
+    /// Canonical `snake_case` identifier for this persona.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

@@ -23,31 +23,61 @@ const MIN_SCROLL_PACE: f64 = 0.2;
 const FALLBACK_CURSOR_X: f64 = 400.0;
 const FALLBACK_CURSOR_Y: f64 = 320.0;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveDispatchMode {
+    RecordOnly,
+    DispatchToPage,
+}
+
+impl LiveDispatchMode {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "converts the config boolean into the semantic LiveDispatchMode enum"
+    )]
+    pub(crate) const fn from_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::DispatchToPage
+        } else {
+            Self::RecordOnly
+        }
+    }
+
+    const fn is_live(self) -> bool {
+        matches!(self, Self::DispatchToPage)
+    }
+}
+
+pub(crate) struct DispatchContext<'a> {
+    pub(crate) page: &'a dyn PageHandle,
+    pub(crate) humanizer: &'a mut Humanizer,
+    pub(crate) profile: &'a PersonaProfile,
+    pub(crate) rng: &'a mut Rng,
+    pub(crate) timeline: &'a mut TimelineBuilder,
+    pub(crate) mode: LiveDispatchMode,
+    pub(crate) cdp_supported: &'a mut bool,
+}
+
 pub(crate) async fn dispatch_pointer_approach(
-    page: &dyn PageHandle,
-    humanizer: &mut Humanizer,
-    profile: &PersonaProfile,
-    rng: &mut Rng,
-    timeline: &mut TimelineBuilder,
+    ctx: &mut DispatchContext<'_>,
     target_widths: &mut Vec<f64>,
     element: &DiscoveredElement,
     action: PointerAction,
-    dispatch_live: bool,
-    cdp_supported: &mut bool,
 ) -> PluginResult<bool> {
     let rect = element.rect();
-    let from = timeline
+    let from = ctx
+        .timeline
         .cursor()
         .unwrap_or_else(|| Point::new(rect.x, rect.y));
-    let to = humanizer.target_point(rect);
-    let path = humanizer.mouse_path(from, to, rect.width);
+    let to = ctx.humanizer.target_point(rect);
+    let path = ctx.humanizer.mouse_path(from, to, rect.width);
 
     let mut used_cdp = false;
     for step in &path {
-        timeline.push_move(step.at, step.wait.as_secs_f64() * MS_PER_SECOND);
-        if dispatch_live && *cdp_supported {
-            match page
+        ctx.timeline
+            .push_move(step.at, step.wait.as_secs_f64() * MS_PER_SECOND);
+        if ctx.mode.is_live() && *ctx.cdp_supported {
+            match ctx
+                .page
                 .send(
                     "Input.dispatchMouseEvent",
                     json!({
@@ -60,7 +90,7 @@ pub(crate) async fn dispatch_pointer_approach(
             {
                 Ok(_) => used_cdp = true,
                 Err(PluginError::NotSupported(_)) => {
-                    *cdp_supported = false;
+                    *ctx.cdp_supported = false;
                 }
                 Err(err) => return Err(err),
             }
@@ -70,14 +100,17 @@ pub(crate) async fn dispatch_pointer_approach(
     target_widths.push(rect.width.max(MIN_TARGET_WIDTH_PX));
 
     if action == PointerAction::Click {
-        let settle_ms = rng.range(CLICK_SETTLE_MIN_MS, CLICK_SETTLE_MAX_MS) * profile.dwell_scale;
-        let dwell_ms = humanizer.click_dwell().as_secs_f64() * MS_PER_SECOND * profile.dwell_scale;
-        timeline.push_click(to, settle_ms, dwell_ms);
+        let settle_ms =
+            ctx.rng.range(CLICK_SETTLE_MIN_MS, CLICK_SETTLE_MAX_MS) * ctx.profile.dwell_scale;
+        let dwell_ms =
+            ctx.humanizer.click_dwell().as_secs_f64() * MS_PER_SECOND * ctx.profile.dwell_scale;
+        ctx.timeline.push_click(to, settle_ms, dwell_ms);
 
-        if dispatch_live {
-            if *cdp_supported {
+        if ctx.mode.is_live() {
+            if *ctx.cdp_supported {
                 for event_type in ["mousePressed", "mouseReleased"] {
-                    match page
+                    match ctx
+                        .page
                         .send(
                             "Input.dispatchMouseEvent",
                             json!({
@@ -92,59 +125,54 @@ pub(crate) async fn dispatch_pointer_approach(
                     {
                         Ok(_) => used_cdp = true,
                         Err(PluginError::NotSupported(_)) => {
-                            *cdp_supported = false;
+                            *ctx.cdp_supported = false;
                             break;
                         }
                         Err(err) => return Err(err),
                     }
                 }
             }
-            if !*cdp_supported {
+            if !*ctx.cdp_supported {
                 let sel_json = serde_json::to_string(&element.selector)
                     .unwrap_or_else(|_| "\"body\"".to_owned());
                 let fallback_js = format!(
                     "(() => {{ const el = document.querySelector({sel_json}); if (el) {{ if (typeof el.focus === 'function') el.focus(); if (typeof el.click === 'function') el.click(); }} return true; }})()"
                 );
-                drop(page.evaluate(&fallback_js).await?);
+                drop(ctx.page.evaluate(&fallback_js).await?);
             }
         }
     } else {
-        timeline.reset_stroke();
-        if dispatch_live && !*cdp_supported {
+        ctx.timeline.reset_stroke();
+        if ctx.mode.is_live() && !*ctx.cdp_supported {
             let sel_json =
                 serde_json::to_string(&element.selector).unwrap_or_else(|_| "\"body\"".to_owned());
             let fallback_js = format!(
                 "(() => {{ const el = document.querySelector({sel_json}); if (el) el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true }})); return true; }})()"
             );
-            drop(page.evaluate(&fallback_js).await?);
+            drop(ctx.page.evaluate(&fallback_js).await?);
         }
     }
 
     Ok(used_cdp)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_typing_sequence(
-    page: &dyn PageHandle,
-    humanizer: &mut Humanizer,
-    profile: &PersonaProfile,
-    rng: &mut Rng,
-    timeline: &mut TimelineBuilder,
+    ctx: &mut DispatchContext<'_>,
     selector: &str,
     phrase: &str,
-    dispatch_live: bool,
-    cdp_supported: &mut bool,
 ) -> PluginResult<bool> {
-    let reaction_ms = humanizer.reaction().as_secs_f64() * MS_PER_SECOND * profile.reaction_scale;
-    timeline.push_pause(reaction_ms);
+    let reaction_ms =
+        ctx.humanizer.reaction().as_secs_f64() * MS_PER_SECOND * ctx.profile.reaction_scale;
+    ctx.timeline.push_pause(reaction_ms);
 
     let mut used_cdp = false;
-    for keystroke in humanizer.typing_plan(phrase) {
+    for keystroke in ctx.humanizer.typing_plan(phrase) {
         let wait_ms = keystroke.wait.as_secs_f64() * MS_PER_SECOND;
-        let dwell_ms = rng
+        let dwell_ms = ctx
+            .rng
             .gaussian(KEY_DWELL_MEAN_MS, KEY_DWELL_STDDEV_MS)
             .clamp(KEY_DWELL_MIN_MS, KEY_DWELL_MAX_MS)
-            * profile.dwell_scale;
+            * ctx.profile.dwell_scale;
         let (label, key_params) = match keystroke.action {
             KeyAction::Type(ch) => {
                 let text = ch.to_string();
@@ -181,17 +209,17 @@ pub(crate) async fn dispatch_typing_sequence(
         if label.is_empty() {
             continue;
         }
-        timeline.push_key(label, wait_ms, dwell_ms);
+        ctx.timeline.push_key(label, wait_ms, dwell_ms);
 
-        if dispatch_live
-            && *cdp_supported
+        if ctx.mode.is_live()
+            && *ctx.cdp_supported
             && let Some((down, up)) = key_params
         {
             for payload in [down, up] {
-                match page.send("Input.dispatchKeyEvent", payload).await {
+                match ctx.page.send("Input.dispatchKeyEvent", payload).await {
                     Ok(_) => used_cdp = true,
                     Err(PluginError::NotSupported(_)) => {
-                        *cdp_supported = false;
+                        *ctx.cdp_supported = false;
                         break;
                     }
                     Err(err) => return Err(err),
@@ -200,39 +228,36 @@ pub(crate) async fn dispatch_typing_sequence(
         }
     }
 
-    if dispatch_live && !*cdp_supported {
+    if ctx.mode.is_live() && !*ctx.cdp_supported {
         let sel_json = serde_json::to_string(selector).unwrap_or_else(|_| "\"input\"".to_owned());
         let val_json = serde_json::to_string(phrase).unwrap_or_else(|_| "\"\"".to_owned());
         let fallback_js = format!(
             "(() => {{ const el = document.querySelector({sel_json}); if (el && 'value' in el) {{ el.value = {val_json}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); }} return true; }})()"
         );
-        drop(page.evaluate(&fallback_js).await?);
+        drop(ctx.page.evaluate(&fallback_js).await?);
     }
 
     Ok(used_cdp)
 }
 
 pub(crate) async fn dispatch_scroll_burst(
-    page: &dyn PageHandle,
-    humanizer: &mut Humanizer,
-    profile: &PersonaProfile,
-    timeline: &mut TimelineBuilder,
+    ctx: &mut DispatchContext<'_>,
     dy: f64,
-    dispatch_live: bool,
-    cdp_supported: &mut bool,
 ) -> PluginResult<bool> {
-    let pace = profile.scroll_pace.max(MIN_SCROLL_PACE);
-    let cursor = timeline
+    let scroll_speed = ctx.profile.scroll_pace.max(MIN_SCROLL_PACE);
+    let cursor = ctx
+        .timeline
         .cursor()
         .unwrap_or_else(|| Point::new(FALLBACK_CURSOR_X, FALLBACK_CURSOR_Y));
     let mut used_cdp = false;
 
-    for notch in humanizer.scroll_plan(dy) {
-        let wait_ms = notch.wait.as_secs_f64() * MS_PER_SECOND / pace;
-        timeline.push_scroll(notch.dy, wait_ms);
+    for notch in ctx.humanizer.scroll_plan(dy) {
+        let wait_ms = notch.wait.as_secs_f64() * MS_PER_SECOND / scroll_speed;
+        ctx.timeline.push_scroll(notch.dy, wait_ms);
 
-        if dispatch_live && *cdp_supported {
-            match page
+        if ctx.mode.is_live() && *ctx.cdp_supported {
+            match ctx
+                .page
                 .send(
                     "Input.dispatchMouseEvent",
                     json!({
@@ -247,16 +272,16 @@ pub(crate) async fn dispatch_scroll_burst(
             {
                 Ok(_) => used_cdp = true,
                 Err(PluginError::NotSupported(_)) => {
-                    *cdp_supported = false;
+                    *ctx.cdp_supported = false;
                 }
                 Err(err) => return Err(err),
             }
         }
     }
 
-    if dispatch_live && !*cdp_supported {
+    if ctx.mode.is_live() && !*ctx.cdp_supported {
         let fallback_js = format!("(() => {{ window.scrollBy(0, {dy:.2}); return true; }})()");
-        drop(page.evaluate(&fallback_js).await?);
+        drop(ctx.page.evaluate(&fallback_js).await?);
     }
 
     Ok(used_cdp)

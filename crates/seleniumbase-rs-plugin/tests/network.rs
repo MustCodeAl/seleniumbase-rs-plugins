@@ -63,7 +63,7 @@ impl Plugin for Net {
     }
     async fn on_request(&self, request: &RequestView) -> Result<RequestDecision> {
         let cookie = request.headers.get("Cookie").cloned().unwrap_or_default();
-        self.log.lock().unwrap().push(format!(
+        self.log.lock().expect("lock network log").push(format!(
             "{}:request {} cookie={cookie}",
             self.name, request.url
         ));
@@ -77,7 +77,7 @@ impl Plugin for Net {
             || "none".to_owned(),
             |b| String::from_utf8_lossy(b).into_owned(),
         );
-        self.log.lock().unwrap().push(format!(
+        self.log.lock().expect("lock network log").push(format!(
             "{}:response {} body={body} truncated={} cookie={}",
             self.name,
             response.status,
@@ -101,7 +101,7 @@ fn log() -> Log {
 }
 
 fn entries(log: &Log) -> Vec<String> {
-    log.lock().unwrap().clone()
+    log.lock().expect("lock network log").clone()
 }
 
 fn get(url: &str) -> RequestView {
@@ -242,7 +242,7 @@ fn a_plugin_with_intercept_contributes_rules_and_filters() {
     let merged = set.interest();
     assert_eq!(merged.rules.len(), 2);
     assert_eq!(merged.intercept.len(), 1);
-    assert!(merged.observe.is_empty());
+    assert!(merged.observe.is_empty(), "expected no observe filters");
 }
 
 #[test]
@@ -333,8 +333,9 @@ fn any_block_wins_whatever_the_order_and_names_the_first_plugin_that_blocked() {
             RequestDecision::Block("blocker: no ads".into()),
             "blocker_first = {blocker_first}"
         );
-        // Everyone is asked, so observers do not miss requests.
-        assert_eq!(entries(&log).len(), 2);
+        // Once blocked, downstream intercept hooks are short-circuited.
+        let expected_calls = if blocker_first { 1 } else { 2 };
+        assert_eq!(entries(&log).len(), expected_calls);
     }
 }
 
@@ -377,7 +378,7 @@ fn a_blocking_rule_blocks_without_calling_the_plugin() {
         drive_request(&set, get("https://x.test/a.png")),
         RequestDecision::Continue
     );
-    assert!(entries(&log).is_empty());
+    assert!(entries(&log).is_empty(), "expected no network log entries");
 }
 
 #[test]
@@ -421,7 +422,7 @@ fn a_plugin_without_net_intercept_is_never_asked_and_cannot_block() {
         drive_request(&set, get("https://x.test/")),
         RequestDecision::Continue
     );
-    assert!(entries(&log).is_empty());
+    assert!(entries(&log).is_empty(), "expected no network log entries");
 }
 
 #[test]
@@ -639,4 +640,110 @@ fn fulfill_requires_net_fulfill_capability_and_block_wins() {
             "fulfiller_first = {fulfiller_first}"
         );
     }
+}
+
+#[test]
+fn on_request_short_circuits_downstream_hooks_after_block() {
+    // 1. A declarative blocking rule prevents downstream on_request hooks from running.
+    let rule_log = log();
+    let rule_set = PluginSet::new()
+        .with(
+            Net::new("rules", &rule_log)
+                .caps([Capability::NetIntercept])
+                .interest(
+                    NetworkInterest::none()
+                        .rule(NetRule::block(RequestFilter::any().url("*.gif")))
+                        .intercept(RequestFilter::any()),
+                ),
+        )
+        .unwrap()
+        .with(
+            Net::new("downstream", &rule_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all()),
+        )
+        .unwrap();
+    assert_eq!(
+        drive_request(&rule_set, get("https://x.test/pixel.gif")),
+        RequestDecision::Block("rules: blocked by a network rule".into())
+    );
+    assert!(
+        entries(&rule_log).is_empty(),
+        "no hook should run after a rule block"
+    );
+
+    // 2. A hook returning Block prevents downstream plugins from seeing the request.
+    let block_log = log();
+    let block_set = PluginSet::new()
+        .with(
+            Net::new("blocker", &block_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all())
+                .decide(RequestDecision::Block("denied".into())),
+        )
+        .unwrap()
+        .with(
+            Net::new("downstream", &block_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all()),
+        )
+        .unwrap();
+    assert_eq!(
+        drive_request(&block_set, get("https://x.test/secret")),
+        RequestDecision::Block("blocker: denied".into())
+    );
+    assert_eq!(
+        entries(&block_log),
+        ["blocker:request https://x.test/secret cookie="]
+    );
+
+    // 3. A failing hook blocks and skips downstream plugins.
+    let fail_log = log();
+    let mut flaky = Net::new("flaky", &fail_log)
+        .caps([Capability::NetIntercept])
+        .interest(intercept_all());
+    flaky.fail = true;
+    let fail_set = PluginSet::new()
+        .with(flaky)
+        .unwrap()
+        .with(
+            Net::new("downstream", &fail_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all()),
+        )
+        .unwrap();
+    assert!(matches!(
+        drive_request(&fail_set, get("https://x.test/err")),
+        RequestDecision::Block(_)
+    ));
+    assert_eq!(
+        entries(&fail_log),
+        ["flaky:request https://x.test/err cookie="]
+    );
+
+    // 4. An unauthorized Fulfill blocks immediately and skips downstream plugins.
+    let unauth_log = log();
+    let sample = FulfilledResponse::new(200, Vec::new(), Vec::new());
+    let unauth_set = PluginSet::new()
+        .with(
+            Net::new("unauth", &unauth_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all())
+                .decide(RequestDecision::Fulfill(sample)),
+        )
+        .unwrap()
+        .with(
+            Net::new("downstream", &unauth_log)
+                .caps([Capability::NetIntercept])
+                .interest(intercept_all()),
+        )
+        .unwrap();
+    assert!(matches!(
+        drive_request(&unauth_set, get("https://x.test/fake")),
+        RequestDecision::Block(msg) if msg.contains("net.fulfill")
+    ));
+    assert_eq!(
+        entries(&unauth_log),
+        ["unauth:request https://x.test/fake cookie="]
+    );
 }

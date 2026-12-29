@@ -2,6 +2,7 @@
 
 /// Enables or disables a binary shield protection or runtime check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Toggle {
     /// Turn the protection or check on.
     #[default]

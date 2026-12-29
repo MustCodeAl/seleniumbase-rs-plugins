@@ -77,6 +77,52 @@ async fn spawn_mock_zap(state: Arc<Mutex<MockZapState>>) -> String {
     base_url
 }
 
+fn mock_alerts_payload() -> String {
+    json!({
+        "alerts": [
+            {
+                "pluginId": "10038",
+                "alertRef": "10038-1",
+                "name": "Content Security Policy (CSP) Header Not Set",
+                "risk": "Medium",
+                "confidence": "High",
+                "url": "https://app.example.test/login",
+                "method": "GET",
+                "param": "",
+                "evidence": "",
+                "description": "CSP header was absent on the HTML response.",
+                "solution": "Set a strict Content-Security-Policy header.",
+                "reference": "https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP",
+                "cweid": "693",
+                "wascid": "15",
+                "tags": {
+                    "OWASP_2021_A05": "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+                }
+            },
+            {
+                "pluginId": "40012",
+                "alertRef": "40012",
+                "name": "Cross Site Scripting (Reflected)",
+                "risk": "High",
+                "confidence": "Medium",
+                "url": "https://app.example.test/search?q=test",
+                "method": "GET",
+                "param": "q",
+                "evidence": "<script>alert(1)</script>",
+                "description": "Reflected input was rendered unescaped in HTML.",
+                "solution": "Encode untrusted output for the HTML context.",
+                "reference": "https://owasp.org/www-community/attacks/xss/",
+                "cweid": "79",
+                "wascid": "8",
+                "tags": {
+                    "OWASP_2021_A03": "https://owasp.org/Top10/A03_2021-Injection/"
+                }
+            }
+        ]
+    })
+    .to_string()
+}
+
 async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockZapState>>) {
     let Some(req) = read_http_request(&mut stream).await else {
         return;
@@ -128,49 +174,7 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<MockZapState>
                 json!({"status": "100"}).to_string(),
             )
         } else if req.target.starts_with("/JSON/alert/view/alerts/") {
-            let payload = json!({
-                "alerts": [
-                    {
-                        "pluginId": "10038",
-                        "alertRef": "10038-1",
-                        "name": "Content Security Policy (CSP) Header Not Set",
-                        "risk": "Medium",
-                        "confidence": "High",
-                        "url": "https://app.example.test/login",
-                        "method": "GET",
-                        "param": "",
-                        "evidence": "",
-                        "description": "CSP header was absent on the HTML response.",
-                        "solution": "Set a strict Content-Security-Policy header.",
-                        "reference": "https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP",
-                        "cweid": "693",
-                        "wascid": "15",
-                        "tags": {
-                            "OWASP_2021_A05": "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
-                        }
-                    },
-                    {
-                        "pluginId": "40012",
-                        "alertRef": "40012",
-                        "name": "Cross Site Scripting (Reflected)",
-                        "risk": "High",
-                        "confidence": "Medium",
-                        "url": "https://app.example.test/search?q=test",
-                        "method": "GET",
-                        "param": "q",
-                        "evidence": "<script>alert(1)</script>",
-                        "description": "Reflected input was rendered unescaped in HTML.",
-                        "solution": "Encode untrusted output for the HTML context.",
-                        "reference": "https://owasp.org/www-community/attacks/xss/",
-                        "cweid": "79",
-                        "wascid": "8",
-                        "tags": {
-                            "OWASP_2021_A03": "https://owasp.org/Top10/A03_2021-Injection/"
-                        }
-                    }
-                ]
-            });
-            (200u16, "application/json", payload.to_string())
+            (200u16, "application/json", mock_alerts_payload())
         } else {
             (
                 404u16,
@@ -319,6 +323,41 @@ async fn zap_launch_reads_local_ca_cert_and_respects_direct_loopback() {
         !launch
             .args
             .contains(&LOOPBACK_PROXY_BYPASS_SWITCH.to_owned())
+    );
+}
+
+#[tokio::test]
+async fn zap_launch_sets_firefox_pref_without_chromium_switch() {
+    let config = ZapConfig::new()
+        .with_pinned_spki(EC_PIN)
+        .with_loopback_bypass(LoopbackBypass::RouteThroughProxy);
+    let plugin = ZapPlugin::new(config).expect("valid pinned SPKI ZAP plugin");
+    let meta = plugin.metadata();
+    assert!(meta.capabilities.covers(&Capability::LaunchPrefs));
+
+    let set = PluginSet::strict().with(plugin).expect("strict set");
+    set.check(&LaunchContext {
+        engine: Engine::WebDriver,
+        family: BrowserFamily::Firefox,
+        headless: true,
+        connecting: false,
+    })
+    .expect("check strict ZAP set on Firefox");
+
+    let mut launch = LaunchSettings::default();
+    launch.set_family(BrowserFamily::Firefox);
+    set.before_launch(&mut launch)
+        .await
+        .expect("Firefox before_launch should succeed");
+    assert!(
+        !launch
+            .args
+            .contains(&LOOPBACK_PROXY_BYPASS_SWITCH.to_owned()),
+        "Firefox launch must not receive Chromium bypass switch"
+    );
+    assert_eq!(
+        launch.prefs.get("network.proxy.allow_hijacking_localhost"),
+        Some(&json!(true))
     );
 }
 

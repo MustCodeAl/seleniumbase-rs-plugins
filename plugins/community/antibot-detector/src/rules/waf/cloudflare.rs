@@ -1,3 +1,11 @@
+use crate::challenge::contains_ascii_ignore_case;
+use crate::challenge::markers::{
+    CLOUDFLARE_BLOCK_TITLE, CLOUDFLARE_BROWSER_VERIFICATION, CLOUDFLARE_CHALLENGE_FORM,
+    CLOUDFLARE_CHALLENGE_STAGE, CLOUDFLARE_CHL_OPT, CLOUDFLARE_MITIGATED_HEADER,
+    CLOUDFLARE_ORCHESTRATE_B, CLOUDFLARE_ORCHESTRATE_G, CLOUDFLARE_RAY_HEADER,
+    CLOUDFLARE_SERVER_HEADER, CLOUDFLARE_TITLE, ProtectionVendor, TURNSTILE_DOM_CLASS,
+    TURNSTILE_URL,
+};
 use crate::rules::context::DetectionContext;
 use crate::rules::{
     CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, CONFIDENCE_LOW, CONFIDENCE_MEDIUM, CONFIDENCE_MODERATE,
@@ -64,10 +72,12 @@ fn detect_cookies(
 ) {
     for cookie in ctx.cookies {
         let name = cookie.name.trim();
-        if name.eq_ignore_ascii_case("cf_clearance") {
+        if let Some(clearance) = ProtectionVendor::Cloudflare.clearance_cookie()
+            && name.eq_ignore_ascii_case(clearance)
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
-                "cf_clearance",
+                clearance,
                 &cookie.name,
                 CONFIDENCE_HIGH,
             ));
@@ -104,15 +114,13 @@ fn detect_turnstile(
     signals: &mut Vec<DetectionSignal>,
     is_blocked: &mut bool,
 ) {
-    if ctx
-        .html_lower
-        .contains("challenges.cloudflare.com/turnstile")
+    if ctx.html_lower.contains(TURNSTILE_URL)
         || (ctx.html_lower.contains("<iframe") && ctx.html_lower.contains("turnstile"))
     {
         signals.push(DetectionSignal::new(
             SignalKind::Iframe,
             "turnstile_iframe",
-            "challenges.cloudflare.com/turnstile",
+            TURNSTILE_URL,
             CONFIDENCE_HIGH,
         ));
         *is_blocked = true;
@@ -129,11 +137,11 @@ fn detect_turnstile(
         *is_blocked = true;
     }
 
-    if ctx.html_lower.contains("cf-turnstile") {
+    if ctx.html_lower.contains(TURNSTILE_DOM_CLASS) {
         signals.push(DetectionSignal::new(
             SignalKind::Dom,
             "cf_turnstile_container",
-            "cf-turnstile",
+            TURNSTILE_DOM_CLASS,
             CONFIDENCE_STRONG,
         ));
     }
@@ -157,16 +165,21 @@ fn detect_challenge_markers(
     is_blocked: &mut bool,
 ) {
     let cf_markers = [
-        ("cf-ray", "cf-ray marker"),
+        (CLOUDFLARE_RAY_HEADER, "cf-ray marker"),
         ("cf-challenge-running", "cf-challenge-running"),
         ("cf-please-wait", "cf-please-wait"),
-        ("cf-browser-verification", "cf-browser-verification"),
+        (
+            CLOUDFLARE_BROWSER_VERIFICATION,
+            CLOUDFLARE_BROWSER_VERIFICATION,
+        ),
         ("cf-im-under-attack", "cf-im-under-attack"),
-        ("challenge-stage", "challenge-stage"),
+        (CLOUDFLARE_CHALLENGE_STAGE, "challenge-stage"),
         ("challenge-running", "challenge-running"),
-        ("challenge-form", "challenge-form"),
+        (CLOUDFLARE_CHALLENGE_FORM, "challenge-form"),
+        (CLOUDFLARE_ORCHESTRATE_B, "cf_orchestrate_b"),
+        (CLOUDFLARE_ORCHESTRATE_G, "cf_orchestrate_g"),
         ("cdn-cgi/challenge-platform", "cdn-cgi/challenge-platform"),
-        ("_cf_chl_opt", "_cf_chl_opt config"),
+        (CLOUDFLARE_CHL_OPT, "cf_chl_opt config"),
     ];
 
     for (pattern, name) in cf_markers {
@@ -182,11 +195,8 @@ fn detect_challenge_markers(
     }
 
     let text_markers = [
-        ("just a moment...", "Just a moment..."),
-        (
-            "attention required! | cloudflare",
-            "Attention Required! | Cloudflare",
-        ),
+        (CLOUDFLARE_TITLE, "Just a moment..."),
+        (CLOUDFLARE_BLOCK_TITLE, "Attention Required! | Cloudflare"),
         (
             "checking your browser before accessing",
             "Checking your browser before accessing",
@@ -241,23 +251,24 @@ fn detect_headers(
     is_blocked: &mut bool,
 ) {
     for (key, val) in ctx.headers {
-        let lower_key = key.to_ascii_lowercase();
-        if lower_key == "cf-ray" {
+        if key.eq_ignore_ascii_case(CLOUDFLARE_RAY_HEADER) {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
-                "cf-ray",
-                format!("cf-ray: {val}"),
+                CLOUDFLARE_RAY_HEADER,
+                format!("{CLOUDFLARE_RAY_HEADER}: {val}"),
                 CONFIDENCE_MODERATE,
             ));
-        } else if lower_key == "cf-mitigated" {
+        } else if key.eq_ignore_ascii_case(CLOUDFLARE_MITIGATED_HEADER) {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
-                "cf-mitigated",
-                format!("cf-mitigated: {val}"),
+                CLOUDFLARE_MITIGATED_HEADER,
+                format!("{CLOUDFLARE_MITIGATED_HEADER}: {val}"),
                 CONFIDENCE_DEFINITIVE,
             ));
             *is_blocked = true;
-        } else if lower_key == "server" && val.to_ascii_lowercase().contains("cloudflare") {
+        } else if key.eq_ignore_ascii_case("server")
+            && contains_ascii_ignore_case(val.as_bytes(), CLOUDFLARE_SERVER_HEADER.as_bytes())
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
                 "server_cloudflare",

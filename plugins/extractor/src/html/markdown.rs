@@ -36,6 +36,10 @@ impl MarkdownOptions {
 
     /// Sets whether to strip hyperlinks from the output.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "existing public builder setter accepts a bool flag"
+    )]
     pub fn strip_links(mut self, strip: bool) -> Self {
         self.strip_links = strip;
         self
@@ -43,6 +47,10 @@ impl MarkdownOptions {
 
     /// Sets whether to strip images from the output.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "existing public builder setter accepts a bool flag"
+    )]
     pub fn strip_images(mut self, strip: bool) -> Self {
         self.strip_images = strip;
         self
@@ -116,7 +124,7 @@ fn is_ignorable_tag(tag: &str) -> bool {
     )
 }
 
-fn render_element(element: &ElementRef, out: &mut String, options: &MarkdownOptions) {
+fn render_element(element: &ElementRef<'_>, out: &mut String, options: &MarkdownOptions) {
     let tag = element.value().name();
     if is_ignorable_tag(tag) {
         return;
@@ -129,12 +137,7 @@ fn render_element(element: &ElementRef, out: &mut String, options: &MarkdownOpti
         "h4" => render_heading(element, out, "#### ", options),
         "h5" => render_heading(element, out, "##### ", options),
         "h6" => render_heading(element, out, "###### ", options),
-        "p" => {
-            out.push('\n');
-            render_children(element, out, options);
-            out.push('\n');
-        }
-        "ul" | "ol" => {
+        "p" | "ul" | "ol" => {
             out.push('\n');
             render_children(element, out, options);
             out.push('\n');
@@ -211,14 +214,19 @@ fn render_element(element: &ElementRef, out: &mut String, options: &MarkdownOpti
     }
 }
 
-fn render_heading(element: &ElementRef, out: &mut String, prefix: &str, options: &MarkdownOptions) {
+fn render_heading(
+    element: &ElementRef<'_>,
+    out: &mut String,
+    prefix: &str,
+    options: &MarkdownOptions,
+) {
     out.push('\n');
     out.push_str(prefix);
     render_children(element, out, options);
     out.push('\n');
 }
 
-fn render_children(element: &ElementRef, out: &mut String, options: &MarkdownOptions) {
+fn render_children(element: &ElementRef<'_>, out: &mut String, options: &MarkdownOptions) {
     for child in element.children() {
         match child.value() {
             Node::Text(text) => {
@@ -247,7 +255,7 @@ fn trimmed_cell_text<'a>(element: ElementRef<'_>, buffer: &'a mut String) -> &'a
     buffer.trim()
 }
 
-fn render_table(table: &ElementRef, out: &mut String) {
+fn render_table(table: &ElementRef<'_>, out: &mut String) {
     out.push('\n');
     let mut has_header = false;
     let mut cell_buf = String::new();

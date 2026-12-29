@@ -8,7 +8,7 @@
 //! - **Cloudflare**: Turnstile iframes and containers, challenge page markers (`cf-ray`, `cf-challenge-running`),
 //!   `cf_clearance`, `__cf_bm`, and Waiting Room queues (`__cfwaitingroom`).
 //! - **DataDome**: Session cookies (`datadome`), Client IDs (`cid`), captcha delivery iframes (`geo.captcha-delivery.com`),
-//!   and DataDome / GeeTest client scripts.
+//!   and DataDome / `GeeTest` client scripts.
 //! - **Akamai Bot Manager**: Sensor validation cookies (`_abck`, `bm_sz`, `bm_sv`), sensor scripts (`/akam/13/`,
 //!   `bazadebezolkohpepadr`), and telemetry beacons.
 //! - **Kasada**: Hexadecimal signature path hashes (`149e9513-...`), Inline Protection System (`ips.js`),
@@ -18,7 +18,7 @@
 //! - **Imperva / Incapsula**: Session tokens (`visid_incap_*`, `incap_ses_*`), resource loaders (`/_Incapsula_Resource`),
 //!   and incident block pages.
 //! - **AWS WAF**: Token cookies (`aws-waf-token`), challenge scripts (`token.awswaf.com`), and captcha containers.
-//! - **FingerprintJS**: Client-side library detection (`@fingerprintjs/fingerprintjs`, `openfpcdn.io`, `api.fpjs.io`)
+//! - **`FingerprintJS`**: Client-side library detection (`@fingerprintjs/fingerprintjs`, `openfpcdn.io`, `api.fpjs.io`)
 //!   and visitor tokens (`visitorId`).
 //! - **CAPTCHAs**: Google reCAPTCHA (v2/v3/Enterprise) and hCaptcha.
 //!
@@ -41,17 +41,19 @@
 //! let cookies = vec![Cookie::new("cf_clearance", "abc123token")];
 //! let page = Page::new(html).with_cookies(cookies);
 //!
-//! let results = detector.detect(&page).unwrap();
+//! let results = detector.detect(&page)?;
 //! assert_eq!(results[0].provider, BotProtectionKind::Cloudflare);
 //!
 //! // Inspecting directly from raw HTML and cookies
 //! let raw_results = detector.detect_html(html, &page.cookies);
 //! assert!(!raw_results.is_empty());
+//! # Ok::<(), antibot_detector::DetectionError>(())
 //! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod challenge;
 mod detector;
 mod rules;
 mod types;

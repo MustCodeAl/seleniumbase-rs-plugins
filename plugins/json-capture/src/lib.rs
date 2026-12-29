@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, FulfilledResponse, Metadata, NetRule, NetworkInterest,
     Outcome, Plugin, PluginError, RequestDecision, RequestFilter, RequestView, ResponseView,
-    Result, Sink, async_trait,
+    Result, Sink, async_trait, glob_match,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -301,43 +301,6 @@ fn is_json_mime(mime: &str) -> bool {
     base == "application/json" || base == "text/json" || base.ends_with("+json")
 }
 
-fn glob_match(pattern: &str, text: &str) -> bool {
-    if pattern == "*" {
-        return true;
-    }
-    let parts: Vec<&str> = pattern.split('*').collect();
-    if parts.len() == 1 {
-        return pattern == text;
-    }
-    let mut rest = text;
-    if let Some(first) = parts.first()
-        && !first.is_empty()
-    {
-        let Some(after) = rest.strip_prefix(first) else {
-            return false;
-        };
-        rest = after;
-    }
-    if let Some(last) = parts.last()
-        && !last.is_empty()
-    {
-        let Some(before) = rest.strip_suffix(last) else {
-            return false;
-        };
-        rest = before;
-    }
-    for mid in &parts[1..parts.len().saturating_sub(1)] {
-        if mid.is_empty() {
-            continue;
-        }
-        let Some(pos) = rest.find(mid) else {
-            return false;
-        };
-        rest = &rest[pos + mid.len()..];
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use seleniumbase_rs_plugin::{
@@ -350,12 +313,13 @@ mod tests {
     #[test]
     fn captures_matching_json_streams_to_sink_and_replays_stub() {
         let sink = Arc::new(VecSink::new());
+        let sink_clone = Arc::clone(&sink);
         let plugin = JsonCapture::new(JsonCaptureConfig {
             url_patterns: vec!["https://api.example.com/v1/*".into()],
             block_live_on_replay: true,
             ..JsonCaptureConfig::default()
         })
-        .with_sink(sink.clone());
+        .with_sink(sink_clone);
 
         let caps = CapabilitySet::from_iter([
             Capability::NetObserve,
@@ -399,7 +363,7 @@ mod tests {
                 .map(|s| s.body),
             Some(json!({"cached": true}))
         );
-        let denied_set = PluginSet::new().with_grants(replay, caps.clone()).unwrap();
+        let denied_set = PluginSet::new().with_grants(replay, caps).unwrap();
         let denied = drive_request(&denied_set, req.clone());
         assert!(
             matches!(&denied, RequestDecision::Block(msg) if msg.contains("net.fulfill")),

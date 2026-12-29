@@ -8,7 +8,7 @@ use crate::nav::robots::{AGENT, Robots};
 use crate::nav::scope::Matcher;
 use crate::url::normalise;
 
-use super::types::{Crawl, Item, Landed, Visit, VisitOptions, shown};
+use super::types::{Crawl, Item, Landed, TaskInput, Visit, VisitOptions, shown};
 
 const MAX_TITLE_CHARS: usize = 500;
 const HTTP_CLIENT_ERROR_MIN: u64 = 400;
@@ -41,12 +41,11 @@ pub(crate) fn read_landed(reply: &Value) -> Option<Landed> {
     let links = object
         .get("links")
         .and_then(Value::as_array)
-        .map(|list| {
+        .map_or_default(|list| {
             list.iter()
                 .filter_map(|link| link.as_str().map(str::to_owned))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let extracted = object.get("extracted").cloned();
     let markdown = object
         .get("markdown")
@@ -63,10 +62,32 @@ pub(crate) fn read_landed(reply: &Value) -> Option<Landed> {
     })
 }
 
+/// Pre-builds a standalone `page.js` snapshot evaluation script collecting the
+/// current URL, title, navigation HTTP status, and up to `max_links` deduplicated
+/// HTTP(S) anchor URLs.
+#[must_use]
+pub fn page_snapshot_script(max_links: usize) -> String {
+    let req = json!({
+        "max_links": max_links,
+        "extract": Value::Null,
+        "markdown": false,
+    });
+    format!("({PAGE_JS})({req})")
+}
+
+/// Pre-builds the invariant `PAGE_JS` invocation string once per crawl run.
+pub(crate) fn build_page_script(config: &CrawlerConfig, input: &TaskInput) -> String {
+    let req = json!({
+        "max_links": config.max_links,
+        "extract": input.extract.as_ref().or(config.extract.as_ref()),
+        "markdown": input.markdown.unwrap_or(config.markdown),
+    });
+    format!("({PAGE_JS})({req})")
+}
+
 /// Opens `item` and reads the page. Only a missing capability is an `Err`.
 pub(crate) async fn visit_page(
     page: &dyn PageHandle,
-    config: &CrawlerConfig,
     item: &Item,
     options: &VisitOptions<'_>,
 ) -> Result<Visit> {
@@ -117,19 +138,13 @@ pub(crate) async fn visit_page(
     }
 
     if let Some(delay) = options.wait_ms {
-        let delay_script = format!(r#"(new Promise(r => setTimeout(r, {delay})))"#);
+        let delay_script = format!(r"(new Promise(r => setTimeout(r, {delay})))");
         if page.evaluate(&delay_script).await.is_err() {
             // Best-effort settle delay before page extraction.
         }
     }
 
-    let req = json!({
-        "max_links": config.max_links,
-        "extract": options.extract,
-        "markdown": options.markdown,
-    });
-    let script = format!("({PAGE_JS})({req})");
-    let reply = match page.evaluate(&script).await {
+    let reply = match page.evaluate(&options.page_script).await {
         Ok(reply) => reply,
         Err(error @ PluginError::Capability { .. }) => return Err(error),
         Err(error) => {

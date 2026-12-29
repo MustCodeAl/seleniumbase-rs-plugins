@@ -1,26 +1,39 @@
 //! Async OWASP ZAP REST API client with explicit HTTP timeouts.
 
-use std::collections::BTreeMap;
+mod parse;
+mod types;
+
 use std::fmt;
 use std::path::Path;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
 use seleniumbase_rs_plugin::spki_sha256_pin_from_pem;
-use serde::{Deserialize, Serialize};
+use seleniumbase_rs_security_common::proxy::{
+    endpoint_url as join_endpoint_url, install_rustls_ring_provider, is_success_status,
+    truncate_preview,
+};
 use serde_json::Value;
 use url::{Url, form_urlencoded};
 
 use crate::config::{ZapConfig, validate_http_url};
 use crate::error::{Result, ZapError};
-use crate::report::{ZapAlert, ZapConfidence, ZapReport, ZapRisk};
+use crate::report::{ZapAlert, ZapReport};
+
+use parse::{
+    decode_zap_json_response, parse_alert_value, parse_import_result, parse_string_or_u64_field,
+    parse_u64_field,
+};
+
+pub use types::{
+    ActiveScanRequest, ActiveScanScope, ActiveScanStatus, AlertQuery, InScopeFilter,
+    ZapImportResult,
+};
 
 const ZAP_AUTH_HEADER_NAME: &str = "X-ZAP-API-Key";
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
 const FORM_URLENCODED_MIME: &str = "application/x-www-form-urlencoded";
 const CONNECT_TIMEOUT_CAP_SECS: u64 = 10;
-const ERROR_BODY_PREVIEW_CHARS: usize = 256;
 const COMPLETE_PERCENT: u8 = 100;
 
 const ENDPOINT_ROOT_CERT: &str = "/OTHER/core/other/rootcert/";
@@ -29,154 +42,6 @@ const ENDPOINT_PSCAN_RECORDS: &str = "/JSON/pscan/view/recordsToScan/";
 const ENDPOINT_ASCAN_START: &str = "/JSON/ascan/action/scan/";
 const ENDPOINT_ASCAN_STATUS: &str = "/JSON/ascan/view/status/";
 const ENDPOINT_ALERTS: &str = "/JSON/alert/view/alerts/";
-
-/// Whether an active scan covers only the target URL or recurses across its subtree.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum ActiveScanScope {
-    /// Scan only the specified URL without recursing.
-    #[default]
-    SingleUrl,
-    /// Recurse across paths beneath the specified URL.
-    Subtree,
-}
-
-/// Whether an active scan restricts itself to URLs already in ZAP's configured context scope.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum InScopeFilter {
-    /// Restrict active scan requests to ZAP's defined in-scope URLs.
-    #[default]
-    InScopeOnly,
-    /// Scan the requested target even if no ZAP context scope was configured.
-    AnyTarget,
-}
-
-/// Parameters for triggering an opt-in ZAP active scan via `/JSON/ascan/action/scan/`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ActiveScanRequest {
-    /// Authorized target URL to scan.
-    pub url: String,
-    /// Whether ZAP recurses under [`Self::url`].
-    pub scope: ActiveScanScope,
-    /// Whether ZAP limits scanning to configured in-scope URLs.
-    pub in_scope_filter: InScopeFilter,
-    /// Optional ZAP scan policy name.
-    pub scan_policy_name: Option<String>,
-    /// Optional HTTP method override.
-    pub method: Option<String>,
-    /// Optional POST request body.
-    pub post_data: Option<String>,
-}
-
-impl ActiveScanRequest {
-    /// Creates a new active scan request targeting `url` (`SingleUrl` + `InScopeOnly` defaults).
-    #[must_use]
-    pub fn new(url: impl Into<String>) -> Self {
-        Self {
-            url: url.into(),
-            scope: ActiveScanScope::SingleUrl,
-            in_scope_filter: InScopeFilter::InScopeOnly,
-            scan_policy_name: None,
-            method: None,
-            post_data: None,
-        }
-    }
-
-    /// Sets single-URL or subtree scan recursion.
-    #[must_use]
-    pub const fn with_scope(mut self, scope: ActiveScanScope) -> Self {
-        self.scope = scope;
-        self
-    }
-
-    /// Sets ZAP in-scope filtering behavior.
-    #[must_use]
-    pub const fn with_in_scope_filter(mut self, filter: InScopeFilter) -> Self {
-        self.in_scope_filter = filter;
-        self
-    }
-
-    /// Sets an optional ZAP scan policy name.
-    #[must_use]
-    pub fn with_scan_policy(mut self, policy: impl Into<String>) -> Self {
-        self.scan_policy_name = Some(policy.into());
-        self
-    }
-}
-
-/// Progress snapshot returned by `/JSON/ascan/view/status/`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ActiveScanStatus {
-    /// Scan identifier returned by [`ZapClient::start_active_scan`].
-    pub scan_id: String,
-    /// Completion percentage (`0..=100`).
-    pub percent: u8,
-}
-
-impl ActiveScanStatus {
-    /// Returns `true` when ZAP reports `100%` completion.
-    #[must_use]
-    pub const fn is_complete(&self) -> bool {
-        self.percent >= COMPLETE_PERCENT
-    }
-}
-
-/// Optional filters passed to `/JSON/alert/view/alerts/`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct AlertQuery {
-    /// Filter alerts matching this base URL prefix.
-    pub base_url: Option<String>,
-    /// Zero-based pagination start offset.
-    pub start: Option<u32>,
-    /// Maximum number of alerts to fetch.
-    pub count: Option<u32>,
-    /// Optional risk filter.
-    pub risk: Option<ZapRisk>,
-}
-
-impl AlertQuery {
-    /// Creates an unfiltered alert query.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Filters alerts by base URL prefix.
-    #[must_use]
-    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
-        self.base_url = Some(base_url.into());
-        self
-    }
-
-    /// Sets pagination start and count.
-    #[must_use]
-    pub const fn with_page(mut self, start: u32, count: u32) -> Self {
-        self.start = Some(start);
-        self.count = Some(count);
-        self
-    }
-
-    /// Filters alerts by a specific [`ZapRisk`] rating.
-    #[must_use]
-    pub const fn with_risk(mut self, risk: ZapRisk) -> Self {
-        self.risk = Some(risk);
-        self
-    }
-}
-
-/// Result returned after importing a HAR document into ZAP.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct ZapImportResult {
-    /// Status string returned by ZAP (`"OK"` on success).
-    pub result: String,
-}
 
 /// Async client for the local OWASP ZAP REST API.
 #[derive(Clone)]
@@ -194,7 +59,7 @@ impl fmt::Debug for ZapClient {
             .field("base_url", &self.base_url.as_str())
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("timeout", &self.timeout)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -502,21 +367,10 @@ impl ZapClient {
     }
 
     fn endpoint_url(&self, path: &str, params: &[(&str, &str)]) -> Result<Url> {
-        let relative = path.trim_start_matches('/');
-        let mut url = self
-            .base_url
-            .join(relative)
-            .map_err(|source| ZapError::InvalidUrl {
-                context: "failed to join ZAP endpoint path",
-                source,
-            })?;
-        if !params.is_empty() {
-            let mut pairs = url.query_pairs_mut();
-            for (key, value) in params {
-                pairs.append_pair(key, value);
-            }
-        }
-        Ok(url)
+        join_endpoint_url(&self.base_url, path, params).map_err(|source| ZapError::InvalidUrl {
+            context: "failed to join ZAP endpoint path",
+            source,
+        })
     }
 
     async fn get_json(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Value> {
@@ -544,180 +398,10 @@ impl ZapClient {
     }
 }
 
-fn install_rustls_ring_provider() {
-    static PROVIDER_INIT: OnceLock<()> = OnceLock::new();
-    let _ = PROVIDER_INIT.get_or_init(|| {
-        #[expect(
-            deprecated,
-            reason = "ring keeps TLS pure-Rust without requiring aws-lc-sys C toolchains"
-        )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
 fn encode_form(pairs: &[(&str, &str)]) -> String {
     let mut serializer = form_urlencoded::Serializer::new(String::new());
     for (key, value) in pairs {
         serializer.append_pair(key, value);
     }
     serializer.finish()
-}
-
-async fn decode_zap_json_response(endpoint: &str, resp: reqwest::Response) -> Result<Value> {
-    let status = resp.status().as_u16();
-    let text = resp.text().await?;
-    if !is_success_status(status) {
-        return Err(ZapError::ApiStatus {
-            endpoint: endpoint.to_owned(),
-            status,
-            body: truncate_preview(&text),
-        });
-    }
-    let parsed: Value = serde_json::from_str(&text)?;
-    if let (Some(code), Some(message)) = (
-        parsed.get("code").and_then(Value::as_str),
-        parsed.get("message").and_then(Value::as_str),
-    ) {
-        return Err(ZapError::ApiResponse {
-            endpoint: endpoint.to_owned(),
-            message: format!("{code}: {message}"),
-        });
-    }
-    Ok(parsed)
-}
-
-fn parse_import_result(endpoint: &str, value: &Value) -> Result<ZapImportResult> {
-    let result = value
-        .get("Result")
-        .or_else(|| value.get("result"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| ZapError::ApiResponse {
-            endpoint: endpoint.to_owned(),
-            message: "missing `Result` field".to_owned(),
-        })?;
-    Ok(ZapImportResult {
-        result: result.to_owned(),
-    })
-}
-
-fn parse_u64_field(endpoint: &str, value: &Value, field: &'static str) -> Result<u64> {
-    let raw = value.get(field).ok_or_else(|| ZapError::ApiResponse {
-        endpoint: endpoint.to_owned(),
-        message: format!("missing `{field}` field"),
-    })?;
-    if let Some(num) = raw.as_u64() {
-        return Ok(num);
-    }
-    if let Some(text) = raw.as_str() {
-        return text
-            .trim()
-            .parse::<u64>()
-            .map_err(|source| ZapError::InvalidInteger {
-                endpoint: endpoint.to_owned(),
-                field,
-                value: text.to_owned(),
-                source,
-            });
-    }
-    Err(ZapError::ApiResponse {
-        endpoint: endpoint.to_owned(),
-        message: format!("`{field}` must be a string or unsigned integer"),
-    })
-}
-
-fn parse_string_or_u64_field(endpoint: &str, value: &Value, field: &str) -> Result<String> {
-    let raw = value.get(field).ok_or_else(|| ZapError::ApiResponse {
-        endpoint: endpoint.to_owned(),
-        message: format!("missing `{field}` field"),
-    })?;
-    if let Some(text) = raw.as_str()
-        && !text.trim().is_empty()
-    {
-        return Ok(text.trim().to_owned());
-    }
-    if let Some(num) = raw.as_u64() {
-        return Ok(num.to_string());
-    }
-    Err(ZapError::ApiResponse {
-        endpoint: endpoint.to_owned(),
-        message: format!("`{field}` must be a non-empty string or integer"),
-    })
-}
-
-fn parse_alert_value(value: &Value) -> ZapAlert {
-    let field_str = |primary: &str, fallback: &str| -> String {
-        value
-            .get(primary)
-            .or_else(|| value.get(fallback))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    let single_str = |key: &str| -> String {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    let tags = value
-        .get("tags")
-        .and_then(Value::as_object)
-        .map(|map| {
-            map.iter()
-                .map(|(tag_key, tag_val)| {
-                    let rendered = tag_val
-                        .as_str()
-                        .map_or_else(|| tag_val.to_string(), str::to_owned);
-                    (tag_key.clone(), rendered)
-                })
-                .collect::<BTreeMap<String, String>>()
-        })
-        .unwrap_or_default();
-
-    ZapAlert {
-        plugin_id: single_str("pluginId"),
-        alert_ref: field_str("alertRef", "pluginId"),
-        name: field_str("name", "alert"),
-        risk: ZapRisk::parse_zap(&single_str("risk")),
-        confidence: ZapConfidence::parse_zap(&single_str("confidence")),
-        url: single_str("url"),
-        method: single_str("method"),
-        param: single_str("param"),
-        evidence: single_str("evidence"),
-        description: single_str("description"),
-        solution: single_str("solution"),
-        reference: single_str("reference"),
-        cwe_id: parse_optional_positive_u32(value.get("cweid")),
-        wasc_id: parse_optional_positive_u32(value.get("wascid")),
-        tags,
-    }
-}
-
-fn parse_optional_positive_u32(value: Option<&Value>) -> Option<u32> {
-    let raw = value?;
-    if let Some(num) = raw.as_u64() {
-        return u32::try_from(num).ok().filter(|parsed| *parsed > 0);
-    }
-    raw.as_str()?
-        .trim()
-        .parse::<i64>()
-        .ok()
-        .and_then(|signed| u32::try_from(signed).ok())
-        .filter(|parsed| *parsed > 0)
-}
-
-const fn is_success_status(status: u16) -> bool {
-    const HTTP_OK_START: u16 = 200;
-    const HTTP_OK_END: u16 = 300;
-    status >= HTTP_OK_START && status < HTTP_OK_END
-}
-
-fn truncate_preview(text: &str) -> String {
-    if text.chars().count() <= ERROR_BODY_PREVIEW_CHARS {
-        text.to_owned()
-    } else {
-        let prefix: String = text.chars().take(ERROR_BODY_PREVIEW_CHARS).collect();
-        format!("{prefix}...")
-    }
 }

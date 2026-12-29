@@ -15,6 +15,7 @@ use crate::tor::{ControlAuth, Isolation, TorConfig};
 /// How much of the browser's own background traffic shield cuts off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Level {
     /// Telemetry switches and features, privacy preferences, the WebRTC policy.
     #[default]
@@ -28,6 +29,7 @@ pub enum Level {
 /// What shield does about WebRTC leaking the machine's addresses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum WebRtcMode {
     /// Leave WebRTC as the browser has it.
     Off,
@@ -53,6 +55,10 @@ pub enum WebRtcMode {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "raw::RawShieldConfig")]
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "public shield configuration exposes independent boolean policy toggles"
+)]
 pub struct ShieldConfig {
     /// How much background traffic to cut off. Default `basic`.
     pub level: Level,
@@ -245,14 +251,15 @@ impl ShieldConfig {
 /// A host name as it goes into a URL pattern: ASCII letters, digits, `-` and
 /// `.` only, so a value cannot add a wildcard, a scheme or a second rule.
 fn normalize_host(raw: &str) -> Result<String, PluginError> {
+    const MAX_DNS_HOST_LEN: usize = 253;
+    const MAX_DNS_LABEL_LEN: usize = 63;
+
     let bad =
         |why: &str| PluginError::Config(format!("shield: extra_block_hosts entry {raw:?} {why}"));
     let host = raw.trim().trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {
         return Err(bad("is empty"));
     }
-    const MAX_DNS_HOST_LEN: usize = 253;
-    const MAX_DNS_LABEL_LEN: usize = 63;
     if host.len() > MAX_DNS_HOST_LEN {
         return Err(bad("is longer than 253 characters"));
     }

@@ -78,9 +78,8 @@ dependencies = [
 
 [[package]]
 name = "antibot-detector"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "seleniumbase-rs-plugin",
  "serde",
  "serde_json",
@@ -198,6 +197,56 @@ name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "axum"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
+dependencies = [
+ "axum-core",
+ "bytes",
+ "form_urlencoded",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "itoa",
+ "matchit",
+ "memchr",
+ "mime",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde_core",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
+ "sync_wrapper",
+ "tokio",
+ "tower",
+ "tower-layer",
+ "tower-service",
+]
+
+[[package]]
+name = "axum-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "mime",
+ "pin-project-lite",
+ "sync_wrapper",
+ "tower-layer",
+ "tower-service",
+]
 
 [[package]]
 name = "base64"
@@ -893,6 +942,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -915,6 +970,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -1335,6 +1391,12 @@ checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
 ]
+
+[[package]]
+name = "matchit"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "memchr"
@@ -1898,6 +1960,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "schannel"
 version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1965,8 +2033,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs"
-version = "0.18.0"
-source = "git+https://github.com/MustCodeAl/seleniumbase-rs?tag=v0.18.0#90f7f72ca675f23c6f188422419830fed110357c"
+version = "0.18.3"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs?tag=v0.18.3#aa986580e456b4c161752e9d11a2ac00a8f0c5ed"
 dependencies = [
  "anstream",
  "argon2",
@@ -2008,10 +2076,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "seleniumbase-rs-cert-trust"
+version = "0.19.0"
+
+[[package]]
 name = "seleniumbase-rs-plugin"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "async-trait",
+ "seleniumbase-rs-cert-trust",
  "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
@@ -2024,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-batcher"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "futures-util",
  "seleniumbase-rs-plugin",
@@ -2033,13 +2106,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
 name = "seleniumbase-rs-plugin-behavior-dataset"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "seleniumbase-rs",
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2050,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-block-resources"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2059,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-browser"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2074,14 +2147,13 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-burp"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "base64",
  "reqwest",
- "rustls",
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
+ "seleniumbase-rs-security-common",
  "serde",
  "serde_json",
  "tempfile",
@@ -2092,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-checkout"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2106,10 +2178,10 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-cloud-logging"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "reqwest",
+ "ring",
  "rustls",
  "seleniumbase-rs-plugin",
  "serde",
@@ -2122,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-crawler"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2131,11 +2203,12 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "seleniumbase-rs-plugin-extractor"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "scraper",
  "seleniumbase-rs-plugin",
@@ -2148,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-fetcher"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2158,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-imap"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "async-imap",
  "futures-util",
@@ -2175,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-json-capture"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2185,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-langchain"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs",
  "seleniumbase-rs-plugin",
@@ -2200,9 +2273,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-ocr"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "dirs",
  "ring",
  "seleniumbase-rs-plugin",
@@ -2216,11 +2288,11 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-owasp"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
+ "seleniumbase-rs-security-common",
  "serde",
  "serde_json",
  "tempfile",
@@ -2230,8 +2302,9 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-proxy-health"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
+ "antibot-detector",
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
  "serde",
@@ -2239,8 +2312,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "seleniumbase-rs-plugin-renderer"
+version = "0.19.0"
+dependencies = [
+ "axum",
+ "base64",
+ "seleniumbase-rs-plugin",
+ "seleniumbase-rs-plugin-testing",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "seleniumbase-rs-plugin-response-cache"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2253,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-shield"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2268,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-testing"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "serde_json",
@@ -2277,9 +2367,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-visual-cloud"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "base64",
  "reqwest",
  "rustls",
@@ -2293,13 +2382,12 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-zap"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
- "async-trait",
  "reqwest",
- "rustls",
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
+ "seleniumbase-rs-security-common",
  "serde",
  "serde_json",
  "tempfile",
@@ -2310,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugins-builtin"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-batcher",
@@ -2320,9 +2408,20 @@ dependencies = [
  "seleniumbase-rs-plugin-fetcher",
  "seleniumbase-rs-plugin-json-capture",
  "seleniumbase-rs-plugin-proxy-health",
+ "seleniumbase-rs-plugin-renderer",
  "seleniumbase-rs-plugin-response-cache",
  "seleniumbase-rs-plugin-shield",
  "serde_json",
+]
+
+[[package]]
+name = "seleniumbase-rs-security-common"
+version = "0.19.0"
+dependencies = [
+ "rustls",
+ "seleniumbase-rs-plugin",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2383,6 +2482,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_repr"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2400,6 +2510,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]
@@ -2772,6 +2894,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
+ "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",

@@ -55,6 +55,14 @@ fn option_specs() -> Vec<OptionSpec> {
         OptionSpec::new("interactive", OptionType::Bool)
             .default_value("false")
             .description("Open headed browser for manual sign-in capture (CDP task)"),
+        OptionSpec::new("user_data_dir", OptionType::String)
+            .description("Persistent browser user-data directory forwarded at launch"),
+        OptionSpec::new("fingerprint", OptionType::Object)
+            .description("Optional bound fingerprint JSON object (locale, timezone, geolocation, user_agent, screen)"),
+        OptionSpec::new("referrer_policy", OptionType::String)
+            .description("Default Referrer-Policy header applied to matching requests"),
+        OptionSpec::new("referrer_rules", OptionType::Object)
+            .description("Per-URL referrer override rules ([{ url_pattern, referer }])"),
     ];
     #[cfg(not(feature = "crx"))]
     let _ = &mut specs;
@@ -98,6 +106,7 @@ pub(crate) fn declared() -> Metadata {
         .optional(Capability::LaunchArgs)
         .optional(Capability::LaunchPrefs)
         .optional(Capability::LaunchProxy)
+        .optional(Capability::LaunchProfile)
         .optional(Capability::Contexts)
         .optional(Capability::CookiesRead)
         .optional(Capability::CookiesWrite)
@@ -118,6 +127,7 @@ pub(crate) fn declared() -> Metadata {
     meta
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum ReferrerInterception {
     Inactive,
     Active,
@@ -141,17 +151,32 @@ pub(crate) fn instance_metadata(
         .capability(Capability::Clock)
         .options(option_specs());
 
+    let fp = config.fingerprint.as_ref();
+    let fp_screen = fp.and_then(|v| v.get("screen")).is_some();
+    let fp_locale = fp.and_then(|v| v.get("locale")).is_some();
+    let fp_timezone = fp.and_then(|v| v.get("timezone")).is_some();
+    let fp_geo = fp.and_then(|v| v.get("geolocation")).is_some();
+    let fp_ua = fp.and_then(|v| v.get("user_agent")).is_some();
+
+    if config.user_data_dir.is_some() && config.browser != TargetBrowser::Safari {
+        meta = meta.capability(Capability::LaunchProfile);
+    }
+
     if config.browser.is_chromium() {
         meta = meta.capability(Capability::Task);
         if config.effective_locale().is_some()
             || config.effective_timezone().is_some()
             || config.effective_geolocation().is_some()
+            || fp_locale
+            || fp_timezone
+            || fp_geo
+            || fp_screen
         {
             meta = meta
                 .capability(Capability::LaunchArgs)
                 .capability(Capability::Cdp("Emulation".into()));
         }
-        if config.user_agent.is_some() {
+        if config.user_agent.is_some() || fp_ua {
             meta = meta.capability(Capability::Cdp("Network".into()));
         }
         if !config.proxies.is_empty() {
@@ -160,7 +185,13 @@ pub(crate) fn instance_metadata(
                 .capability(Capability::Contexts);
         }
     } else if config.browser == TargetBrowser::Firefox {
-        if config.effective_locale().is_some() || config.user_agent.is_some() {
+        if config.effective_locale().is_some()
+            || config.effective_geolocation().is_some()
+            || config.user_agent.is_some()
+            || fp_locale
+            || fp_geo
+            || fp_ua
+        {
             meta = meta.capability(Capability::LaunchPrefs);
         }
         if !config.proxies.is_empty() {

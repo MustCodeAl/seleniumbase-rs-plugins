@@ -143,23 +143,18 @@ impl DomSnapshot {
             Self::from_html(url, html)
         };
 
+        snap.merge_scripts_and_stylesheets(value);
+        snap.merge_links_and_elements(value);
+        snap.merge_storage_comments_and_globals(value);
+        snap
+    }
+
+    fn merge_scripts_and_stylesheets(&mut self, value: &Value) {
         if let Some(arr) = value.get("scripts").and_then(Value::as_array) {
             for item in arr {
-                let src = item
-                    .get("src")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let integrity = item
-                    .get("integrity")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let crossorigin = item
-                    .get("crossorigin")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let src = non_empty_str(item, "src");
+                let integrity = non_empty_str(item, "integrity");
+                let crossorigin = non_empty_str(item, "crossorigin");
                 let inline_code = item
                     .get("inline")
                     .or_else(|| item.get("inline_code"))
@@ -168,12 +163,12 @@ impl DomSnapshot {
                     .map(str::to_owned);
                 if src.is_some() || inline_code.is_some() {
                     let exists = src.as_ref().is_some_and(|src_url| {
-                        snap.scripts
+                        self.scripts
                             .iter()
                             .any(|existing| existing.src.as_deref() == Some(src_url))
                     });
                     if !exists {
-                        snap.scripts.push(ScriptElement {
+                        self.scripts.push(ScriptElement {
                             src,
                             integrity,
                             crossorigin,
@@ -190,44 +185,30 @@ impl DomSnapshot {
                     .get("href")
                     .and_then(Value::as_str)
                     .filter(|raw| !raw.is_empty())
-                    && !snap.stylesheets.iter().any(|sheet| sheet.href == href)
+                    && !self.stylesheets.iter().any(|sheet| sheet.href == href)
                 {
-                    snap.stylesheets.push(StylesheetElement {
+                    self.stylesheets.push(StylesheetElement {
                         href: href.to_owned(),
-                        integrity: item
-                            .get("integrity")
-                            .and_then(Value::as_str)
-                            .filter(|raw| !raw.is_empty())
-                            .map(str::to_owned),
-                        crossorigin: item
-                            .get("crossorigin")
-                            .and_then(Value::as_str)
-                            .filter(|raw| !raw.is_empty())
-                            .map(str::to_owned),
+                        integrity: non_empty_str(item, "integrity"),
+                        crossorigin: non_empty_str(item, "crossorigin"),
                     });
                 }
             }
         }
+    }
 
+    fn merge_links_and_elements(&mut self, value: &Value) {
         if let Some(arr) = value.get("links").and_then(Value::as_array) {
             for item in arr {
                 if let Some(href) = item.get("href").and_then(Value::as_str) {
-                    let target = item
-                        .get("target")
-                        .and_then(Value::as_str)
-                        .filter(|raw| !raw.is_empty())
-                        .map(str::to_owned);
-                    let rel = item
-                        .get("rel")
-                        .and_then(Value::as_str)
-                        .filter(|raw| !raw.is_empty())
-                        .map(str::to_owned);
-                    if !snap
+                    let target = non_empty_str(item, "target");
+                    let rel = non_empty_str(item, "rel");
+                    if !self
                         .links
                         .iter()
                         .any(|link| link.href == href && link.target == target && link.rel == rel)
                     {
-                        snap.links.push(AnchorElement {
+                        self.links.push(AnchorElement {
                             href: href.to_owned(),
                             target,
                             rel,
@@ -248,12 +229,12 @@ impl DomSnapshot {
                         .get("sandbox")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    let exists = snap
+                    let exists = self
                         .active_elements
                         .iter()
                         .any(|el| el.tag == tag && el.attr == attr && el.url == res_url);
                     if !exists {
-                        snap.active_elements.push(ResourceRef {
+                        self.active_elements.push(ResourceRef {
                             tag: tag.to_owned(),
                             attr: attr.to_owned(),
                             url: res_url.to_owned(),
@@ -271,7 +252,7 @@ impl DomSnapshot {
                     item.get("attr").and_then(Value::as_str),
                     item.get("url").and_then(Value::as_str),
                 ) {
-                    snap.passive_elements.push(ResourceRef {
+                    self.passive_elements.push(ResourceRef {
                         tag: tag.to_owned(),
                         attr: attr.to_owned(),
                         url: res_url.to_owned(),
@@ -280,13 +261,15 @@ impl DomSnapshot {
                 }
             }
         }
+    }
 
+    fn merge_storage_comments_and_globals(&mut self, value: &Value) {
         if let Some(obj) = value.get("localStorage").and_then(Value::as_object) {
             for (key, val) in obj {
                 if let Some(raw) = val.as_str() {
-                    snap.local_storage.insert(key.clone(), raw.to_owned());
+                    self.local_storage.insert(key.clone(), raw.to_owned());
                 } else if !val.is_null() {
-                    snap.local_storage.insert(key.clone(), val.to_string());
+                    self.local_storage.insert(key.clone(), val.to_string());
                 }
             }
         }
@@ -294,9 +277,9 @@ impl DomSnapshot {
         if let Some(obj) = value.get("sessionStorage").and_then(Value::as_object) {
             for (key, val) in obj {
                 if let Some(raw) = val.as_str() {
-                    snap.session_storage.insert(key.clone(), raw.to_owned());
+                    self.session_storage.insert(key.clone(), raw.to_owned());
                 } else if !val.is_null() {
-                    snap.session_storage.insert(key.clone(), val.to_string());
+                    self.session_storage.insert(key.clone(), val.to_string());
                 }
             }
         }
@@ -304,9 +287,9 @@ impl DomSnapshot {
         if let Some(arr) = value.get("comments").and_then(Value::as_array) {
             for item in arr {
                 if let Some(comment) = item.as_str()
-                    && !snap.comments.iter().any(|existing| existing == comment)
+                    && !self.comments.iter().any(|existing| existing == comment)
                 {
-                    snap.comments.push(comment.to_owned());
+                    self.comments.push(comment.to_owned());
                 }
             }
         }
@@ -320,15 +303,21 @@ impl DomSnapshot {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned)
             };
-            snap.globals.jquery_version = pick("jquery").or(snap.globals.jquery_version);
-            snap.globals.angular_version = pick("angular").or(snap.globals.angular_version);
-            snap.globals.ng_version = pick("ng_version").or(snap.globals.ng_version);
-            snap.globals.react_version = pick("react").or(snap.globals.react_version);
-            snap.globals.lodash_version = pick("lodash").or(snap.globals.lodash_version);
-            snap.globals.bootstrap_version = pick("bootstrap").or(snap.globals.bootstrap_version);
-            snap.globals.vue_version = pick("vue").or(snap.globals.vue_version);
+            self.globals.jquery_version = pick("jquery").or(self.globals.jquery_version.take());
+            self.globals.angular_version = pick("angular").or(self.globals.angular_version.take());
+            self.globals.ng_version = pick("ng_version").or(self.globals.ng_version.take());
+            self.globals.react_version = pick("react").or(self.globals.react_version.take());
+            self.globals.lodash_version = pick("lodash").or(self.globals.lodash_version.take());
+            self.globals.bootstrap_version =
+                pick("bootstrap").or(self.globals.bootstrap_version.take());
+            self.globals.vue_version = pick("vue").or(self.globals.vue_version.take());
         }
-
-        snap
     }
+}
+
+fn non_empty_str(item: &Value, key: &str) -> Option<String> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }

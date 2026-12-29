@@ -11,3 +11,6 @@ repository.workspace = true
 seleniumbase-rs-plugin.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

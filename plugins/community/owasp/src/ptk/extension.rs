@@ -40,7 +40,7 @@ pub struct PtkExtensionConfig {
     pub extension_archive: Option<PathBuf>,
     /// Optional explicit path to a PTK `modules.json` passive rule catalog.
     pub modules_path: Option<PathBuf>,
-    /// When `true`, `manifest.json` must identify itself as PTK / PentestKit.
+    /// When `true`, `manifest.json` must identify itself as PTK / `PentestKit`.
     pub require_ptk_manifest: bool,
 }
 
@@ -74,6 +74,10 @@ impl PtkExtensionConfig {
 
     /// Requires the extension manifest name or description to identify PTK.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "public builder setter mirrors serde boolean field require_ptk_manifest"
+    )]
     pub fn require_ptk_manifest(mut self, required: bool) -> Self {
         self.require_ptk_manifest = required;
         self
@@ -232,7 +236,7 @@ pub struct PtkManifestInfo {
 }
 
 impl PtkManifestInfo {
-    /// Returns `true` if the manifest name or description identifies OWASP PTK / PentestKit.
+    /// Returns `true` if the manifest name or description identifies OWASP PTK / `PentestKit`.
     #[must_use]
     pub fn is_ptk(&self) -> bool {
         let haystack = format!(

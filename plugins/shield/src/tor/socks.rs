@@ -215,6 +215,8 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     credentials: &Credentials,
     target: &Target,
 ) -> Result<(), Error> {
+    const ATYP_OFFSET: usize = 3;
+
     stream.write_all(&[VERSION, 1, USER_PASS]).await?;
     let mut chosen = [0u8; 2];
     stream.read_exact(&mut chosen).await?;
@@ -258,7 +260,6 @@ pub(crate) async fn client_connect<S: AsyncRead + AsyncWrite + Unpin>(
     if head[1] != rep::SUCCEEDED {
         return Err(Error::Refuse(head[1]));
     }
-    const ATYP_OFFSET: usize = 3;
     // Drain the bound address from the SOCKS5 reply so the proxy stream begins cleanly at payload offset 0.
     let bound = match head[ATYP_OFFSET] {
         ATYP_IPV4 => IPV4_ADDR_LEN,
@@ -342,7 +343,7 @@ mod tests {
         }
 
         fn byte(&mut self) -> u8 {
-            (self.next() >> 24) as u8
+            self.next().to_le_bytes()[3]
         }
     }
 
@@ -354,7 +355,10 @@ mod tests {
                 read_greeting(&mut &[5u8, 2, 0, 2][..]).await.unwrap(),
                 [0, 2]
             );
-            assert!(read_greeting(&mut &[5u8, 0][..]).await.unwrap().is_empty());
+            assert!(
+                read_greeting(&mut &[5u8, 0][..]).await.unwrap().is_empty(),
+                "expected zero offered methods for length-0 greeting"
+            );
         });
     }
 
@@ -467,14 +471,15 @@ mod tests {
         run(async {
             let mut rng = Xorshift(0x9e37_79b9_7f4a_7c15);
             for round in 0..4_000 {
-                let length = (rng.next() % 300) as usize;
+                let length = usize::try_from(rng.next() % 300).unwrap_or(0);
                 let mut bytes: Vec<u8> = (0..length).map(|_| rng.byte()).collect();
                 if round % 2 == 0 && bytes.len() >= 4 {
                     // Start like a real request so the parser gets past the header.
                     bytes[0] = 5;
                     bytes[1] = 1;
                     bytes[2] = 0;
-                    bytes[3] = [1u8, 3, 4, rng.byte()][(rng.next() % 4) as usize];
+                    let atyp_idx = usize::try_from(rng.next() % 4).unwrap_or(0);
+                    bytes[3] = [1u8, 3, 4, rng.byte()][atyp_idx];
                 }
                 if let Ok(target) = read_request(&mut &bytes[..]).await
                     && let Host::Name(name) = &target.host

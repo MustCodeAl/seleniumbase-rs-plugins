@@ -343,17 +343,43 @@ pub fn audit_set_cookie(raw: &str, ctx: &CookieAuditContext) -> Vec<Finding> {
         None => format!("cookie:{}", parsed.name),
     };
     let evidence = parsed.redacted_attributes();
-    let is_session = is_session_cookie_name(&parsed.name);
-    let is_csrf = is_csrf_cookie_name(&parsed.name.to_ascii_lowercase());
+    let sensitivity = if is_session_cookie_name(&parsed.name) {
+        CookieSensitivity::Session
+    } else {
+        CookieSensitivity::Standard
+    };
+    let role = if is_csrf_cookie_name(&parsed.name.to_ascii_lowercase()) {
+        CookiePurpose::CsrfToken
+    } else {
+        CookiePurpose::General
+    };
 
     check_cookie_prefixes(&parsed, ctx, &loc, &evidence, &mut findings);
-    check_cookie_httponly(&parsed, is_session, is_csrf, &loc, &evidence, &mut findings);
-    check_cookie_secure(&parsed, ctx, is_session, &loc, &evidence, &mut findings);
-    check_cookie_samesite(&parsed, is_session, &loc, &evidence, &mut findings);
-    check_cookie_scope(&parsed, ctx, is_session, &loc, &evidence, &mut findings);
+    check_cookie_httponly(&parsed, sensitivity, role, &loc, &evidence, &mut findings);
+    check_cookie_secure(&parsed, ctx, sensitivity, &loc, &evidence, &mut findings);
+    check_cookie_samesite(&parsed, sensitivity, &loc, &evidence, &mut findings);
+    check_cookie_scope(&parsed, ctx, sensitivity, &loc, &evidence, &mut findings);
     check_cookie_jwt_value(&parsed.value, &loc, &mut findings);
 
     findings
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CookieSensitivity {
+    Session,
+    Standard,
+}
+
+impl CookieSensitivity {
+    const fn is_session(self) -> bool {
+        matches!(self, Self::Session)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CookiePurpose {
+    CsrfToken,
+    General,
 }
 
 fn check_cookie_prefixes(
@@ -423,15 +449,15 @@ fn check_cookie_prefixes(
 
 fn check_cookie_httponly(
     parsed: &SetCookie,
-    is_session: bool,
-    is_csrf: bool,
+    sensitivity: CookieSensitivity,
+    purpose: CookiePurpose,
     loc: &str,
     evidence: &str,
     findings: &mut Vec<Finding>,
 ) {
     // Double-submit CSRF cookies legitimately omit HttpOnly so SPA code can echo them.
-    if !parsed.http_only && !is_csrf {
-        let severity = if is_session {
+    if !parsed.http_only && purpose != CookiePurpose::CsrfToken {
+        let severity = if sensitivity.is_session() {
             Severity::High
         } else {
             Severity::Medium
@@ -461,13 +487,13 @@ fn check_cookie_httponly(
 fn check_cookie_secure(
     parsed: &SetCookie,
     ctx: &CookieAuditContext,
-    is_session: bool,
+    sensitivity: CookieSensitivity,
     loc: &str,
     evidence: &str,
     findings: &mut Vec<Finding>,
 ) {
     if !parsed.secure {
-        let severity = if is_session || ctx.is_https {
+        let severity = if sensitivity.is_session() || ctx.is_https {
             Severity::High
         } else {
             Severity::Medium
@@ -494,7 +520,7 @@ fn check_cookie_secure(
 
 fn check_cookie_samesite(
     parsed: &SetCookie,
-    is_session: bool,
+    sensitivity: CookieSensitivity,
     loc: &str,
     evidence: &str,
     findings: &mut Vec<Finding>,
@@ -526,7 +552,7 @@ fn check_cookie_samesite(
                     Finding::new(
                         "OWASP-COOKIE-NO-SAMESITE",
                         "Cookie set without explicit `SameSite` attribute",
-                        if is_session {
+                        if sensitivity.is_session() {
                             Severity::Medium
                         } else {
                             Severity::Low
@@ -567,7 +593,7 @@ fn check_cookie_samesite(
                     ),
                 );
             }
-            Some(SameSite::None) if is_session => {
+            Some(SameSite::None) if sensitivity.is_session() => {
                 findings.push(
                     Finding::new(
                         "OWASP-COOKIE-SAMESITE-NONE-SESSION",
@@ -596,7 +622,7 @@ fn check_cookie_samesite(
 fn check_cookie_scope(
     parsed: &SetCookie,
     ctx: &CookieAuditContext,
-    is_session: bool,
+    sensitivity: CookieSensitivity,
     loc: &str,
     evidence: &str,
     findings: &mut Vec<Finding>,
@@ -608,7 +634,7 @@ fn check_cookie_scope(
             Finding::new(
                 "OWASP-COOKIE-BROAD-DOMAIN",
                 "Cookie sets overly broad `Domain` scope",
-                if is_session {
+                if sensitivity.is_session() {
                     Severity::Medium
                 } else {
                     Severity::Low
@@ -629,7 +655,7 @@ fn check_cookie_scope(
         );
     }
 
-    if is_session && parsed.path.is_none() {
+    if sensitivity.is_session() && parsed.path.is_none() {
         findings.push(
             Finding::new(
                 "OWASP-COOKIE-MISSING-PATH",

@@ -10,15 +10,17 @@ keywords = ["seleniumbase-rs", "plugin", "visual", "percy", "applitools"]
 
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
-async-trait.workspace = true
-base64 = "0.23"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+base64.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs"] }
-url = "2.5"
+url.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

@@ -4,17 +4,16 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+pub use seleniumbase_rs_security_common::sarif::SARIF_SCHEMA_URL;
+use seleniumbase_rs_security_common::sarif::{
+    SarifDriver, SarifResultSpec, SarifRuleSpec, build_sarif_report, build_sarif_result,
+    build_sarif_rule,
+};
 use serde_json::{Value, json};
 
 use crate::error::{OwaspError, Result};
 
 use super::model::OwaspAuditReport;
-
-/// SARIF v2.1.0 JSON Schema URL.
-pub const SARIF_SCHEMA_URL: &str = "https://json.schemastore.org/sarif-2.1.0.json";
-
-const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
 
 impl OwaspAuditReport {
     /// Renders a clean Markdown executive summary and findings report.
@@ -139,31 +138,21 @@ impl OwaspAuditReport {
                         tags.push(borrowed);
                     }
                 }
-                let full_desc = if finding.description.is_empty() {
-                    finding.title.as_str()
-                } else {
-                    finding.description.as_str()
-                };
-                rules.push(json!({
-                    "id": finding.rule_id,
-                    "name": finding.title,
-                    "shortDescription": { "text": finding.title },
-                    "fullDescription": { "text": full_desc },
-                    "help": {
-                        "text": finding.remediation,
-                        "markdown": format!("**Remediation:** {}", finding.remediation),
-                    },
-                    "defaultConfiguration": {
-                        "level": finding.severity.sarif_level(),
-                    },
-                    "properties": {
+                rules.push(build_sarif_rule(&SarifRuleSpec {
+                    id: &finding.rule_id,
+                    name: &finding.title,
+                    full_description: &finding.description,
+                    help_text: &finding.remediation,
+                    help_label: "Remediation",
+                    level: finding.severity.sarif_level(),
+                    properties: json!({
                         "tags": tags,
                         "precision": "high",
                         "security-severity": finding.severity.security_severity_score(),
                         "owasp": finding.category.code(),
                         "cwe": finding.cwe_code(),
                         "wstg": finding.wstg,
-                    }
+                    }),
                 }));
             }
         }
@@ -192,32 +181,15 @@ impl OwaspAuditReport {
                     uri,
                     finding.evidence.as_deref().unwrap_or("")
                 );
-                let fingerprint = fnv1a_hex(&fp_input);
-
-                json!({
-                    "ruleId": finding.rule_id,
-                    "ruleIndex": rule_index,
-                    "level": finding.severity.sarif_level(),
-                    "message": { "text": msg },
-                    "locations": [
-                        {
-                            "physicalLocation": {
-                                "artifactLocation": {
-                                    "uri": uri,
-                                }
-                            },
-                            "logicalLocations": [
-                                {
-                                    "name": uri,
-                                    "kind": finding.auditor.as_str(),
-                                }
-                            ]
-                        }
-                    ],
-                    "partialFingerprints": {
-                        "primaryLocationLineHash": fingerprint,
-                    },
-                    "properties": {
+                build_sarif_result(&SarifResultSpec {
+                    rule_id: &finding.rule_id,
+                    rule_index,
+                    level: finding.severity.sarif_level(),
+                    message: msg.as_ref(),
+                    uri,
+                    logical_kind: finding.auditor.as_str(),
+                    fingerprint_seed: &fp_input,
+                    properties: json!({
                         "severity": finding.severity.as_str(),
                         "auditor": finding.auditor.as_str(),
                         "owasp": finding.category.code(),
@@ -225,33 +197,21 @@ impl OwaspAuditReport {
                         "wstg": finding.wstg,
                         "evidence": finding.evidence,
                         "remediation": finding.remediation,
-                    }
+                    }),
                 })
             })
             .collect();
 
-        json!({
-            "$schema": SARIF_SCHEMA_URL,
-            "version": "2.1.0",
-            "runs": [
-                {
-                    "tool": {
-                        "driver": {
-                            "name": "seleniumbase-rs-plugin-owasp",
-                            "version": env!("CARGO_PKG_VERSION"),
-                            "informationUri": "https://github.com/MustCodeAl/seleniumbase-rs-plugins",
-                            "rules": rules,
-                        }
-                    },
-                    "invocations": [
-                        {
-                            "executionSuccessful": true,
-                        }
-                    ],
-                    "results": results,
-                }
-            ]
-        })
+        build_sarif_report(
+            SarifDriver {
+                name: "seleniumbase-rs-plugin-owasp",
+                version: env!("CARGO_PKG_VERSION"),
+                information_uri: "https://github.com/MustCodeAl/seleniumbase-rs-plugins",
+                execution_successful: Some(true),
+            },
+            rules,
+            results,
+        )
     }
 
     /// Serializes the SARIF v2.1.0 report as compact JSON.
@@ -277,13 +237,4 @@ impl OwaspAuditReport {
             source,
         })
     }
-}
-
-fn fnv1a_hex(input: &str) -> String {
-    let mut hash: u64 = FNV1A_OFFSET_BASIS;
-    for byte in input.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV1A_PRIME);
-    }
-    format!("{hash:016x}")
 }

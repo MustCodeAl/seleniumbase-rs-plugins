@@ -1,3 +1,6 @@
+use crate::challenge::markers::{
+    HCAPTCHA_API_SCRIPT, HCAPTCHA_DOM_CLASS, RECAPTCHA_DOM_CLASS, RECAPTCHA_SCRIPT_HOST,
+};
 use crate::rules::CONFIDENCE_HIGH;
 use crate::rules::context::DetectionContext;
 use crate::types::{
@@ -30,19 +33,21 @@ fn detect_recaptcha(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> {
         }
     }
 
-    if ctx.html_lower.contains("google.com/recaptcha")
+    if ctx.html_lower.contains(RECAPTCHA_SCRIPT_HOST)
         || ctx.html_lower.contains("gstatic.com/recaptcha")
         || ctx.html_lower.contains("recaptcha/api.js")
     {
         signals.push(DetectionSignal::new(
             SignalKind::Script,
             "recaptcha_script",
-            "google.com/recaptcha",
+            RECAPTCHA_SCRIPT_HOST,
             CONFIDENCE_HIGH,
         ));
     }
 
-    if ctx.html_lower.contains("g-recaptcha") || ctx.html_lower.contains("g-recaptcha-response") {
+    if ctx.html_lower.contains(RECAPTCHA_DOM_CLASS)
+        || ctx.html_lower.contains("g-recaptcha-response")
+    {
         signals.push(DetectionSignal::new(
             SignalKind::Dom,
             "g_recaptcha_dom",
@@ -79,7 +84,7 @@ fn detect_hcaptcha(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> {
     let mut signals = Vec::new();
     let mut is_blocked = false;
 
-    if ctx.html_lower.contains("hcaptcha.com/1/api.js")
+    if ctx.html_lower.contains(HCAPTCHA_API_SCRIPT)
         || ctx.html_lower.contains("js.hcaptcha.com")
         || ctx.html_lower.contains("newassets.hcaptcha.com")
     {
@@ -91,7 +96,8 @@ fn detect_hcaptcha(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> {
         ));
     }
 
-    if ctx.html_lower.contains("h-captcha") || ctx.html_lower.contains("h-captcha-response") {
+    if ctx.html_lower.contains(HCAPTCHA_DOM_CLASS) || ctx.html_lower.contains("h-captcha-response")
+    {
         signals.push(DetectionSignal::new(
             SignalKind::Dom,
             "h_captcha_dom",

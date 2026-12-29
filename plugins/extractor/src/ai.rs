@@ -77,6 +77,10 @@ impl AiPromptBuilder {
 
     /// Requests a JSON array of records rather than a single JSON object.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "existing public builder setter accepts a bool flag"
+    )]
     pub const fn expect_array(mut self, expect_array: bool) -> Self {
         self.expect_array = expect_array;
         self

@@ -1,8 +1,9 @@
-//! WARC (Web ARChive - ISO 28500) record generator and streaming writer.
+//! WARC (Web `ARChive` - ISO 28500) record generator and streaming writer.
 //!
 //! Complies with the ISO 28500 standard for permanent digital preservation of
 //! web crawl data, requests, responses, and crawler provenance.
 
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::time::SystemTime;
 
@@ -11,6 +12,7 @@ pub const WARC_VERSION: &str = "WARC/1.1";
 
 /// A WARC record type as defined in ISO 28500 section 5.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WarcRecordType {
     /// Describes the crawl job, software version, and configuration.
     WarcInfo,
@@ -54,6 +56,10 @@ impl<W: Write> WarcWriter<W> {
     }
 
     /// Writes a `warcinfo` record introducing the crawl dataset.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if writing to or flushing the underlying stream fails.
     pub fn write_warcinfo(
         &mut self,
         filename: &str,
@@ -66,7 +72,7 @@ impl<W: Write> WarcWriter<W> {
              user-agent: {user_agent}\r\n"
         );
         if let Some(op) = operator {
-            fields.push_str(&format!("operator: {op}\r\n"));
+            let _ = write!(fields, "operator: {op}\r\n");
         }
 
         let record_id = format!("urn:uuid:{}", uuid_v4_like());
@@ -85,6 +91,10 @@ impl<W: Write> WarcWriter<W> {
     }
 
     /// Writes an HTTP `response` record containing the server response and body.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if writing to or flushing the underlying stream fails.
     pub fn write_response(
         &mut self,
         target_uri: &str,
@@ -95,7 +105,7 @@ impl<W: Write> WarcWriter<W> {
     ) -> io::Result<()> {
         let mut http_header = format!("HTTP/1.1 {status_code} {status_text}\r\n");
         for (name, val) in headers {
-            http_header.push_str(&format!("{name}: {val}\r\n"));
+            let _ = write!(http_header, "{name}: {val}\r\n");
         }
         http_header.push_str("\r\n");
 
@@ -118,6 +128,10 @@ impl<W: Write> WarcWriter<W> {
     }
 
     /// Writes an HTTP `request` record containing the request line and headers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if writing to or flushing the underlying stream fails.
     pub fn write_request(
         &mut self,
         target_uri: &str,
@@ -127,7 +141,7 @@ impl<W: Write> WarcWriter<W> {
     ) -> io::Result<()> {
         let mut http_header = format!("{method} {target_uri} HTTP/1.1\r\n");
         for (name, val) in headers {
-            http_header.push_str(&format!("{name}: {val}\r\n"));
+            let _ = write!(http_header, "{name}: {val}\r\n");
         }
         http_header.push_str("\r\n");
 
@@ -209,11 +223,11 @@ fn uuid_v4_like() -> String {
         .as_nanos();
     format!(
         "{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}",
-        (seed & UUID_LOW_MASK) as u32,
-        ((seed >> UUID_MID_SHIFT) & UUID_MID_MASK) as u16,
-        ((seed >> UUID_VERSION_SHIFT) & UUID_NIBBLE_MASK) as u16,
-        ((seed >> UUID_VARIANT_SHIFT) & UUID_NIBBLE_MASK) as u16,
-        ((seed >> UUID_NODE_SHIFT) & UUID_NODE_MASK) as u64
+        seed & UUID_LOW_MASK,
+        (seed >> UUID_MID_SHIFT) & UUID_MID_MASK,
+        (seed >> UUID_VERSION_SHIFT) & UUID_NIBBLE_MASK,
+        (seed >> UUID_VARIANT_SHIFT) & UUID_NIBBLE_MASK,
+        (seed >> UUID_NODE_SHIFT) & UUID_NODE_MASK
     )
 }
 

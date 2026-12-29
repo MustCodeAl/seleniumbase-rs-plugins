@@ -20,12 +20,13 @@
 //!     }
 //! }
 //!
-//! # tokio_test_block_on(async {
+//! # let res: Result<()> = tokio_test_block_on(async {
 //! let page = RecordingPage::new();
 //! PluginSet::new().with(Hello)?.on_page_created(&page).await?;
 //! assert_eq!(page.calls(), [Call::InitScript("window.hello = 1".into())]);
-//! # Ok::<(), seleniumbase_rs_plugin::PluginError>(())
-//! # }).unwrap();
+//! # Ok(())
+//! # });
+//! # assert!(res.is_ok());
 //! # fn tokio_test_block_on<F: std::future::Future>(future: F) -> F::Output {
 //! #     seleniumbase_rs_plugin_testing::block_on(future)
 //! # }

@@ -12,10 +12,9 @@ mod runner;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, Metadata, PathScope, Plugin, PluginError, Requirements,
-    Result as PluginResult, Task, TaskContext, config::options,
+    Result as PluginResult, Task, TaskContext, async_trait, config::options,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

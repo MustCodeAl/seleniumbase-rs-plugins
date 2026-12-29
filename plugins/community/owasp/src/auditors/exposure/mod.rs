@@ -278,7 +278,10 @@ fn sourcemap_finding(url: &str, evidence: String) -> Finding {
 
 fn audit_internal_address_headers(ctx: &ExposureAuditContext<'_>, findings: &mut Vec<Finding>) {
     if let Some(req_host) = url_host(ctx.url)
-        && (is_loopback_or_private_host(&req_host) || req_host.ends_with(".local"))
+        && (is_loopback_or_private_host(&req_host)
+            || req_host
+                .rsplit_once('.')
+                .is_some_and(|(_, tld)| tld.eq_ignore_ascii_case("local")))
     {
         return;
     }

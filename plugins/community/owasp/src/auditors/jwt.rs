@@ -1,4 +1,4 @@
-//! Passive Base64URL JWT header and claims decoder (no signing, cracking, or brute-forcing).
+//! Passive `Base64URL` JWT header and claims decoder (no signing, cracking, or brute-forcing).
 
 use std::collections::BTreeSet;
 
@@ -98,13 +98,13 @@ pub struct JwtAuditResult {
     pub findings: Vec<Finding>,
 }
 
-/// Passively decodes a JWT (`header.payload.signature`) from Base64URL without modifying
+/// Passively decodes a JWT (`header.payload.signature`) from `Base64URL` without modifying
 /// or verifying any cryptographic signature.
 ///
 /// # Errors
 ///
 /// Returns [`OwaspError::InvalidJwt`] if the token does not have three dot-separated
-/// segments, contains invalid Base64URL bytes, or header/payload are not JSON objects.
+/// segments, contains invalid `Base64URL` bytes, or header/payload are not JSON objects.
 pub fn decode_jwt(token: &str) -> Result<DecodedJwt> {
     let trimmed = token.trim();
     let raw = trimmed
@@ -196,6 +196,15 @@ pub fn audit_jwt(
     let loc = location.unwrap_or("jwt");
     let masked = redact_secret(token);
 
+    audit_jwt_header(&decoded, loc, &masked, &mut findings);
+    audit_jwt_remote_key_headers(&decoded, loc, &mut findings);
+    audit_jwt_expiration(&decoded, loc, now_unix_secs, &mut findings);
+    audit_jwt_sensitive_claims(&decoded, loc, &mut findings);
+
+    Ok(JwtAuditResult { decoded, findings })
+}
+
+fn audit_jwt_header(decoded: &DecodedJwt, loc: &str, masked: &str, findings: &mut Vec<Finding>) {
     match decoded.alg.as_deref() {
         Some(alg) if alg.eq_ignore_ascii_case("none") => {
             findings.push(
@@ -261,7 +270,9 @@ pub fn audit_jwt(
         }
         Some(_) => {}
     }
+}
 
+fn audit_jwt_remote_key_headers(decoded: &DecodedJwt, loc: &str, findings: &mut Vec<Finding>) {
     if let Some(jku) = &decoded.jku {
         findings.push(
             Finding::new(
@@ -305,7 +316,14 @@ pub fn audit_jwt(
             ),
         );
     }
+}
 
+fn audit_jwt_expiration(
+    decoded: &DecodedJwt,
+    loc: &str,
+    now_unix_secs: Option<i64>,
+    findings: &mut Vec<Finding>,
+) {
     match decoded.exp {
         None => {
             findings.push(
@@ -377,7 +395,9 @@ pub fn audit_jwt(
             }
         }
     }
+}
 
+fn audit_jwt_sensitive_claims(decoded: &DecodedJwt, loc: &str, findings: &mut Vec<Finding>) {
     let mut cred_keys = BTreeSet::new();
     let mut pii_keys = BTreeSet::new();
     collect_sensitive_claim_keys(&decoded.claims, "", &mut cred_keys, &mut pii_keys);
@@ -427,8 +447,6 @@ pub fn audit_jwt(
             ),
         );
     }
-
-    Ok(JwtAuditResult { decoded, findings })
 }
 
 /// Audits a heuristically extracted JWT candidate, silently ignoring strings
@@ -532,7 +550,7 @@ const fn is_jwt_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'='
 }
 
-/// Decodes RFC 4648 Base64URL (padded or unpadded) into bytes.
+/// Decodes RFC 4648 `Base64URL` (padded or unpadded) into bytes.
 fn decode_base64url(input: &str) -> Result<Vec<u8>> {
     let stripped = input.trim().trim_end_matches('=');
     if stripped.is_empty() {
@@ -567,7 +585,7 @@ fn decode_base64url(input: &str) -> Result<Vec<u8>> {
         bits += BASE64_BITS_PER_CHAR;
         if bits >= BITS_PER_BYTE {
             bits -= BITS_PER_BYTE;
-            out.push(((buf >> bits) & BYTE_MASK) as u8);
+            out.push(u8::try_from((buf >> bits) & BYTE_MASK).unwrap_or(0));
         }
     }
     Ok(out)

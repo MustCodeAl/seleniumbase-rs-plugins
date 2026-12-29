@@ -3,11 +3,13 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, LaunchSettings, Metadata, NetScope, OptionSpec, OptionType,
     PathScope, Plugin, PluginError, Requirements, Result as PluginResult, Task, TaskContext,
-    config::options, lock_unpoisoned,
+    async_trait, config::options, lock_unpoisoned,
+};
+use seleniumbase_rs_security_common::proxy::{
+    LoopbackRouting, configure_proxy_launch, to_plugin_error,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,8 +18,7 @@ use tokio::fs;
 use crate::client::{BurpClient, BurpDestination, BurpForwardRequest, fetch_burp_ca_spki_pin};
 use crate::config::{
     BurpCaSource, BurpConfig, BurpExportFormat, DEFAULT_API_KEY_ENV, DEFAULT_CA_CERT_URL,
-    DEFAULT_HTTP_TIMEOUT_SECS, DEFAULT_PROXY_URL, LOOPBACK_PROXY_BYPASS_SWITCH, LoopbackBypass,
-    NAME,
+    DEFAULT_HTTP_TIMEOUT_SECS, DEFAULT_PROXY_URL, LoopbackBypass, NAME,
 };
 use crate::export::{
     BurpHttpItem, BurpXmlExport, NetscapeCookie, export_har_1_2_pretty, export_netscape_cookies,
@@ -110,6 +111,7 @@ impl Configurable for BurpPlugin {
                 Capability::LaunchProxy,
                 Capability::LaunchCertTrust,
                 Capability::LaunchArgs,
+                Capability::LaunchPrefs,
                 Capability::Task,
                 Capability::HostNet(NetScope::Loopback),
             ])
@@ -179,22 +181,21 @@ impl Plugin for BurpPlugin {
     }
 
     async fn before_launch(&self, launch: &mut LaunchSettings) -> PluginResult<()> {
-        launch.proxy = Some(self.config.proxy_url.clone());
-        if self.config.loopback_bypass == LoopbackBypass::RouteThroughProxy
-            && !launch
-                .args
-                .iter()
-                .any(|arg| arg == LOOPBACK_PROXY_BYPASS_SWITCH)
-        {
-            launch.args.push(LOOPBACK_PROXY_BYPASS_SWITCH.to_owned());
-        }
         let pin = self
             .resolve_ca_pin()
             .await
             .map_err(|err| to_plugin_error("failed to resolve Burp CA SPKI pin", err))?;
-        launch
-            .trust_ca_spki(pin.clone())
-            .map_err(|err| to_plugin_error("failed to register Burp CA SPKI pin", err))?;
+        let routing = match self.config.loopback_bypass {
+            LoopbackBypass::RouteThroughProxy => LoopbackRouting::RouteThroughProxy,
+            LoopbackBypass::Direct => LoopbackRouting::Direct,
+        };
+        configure_proxy_launch(
+            launch,
+            &self.config.proxy_url,
+            routing,
+            &pin,
+            "failed to register Burp CA SPKI pin",
+        )?;
         *lock_unpoisoned(&self.resolved_spki_pin) = Some(pin);
         Ok(())
     }
@@ -316,11 +317,4 @@ impl Task for BurpPlugin {
         ctx.sink().record(&record)?;
         Ok(record)
     }
-}
-
-fn to_plugin_error(
-    context: &'static str,
-    error: impl std::error::Error + Send + Sync + 'static,
-) -> PluginError {
-    PluginError::with_source(context, error)
 }

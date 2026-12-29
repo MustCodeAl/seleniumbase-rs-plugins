@@ -12,6 +12,7 @@ use crate::types::{Finding, OwaspCategory, Severity};
 
 /// Controls whether identical findings are deduplicated when compiling an [`OwaspAuditReport`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum DeduplicationMode {
     /// Remove duplicate `(rule_id, location, evidence)` entries.
     #[default]

@@ -11,7 +11,7 @@ mod support;
 use support::valid;
 
 fn schema(value: Value) -> Schema {
-    serde_json::from_value(value).unwrap()
+    serde_json::from_value(value).expect("parse test schema")
 }
 
 fn product() -> Schema {
@@ -214,7 +214,10 @@ fn a_list_field_drops_empty_entries_and_keeps_the_rest() {
 fn a_reply_that_is_not_a_list_is_one_problem_for_the_whole_extraction() {
     for raw in [json!(null), json!({ "a": 1 }), json!("x")] {
         let found = extract_values(&product(), &raw);
-        assert!(found.records.is_empty());
+        assert!(
+            found.records.is_empty(),
+            "expected no records when raw reply is not an array"
+        );
         assert_eq!(found.problems.len(), 1);
         assert_eq!(
             (found.problems[0].record, found.problems[0].field.as_str()),

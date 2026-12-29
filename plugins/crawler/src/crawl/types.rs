@@ -374,6 +374,5 @@ pub(crate) struct VisitOptions<'a> {
     pub(crate) wait_for: Option<&'a str>,
     pub(crate) wait_ms: Option<u64>,
     pub(crate) scroll_y: Option<i64>,
-    pub(crate) extract: Option<&'a std::collections::HashMap<String, String>>,
-    pub(crate) markdown: bool,
+    pub(crate) page_script: String,
 }

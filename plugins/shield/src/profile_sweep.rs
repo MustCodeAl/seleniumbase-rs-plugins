@@ -3,7 +3,11 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
+
+/// Ensures the background temp-dir stale profile sweep runs at most once per process.
+static STALE_PROFILE_SWEEP_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Default age threshold before an unlocked temp profile without a `SingletonLock`
 /// is considered stale (prevents racing a concurrently starting browser).
@@ -25,6 +29,13 @@ pub(crate) struct SweepReport {
     pub skipped_active: usize,
     pub skipped_unrelated: usize,
     pub errors: usize,
+}
+
+/// Spawns a detached background sweep of the system temp directory at most once per process.
+pub(crate) fn spawn_default_temp_dir_sweep_once() {
+    if !STALE_PROFILE_SWEEP_STARTED.swap(true, Ordering::AcqRel) {
+        let _sweep_task = tokio::task::spawn_blocking(sweep_default_temp_dir);
+    }
 }
 
 /// Sweeps stale temporary browser profiles from the system temp directory.

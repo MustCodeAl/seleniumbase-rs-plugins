@@ -1,3 +1,4 @@
+use crate::challenge::markers::{PERIMETERX_CAPTCHA, PERIMETERX_CAPTCHA_TOKEN, ProtectionVendor};
 use crate::rules::context::DetectionContext;
 use crate::rules::{CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, CONFIDENCE_STRONG};
 use crate::types::{
@@ -62,10 +63,12 @@ fn detect_cookies(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>
                 &cookie.name,
                 CONFIDENCE_DEFINITIVE,
             ));
-        } else if name_lower == "_px3" {
+        } else if let Some(clearance) = ProtectionVendor::PerimeterX.clearance_cookie()
+            && name_lower == clearance
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
-                "_px3",
+                clearance,
                 &cookie.name,
                 CONFIDENCE_DEFINITIVE,
             ));
@@ -118,7 +121,9 @@ fn detect_block_markers(
     signals: &mut Vec<DetectionSignal>,
     is_blocked: &mut bool,
 ) {
-    if ctx.html_lower.contains("px-captcha") {
+    if ctx.html_lower.contains(PERIMETERX_CAPTCHA)
+        || ctx.html_lower.contains(PERIMETERX_CAPTCHA_TOKEN)
+    {
         signals.push(DetectionSignal::new(
             SignalKind::Dom,
             "px_captcha_container",

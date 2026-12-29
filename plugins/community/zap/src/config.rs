@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::validate_spki_sha256_pin;
+pub use seleniumbase_rs_security_common::proxy::LOOPBACK_PROXY_BYPASS_SWITCH;
+use seleniumbase_rs_security_common::proxy::{clamp_http_timeout_secs, is_loopback_url};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -22,8 +24,6 @@ pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 30;
 pub const DEFAULT_PSCAN_POLL_INTERVAL_MS: u64 = 250;
 /// Default maximum wait for passive-scan queue drain in seconds.
 pub const DEFAULT_PSCAN_WAIT_TIMEOUT_SECS: u64 = 60;
-/// Chromium proxy bypass rule that routes loopback addresses through the local proxy.
-pub const LOOPBACK_PROXY_BYPASS_SWITCH: &str = "--proxy-bypass-list=<-loopback>";
 
 /// Scanning posture for OWASP ZAP integration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -235,13 +235,7 @@ impl ZapConfig {
     /// Sets the per-request HTTP timeout (non-zero sub-second durations are clamped up to 1 second).
     #[must_use]
     pub const fn with_http_timeout(mut self, timeout: Duration) -> Self {
-        self.http_timeout_secs = if timeout.is_zero() {
-            0
-        } else if timeout.as_secs() == 0 {
-            1
-        } else {
-            timeout.as_secs()
-        };
+        self.http_timeout_secs = clamp_http_timeout_secs(timeout);
         self
     }
 
@@ -296,9 +290,7 @@ impl ZapConfig {
     /// Returns `true` when [`Self::effective_api_url`] targets a loopback host.
     #[must_use]
     pub fn is_loopback_api(&self) -> bool {
-        Url::parse(self.effective_api_url())
-            .ok()
-            .is_some_and(|parsed| is_loopback_url(&parsed))
+        Url::parse(self.effective_api_url()).is_ok_and(|parsed| is_loopback_url(&parsed))
     }
 
     /// Validates all URLs, timeouts, env var names, and static SPKI pins.
@@ -355,13 +347,4 @@ pub(crate) fn validate_http_url(raw: &str, context: &'static str) -> Result<Url>
         return Err(ZapError::InvalidConfig(format!("{context}: missing host")));
     }
     Ok(parsed)
-}
-
-pub(crate) fn is_loopback_url(parsed: &Url) -> bool {
-    match parsed.host() {
-        Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
-        Some(url::Host::Ipv6(addr)) => addr.is_loopback(),
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        None => false,
-    }
 }

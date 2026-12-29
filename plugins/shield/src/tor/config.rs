@@ -10,6 +10,7 @@ use serde::Deserialize;
 /// Whether every browser context gets a circuit of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Isolation {
     /// Every browser context goes through a forwarder of its own, which Tor
     /// puts on its own circuits. The browser's default context and its other
@@ -109,7 +110,7 @@ impl ControlAuth {
 #[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct TorConfig {
-    /// Where Tor's SocksPort listens. Default `127.0.0.1:9050`. Only a
+    /// Where Tor's `SocksPort` listens. Default `127.0.0.1:9050`. Only a
     /// loopback address is accepted.
     pub socks: SocketAddr,
     /// Where Tor's control port listens, `127.0.0.1:9051` for a default

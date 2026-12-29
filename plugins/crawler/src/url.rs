@@ -7,6 +7,9 @@
 
 use std::net::Ipv4Addr;
 
+pub(crate) use seleniumbase_rs_plugin::glob_match;
+use seleniumbase_rs_plugin::{HttpScheme, format_http_origin};
+
 /// The longest address the crawler accepts; longer links are ignored.
 pub(crate) const MAX_URL_LEN: usize = 4096;
 const HTTP_DEFAULT_PORT: u16 = 80;
@@ -68,22 +71,14 @@ impl WebUrl {
         })
     }
 
-    fn default_port(&self) -> u16 {
-        if self.https {
-            HTTPS_DEFAULT_PORT
-        } else {
-            HTTP_DEFAULT_PORT
-        }
-    }
-
     /// `scheme://host[:port]`, without a trailing slash.
     pub(crate) fn origin(&self) -> String {
-        let scheme = if self.https { "https" } else { "http" };
-        if self.port == self.default_port() {
-            format!("{scheme}://{}", self.host)
+        let scheme = if self.https {
+            HttpScheme::Https
         } else {
-            format!("{scheme}://{}:{}", self.host, self.port)
-        }
+            HttpScheme::Http
+        };
+        format_http_origin(scheme, &self.host, self.port)
     }
 
     /// The path and the query, as a robots.txt rule or a `/path` glob sees them.
@@ -99,6 +94,10 @@ impl WebUrl {
     /// dropped, percent escapes in upper case.
     pub(crate) fn normalised(&self) -> String {
         format!("{}{}", self.origin(), self.path_and_query())
+    }
+
+    pub(crate) fn host(&self) -> &str {
+        &self.host
     }
 
     pub(crate) fn site_name(&self) -> String {
@@ -217,73 +216,6 @@ fn site(host: &str) -> String {
         2
     };
     labels[count - take..].join(".")
-}
-
-/// Whether `text` matches `pattern`, where `*` stands for any run of
-/// characters (also none) and `?` for exactly one.
-pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
-    if pattern.is_ascii() && text.is_ascii() {
-        glob_match_ascii(pattern.as_bytes(), text.as_bytes())
-    } else {
-        glob_match_utf8(pattern, text)
-    }
-}
-
-fn glob_match_ascii(pattern: &[u8], text: &[u8]) -> bool {
-    let (mut pat_idx, mut text_idx) = (0, 0);
-    let mut star: Option<usize> = None;
-    let mut mark = 0;
-    while text_idx < text.len() {
-        if pat_idx < pattern.len()
-            && (pattern[pat_idx] == b'?' || pattern[pat_idx] == text[text_idx])
-        {
-            pat_idx += 1;
-            text_idx += 1;
-        } else if pat_idx < pattern.len() && pattern[pat_idx] == b'*' {
-            star = Some(pat_idx);
-            mark = text_idx;
-            pat_idx += 1;
-        } else if let Some(star_idx) = star {
-            pat_idx = star_idx + 1;
-            mark += 1;
-            text_idx = mark;
-        } else {
-            return false;
-        }
-    }
-    pattern[pat_idx..].iter().all(|byte| *byte == b'*')
-}
-
-fn glob_match_utf8(pattern: &str, text: &str) -> bool {
-    let (mut pat_idx, mut text_idx) = (0, 0);
-    let mut star: Option<usize> = None;
-    let mut mark = 0;
-    while text_idx < text.len() {
-        let Some(text_char) = text[text_idx..].chars().next() else {
-            break;
-        };
-        let pat_char = pattern[pat_idx..].chars().next();
-        if let Some(expected_char) = pat_char
-            && (expected_char == '?' || expected_char == text_char)
-        {
-            pat_idx += expected_char.len_utf8();
-            text_idx += text_char.len_utf8();
-        } else if pat_char == Some('*') {
-            star = Some(pat_idx);
-            mark = text_idx;
-            pat_idx += 1;
-        } else if let Some(star_idx) = star {
-            pat_idx = star_idx + 1;
-            let Some(mark_char) = text[mark..].chars().next() else {
-                return false;
-            };
-            mark += mark_char.len_utf8();
-            text_idx = mark;
-        } else {
-            return false;
-        }
-    }
-    pattern[pat_idx..].bytes().all(|byte| byte == b'*')
 }
 
 #[cfg(test)]

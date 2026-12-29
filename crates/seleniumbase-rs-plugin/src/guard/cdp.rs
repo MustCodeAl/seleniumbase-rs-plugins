@@ -4,7 +4,7 @@
 pub mod cdp_policy {
     use serde_json::Value;
 
-    use crate::capability::{Capability, HostScope, PathScope, RawKind};
+    use crate::capability::{Capability, HostScope, PathScope, RawKind, known_bidi_domain};
 
     /// The Chrome DevTools Protocol domains a plugin may use through
     /// `cdp:<Domain>`. A method of any other domain is unknown and needs
@@ -82,9 +82,12 @@ pub mod cdp_policy {
     /// | `Target.disposeBrowserContext` | `contexts` |
     /// | `Browser.setDownloadBehavior` | `host.fs.write:run-output` |
     ///
-    /// Every other method of a known domain needs `cdp:<Domain>`; a method of
-    /// an unknown domain, or without a domain, needs `raw:cdp`. The commands
-    /// of [`host_owned`] are not covered here: no capability allows them.
+    /// Every other method of a known CDP domain needs `cdp:<Domain>`, and
+    /// lowercase WebDriver BiDi methods (`session.*`, `emulation.*`,
+    /// `browsingContext.*`, `script.*`, `network.*`, `storage.*`, etc.) need
+    /// `bidi:<module>`. A method of an unknown domain, or without a domain,
+    /// needs `raw:cdp`. The commands of [`host_owned`] are not covered here:
+    /// no capability allows them.
     ///
     /// ```
     /// use seleniumbase_rs_plugin::{cdp_policy, Capability};
@@ -137,10 +140,13 @@ pub mod cdp_policy {
             "Browser.setDownloadBehavior" => vec![C::HostFsWrite(PathScope::RunOutput)],
             _ => match method.split_once('.') {
                 Some((domain, name)) if !name.is_empty() => {
-                    DOMAINS.iter().find(|known| **known == domain).map_or_else(
-                        || vec![C::Raw(RawKind::Cdp)],
-                        |known| vec![C::Cdp((*known).into())],
-                    )
+                    if let Some(known) = DOMAINS.iter().find(|known| **known == domain) {
+                        vec![C::Cdp((*known).into())]
+                    } else if let Some(bidi) = known_bidi_domain(domain) {
+                        vec![C::Bidi(bidi)]
+                    } else {
+                        vec![C::Raw(RawKind::Cdp)]
+                    }
                 }
                 _ => vec![C::Raw(RawKind::Cdp)],
             },
@@ -176,9 +182,19 @@ pub mod cdp_policy {
             || is("Browser", "crashGpuProcess")
         {
             Some("a plugin may not close or crash the browser")
+        } else if domain == "session" && name == "end" {
+            Some("a plugin may not end the host browser session")
         } else {
             None
         }
+    }
+
+    /// Whether `method` belongs to a known WebDriver BiDi module.
+    #[must_use]
+    pub fn is_bidi_method(method: &str) -> bool {
+        method
+            .split_once('.')
+            .is_some_and(|(domain, name)| !name.is_empty() && known_bidi_domain(domain).is_some())
     }
 
     /// Whether `params` of `Target.createBrowserContext` name a proxy.

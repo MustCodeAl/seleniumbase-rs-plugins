@@ -20,6 +20,7 @@ pub const DEFAULT_MAX_FINDINGS: usize = 2_048;
 
 /// Enables or disables an individual passive OWASP auditor in [`OwaspConfig`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CheckToggle {
     /// Run this passive auditor.
     #[default]
@@ -67,12 +68,16 @@ impl IntoCheckToggle for bool {
 /// Configuration for [`OwaspPlugin`](super::OwaspPlugin).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "public serde config toggles for each passive OWASP auditor and report option"
+)]
 pub struct OwaspConfig {
     /// Enable passive HTTP header, CSP, CORS, HSTS, and server banner auditing.
     pub headers: bool,
     /// Enable passive `Set-Cookie` and `document.cookie` attribute auditing.
     pub cookies: bool,
-    /// Enable passive Base64URL JWT header/claims auditing.
+    /// Enable passive `Base64URL` JWT header/claims auditing.
     pub jwt: bool,
     /// Enable passive DOM, mixed content, SRI, storage, and `postMessage` auditing.
     pub dom: bool,

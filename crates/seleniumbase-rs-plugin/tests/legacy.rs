@@ -17,7 +17,7 @@ struct BlockResources {
 
 #[async_trait]
 impl Plugin for BlockResources {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "block-resources"
     }
 
@@ -38,7 +38,7 @@ fn set() -> PluginSet {
         .with(BlockResources {
             patterns: vec!["*.png".to_owned()],
         })
-        .unwrap()
+        .expect("build legacy plugin set")
 }
 
 #[test]
@@ -73,7 +73,10 @@ fn the_new_hooks_do_nothing_for_it() {
     assert_eq!(block_on(set.before_navigate(&page, &nav)).unwrap(), nav);
     assert!(block_on(set.after_navigate(&page, &NavOutcome::new("https://a.test/"))).is_empty());
     assert!(set.interest().is_empty());
-    assert!(set.protocol_events().is_empty());
+    assert!(
+        set.protocol_events().is_empty(),
+        "expected no protocol events"
+    );
     let request = RequestView::new("https://a.test/i.png", "GET", ResourceKind::Image);
     assert_eq!(
         block_on(set.on_request(&request)),
@@ -92,7 +95,7 @@ fn the_new_hooks_do_nothing_for_it() {
     assert!(block_on(set.before_close(&browser)).is_empty());
     assert_eq!(page.calls(), []);
     assert_eq!(browser.calls(), []);
-    assert!(set.task_names().is_empty());
+    assert!(set.task_names().is_empty(), "expected no task names");
     assert!(matches!(
         set.task("block-resources").err().unwrap(),
         PluginError::Config(_)
@@ -116,6 +119,7 @@ fn for_launch_and_duplicate_names_still_work() {
 
 #[test]
 fn legacy_plugin_emits_deprecation_warning_once_in_non_strict_set() {
+    use std::fmt::Write as _;
     use std::sync::{Arc, Mutex};
     use tracing::Subscriber;
 
@@ -128,7 +132,7 @@ fn legacy_plugin_emits_deprecation_warning_once_in_non_strict_set() {
     impl tracing::field::Visit for MsgVisitor<'_> {
         fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
             if field.name() == "message" {
-                self.0.push_str(&format!("{value:?}"));
+                let _ = write!(self.0, "{value:?}");
             }
         }
     }

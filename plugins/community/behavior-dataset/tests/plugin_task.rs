@@ -22,7 +22,11 @@ fn run_task(
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let cx = TaskContext::new(browser, input, &sink, set, &clock, &NoPrompt);
-    let summary = block_on(set.task(NAME).unwrap().run(&cx));
+    let summary = block_on(
+        set.task(NAME)
+            .expect("behavior-dataset task registered")
+            .run(&cx),
+    );
     (summary, sink.lines())
 }
 
@@ -95,7 +99,10 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
 
     for line in &lines {
         let sample: DatasetSample = serde_json::from_value(line.clone()).unwrap();
-        assert!(!sample.events.is_empty());
+        assert!(
+            !sample.events.is_empty(),
+            "expected recorded sample to contain events"
+        );
     }
 
     let (summary2, lines2) = run_task(&set, &browser, &Value::Null);
@@ -147,7 +154,10 @@ fn task_rejects_invalid_input_before_recording_and_enforces_task_capability() {
     ] {
         let (res, lines) = run_task(&set, &browser, &bad);
         assert!(matches!(res, Err(ref err) if err.is_config()), "{res:?}");
-        assert!(lines.is_empty());
+        assert!(
+            lines.is_empty(),
+            "expected no sink lines for invalid task input"
+        );
     }
 
     let denied_set = PluginSet::strict()

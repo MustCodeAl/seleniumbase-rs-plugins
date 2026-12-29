@@ -72,7 +72,7 @@ impl Probe {
     async fn act(&self, hook: &str) {
         self.log
             .lock()
-            .unwrap()
+            .expect("lock probe log")
             .push(format!("{}:{hook}", self.name));
         match self.mode {
             Mode::Quiet => {}
@@ -160,7 +160,7 @@ fn log() -> Log {
 }
 
 fn entries(log: &Log) -> Vec<String> {
-    log.lock().unwrap().clone()
+    log.lock().expect("lock probe log").clone()
 }
 
 fn request() -> RequestView {
@@ -176,9 +176,9 @@ fn poll<F: Future>(future: &mut Pin<&mut F>) -> Poll<F::Output> {
 }
 
 fn set_of(probes: impl IntoIterator<Item = Probe>) -> PluginSet {
-    probes
-        .into_iter()
-        .fold(PluginSet::new(), |set, probe| set.with(probe).unwrap())
+    probes.into_iter().fold(PluginSet::new(), |set, probe| {
+        set.with(probe).expect("register probe")
+    })
 }
 
 #[test]
@@ -383,7 +383,7 @@ impl Actor {
     }
 
     fn note(&self, result: Result<Value>) {
-        self.seen.lock().unwrap().push(result);
+        self.seen.lock().expect("lock seen log").push(result);
     }
 
     async fn act_on_page(&self, page: &dyn PageHandle) {
@@ -486,18 +486,22 @@ impl Plugin for Actor {
 }
 
 fn one(actor: Actor) -> PluginSet {
-    PluginSet::new().with(actor).unwrap()
+    PluginSet::new().with(actor).expect("register actor")
 }
 
 fn raw_cdp(actor: Actor) -> PluginSet {
     PluginSet::new()
         .with_trusted(actor, &[Capability::Raw(RawKind::Cdp)])
-        .unwrap()
+        .expect("register trusted actor")
 }
 
 /// The one attempt an actor made.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "test helper asserts exactly one recorded attempt before returning its Result"
+)]
 fn attempt(seen: &Seen) -> Result<Value> {
-    let mut all = std::mem::take(&mut *seen.lock().unwrap());
+    let mut all = std::mem::take(&mut *seen.lock().expect("lock seen log"));
     assert_eq!(all.len(), 1, "the actor should have tried once");
     all.remove(0)
 }
@@ -620,6 +624,51 @@ fn a_plugin_with_raw_cdp_may_send_what_the_table_would_refuse_others() {
 }
 
 #[test]
+fn bidi_commands_require_bidi_capability_not_raw_cdp() {
+    for (method, module) in [
+        ("session.subscribe", "session"),
+        ("emulation.setGeolocationOverride", "emulation"),
+        ("browsingContext.navigate", "browsingContext"),
+        ("script.evaluate", "script"),
+        ("network.addIntercept", "network"),
+        ("storage.getCookies", "storage"),
+    ] {
+        assert_eq!(
+            cdp_policy::required(method, &json!({})),
+            vec![Capability::Bidi(module)],
+            "{method} should map to Capability::Bidi({module:?})"
+        );
+
+        let seen = Seen::default();
+        let page = RecordingPage::new();
+        let set = one(Actor::new("bidi", Act::PageSend(method, json!({})), &seen)
+            .with(Capability::Bidi(module)));
+        block_on(set.on_page_created(&page)).expect("dispatch on_page_created");
+        attempt(&seen).expect("bidi capability allows bidi method");
+        assert_eq!(page.calls(), [Call::Send(method.into(), json!({}))]);
+
+        let denied_seen = Seen::default();
+        let denied_page = RecordingPage::new();
+        let raw_only = raw_cdp(Actor::new(
+            "raw",
+            Act::PageSend(method, json!({})),
+            &denied_seen,
+        ));
+        block_on(raw_only.on_page_created(&denied_page)).expect("dispatch raw_only");
+        let error = attempt(&denied_seen).expect_err("raw:cdp must not bypass bidi capability");
+        assert!(
+            is_refusal(&error, "raw", &format!("bidi:{module}")),
+            "{method}: {error:?}"
+        );
+        assert!(
+            denied_page.calls().is_empty(),
+            "expected no page calls on denied request"
+        );
+    }
+    assert!(cdp_policy::host_owned("session.end").is_some());
+}
+
+#[test]
 fn a_raw_set_blocked_urls_becomes_block_urls() {
     let seen = Seen::default();
     let page = RecordingPage::new();
@@ -661,7 +710,10 @@ fn a_malformed_set_blocked_urls_is_an_error_and_sends_nothing() {
         error.to_string().contains("`urls` array of strings"),
         "{error}"
     );
-    assert!(page.calls().is_empty());
+    assert!(
+        page.calls().is_empty(),
+        "expected no page calls on malformed command"
+    );
 }
 
 /// A tab of an older host: it offers `send` and nothing that is new.
@@ -676,7 +728,10 @@ impl PageHandle for PlainPage {
         seleniumbase_rs_plugin::Engine::Cdp
     }
     async fn send(&self, method: &str, params: Value) -> Result<Value> {
-        self.sent.lock().unwrap().push((method.to_owned(), params));
+        self.sent
+            .lock()
+            .expect("lock sent commands")
+            .push((method.to_owned(), params));
         Ok(Value::Null)
     }
     async fn add_init_script(&self, _source: &str) -> Result<()> {
@@ -773,7 +828,10 @@ fn the_typed_page_methods_need_their_capabilities() {
                 is_refusal(&error, "typed", what),
                 "{capability:?}: {error:?}"
             );
-            assert!(page.calls().is_empty());
+            assert!(
+                page.calls().is_empty(),
+                "expected no page calls when capability is denied"
+            );
         }
     }
 }
@@ -902,7 +960,10 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
             if a == "tor" && b == "creator"),
         "{error:?}"
     );
-    assert!(browser.calls().is_empty());
+    assert!(
+        browser.calls().is_empty(),
+        "expected no browser calls when context proxy is sealed"
+    );
 }
 
 #[test]
@@ -939,7 +1000,10 @@ fn the_page_of_on_test_end_and_the_browser_of_before_close_are_guarded() {
         "late",
         "Fetch.enable"
     ));
-    assert!(page.calls().is_empty());
+    assert!(
+        page.calls().is_empty(),
+        "expected no page calls on denied on_test_end"
+    );
 
     let browser = RecordingBrowser::new();
     let set = one(Actor::new(
@@ -953,7 +1017,10 @@ fn the_page_of_on_test_end_and_the_browser_of_before_close_are_guarded() {
         "late",
         "Browser.close"
     ));
-    assert!(browser.calls().is_empty());
+    assert!(
+        browser.calls().is_empty(),
+        "expected no browser calls on denied before_close"
+    );
 }
 
 #[test]
@@ -1082,9 +1149,10 @@ fn a_plugin_may_ask_for_another_limit_but_not_beyond_four_times_the_default() {
 fn on_request_that_takes_two_seconds_fails_the_request() {
     let log = log();
     let timer = Arc::new(ManualTimer::new());
+    let timer_clone = Arc::clone(&timer);
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::NetIntercept)])
         .into_builder()
-        .timer(timer.clone())
+        .timer(timer_clone)
         .build();
     let request = request();
 
@@ -1121,9 +1189,10 @@ fn a_fast_on_request_is_not_cut_short_by_the_timer() {
 fn a_slow_before_navigate_times_out_after_five_seconds() {
     let log = log();
     let timer = Arc::new(ManualTimer::new());
+    let timer_clone = Arc::clone(&timer);
     let set = set_of([Probe::new("slow", Mode::Hang, &log)])
         .into_builder()
-        .timer(timer.clone())
+        .timer(timer_clone)
         .build();
     let page = RecordingPage::new();
     let navigation = Navigation::program("https://a.test/");
@@ -1144,9 +1213,10 @@ fn a_slow_before_navigate_times_out_after_five_seconds() {
 fn a_slow_on_test_end_times_out_after_thirty_seconds_and_keeps_the_verdict() {
     let log = log();
     let timer = Arc::new(ManualTimer::new());
+    let timer_clone = Arc::clone(&timer);
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::TestHooks)])
         .into_builder()
-        .timer(timer.clone())
+        .timer(timer_clone)
         .build();
     let test = TestInfo::new("t");
 
@@ -1175,12 +1245,17 @@ fn the_other_hooks_get_ten_seconds_and_a_plugin_can_lower_its_own_limit() {
         (Probe::new("impatient", Mode::Hang, &log).budgets(asks), 1),
     ] {
         let timer = Arc::new(ManualTimer::new());
-        let set = set_of([probe]).into_builder().timer(timer.clone()).build();
+        let timer_clone = Arc::clone(&timer);
+        let set = set_of([probe]).into_builder().timer(timer_clone).build();
         let page = RecordingPage::new();
 
         let mut result = pin!(set.on_page_created(&page));
         assert!(poll(&mut result).is_pending());
-        timer.advance(Duration::from_secs(limit) - Duration::from_millis(1));
+        timer.advance(
+            Duration::from_secs(limit)
+                .checked_sub(Duration::from_millis(1))
+                .expect("limit is at least 1ms"),
+        );
         assert!(poll(&mut result).is_pending());
         timer.advance(Duration::from_millis(1));
 
@@ -1220,11 +1295,27 @@ mod host_queries {
     use super::*;
     use seleniumbase_rs_plugin::{Clock, ExtensionWorker};
 
+    #[derive(Default)]
+    enum SeenClock {
+        #[default]
+        Unrecorded,
+        Recorded(Option<Clock>),
+    }
+
+    impl SeenClock {
+        fn recorded(&self) -> Option<&Clock> {
+            match self {
+                Self::Unrecorded => panic!("expected `on_browser` to record a clock query"),
+                Self::Recorded(clock) => clock.as_ref(),
+            }
+        }
+    }
+
     /// What `Asker` saw in its `on_browser`.
     #[derive(Default)]
     struct Seen {
         workers: Option<Result<Vec<ExtensionWorker>>>,
-        clock: Option<Option<Clock>>,
+        clock: SeenClock,
     }
 
     /// A plugin that asks the browser handle for the workers and the clock.
@@ -1248,7 +1339,7 @@ mod host_queries {
 
     #[async_trait]
     impl Plugin for Asker {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "asker"
         }
 
@@ -1259,9 +1350,9 @@ mod host_queries {
         async fn on_browser(&self, browser: &dyn BrowserHandle) -> Result<()> {
             let workers = browser.extension_workers().await;
             let clock = browser.clock();
-            let mut seen = self.seen.lock().unwrap();
+            let mut seen = self.seen.lock().expect("lock seen host queries");
             seen.workers = Some(workers);
-            seen.clock = Some(clock);
+            seen.clock = SeenClock::Recorded(clock);
             Ok(())
         }
     }
@@ -1338,7 +1429,10 @@ mod host_queries {
         let browser = RecordingBrowser::builder()
             .workers(vec![Vec::new(), vec![worker()]])
             .build();
-        assert!(block_on(browser.extension_workers()).unwrap().is_empty());
+        assert!(
+            block_on(browser.extension_workers()).unwrap().is_empty(),
+            "expected empty initial worker snapshot"
+        );
         assert_eq!(block_on(browser.extension_workers()).unwrap(), [worker()]);
         assert_eq!(block_on(browser.extension_workers()).unwrap(), [worker()]);
         assert_eq!(browser.calls(), vec![Call::ExtensionWorkers; 3]);
@@ -1348,17 +1442,18 @@ mod host_queries {
     fn a_plugin_with_the_clock_capability_gets_the_sets_clock() {
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
         let timer = Arc::new(ManualTimer::new());
+        let timer_clone = Arc::clone(&timer);
         let set = PluginSet::new()
             .with(asker)
             .unwrap()
             .into_builder()
-            .timer(timer.clone())
+            .timer(timer_clone)
             .build();
 
         block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
 
         let seen = seen.lock().unwrap();
-        let clock = seen.clock.as_ref().unwrap().as_ref().expect("a clock");
+        let clock = seen.clock.recorded().expect("a clock");
         assert_eq!(clock.now_ms(), seen_timer_ms(&timer));
         timer.advance(Duration::from_secs(2));
         assert_eq!(clock.now_ms(), seen_timer_ms(&timer));
@@ -1379,29 +1474,29 @@ mod host_queries {
             .timer(Arc::new(ManualTimer::new()))
             .build();
         block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
-        assert!(seen.lock().unwrap().clock.as_ref().unwrap().is_none());
+        assert!(seen.lock().unwrap().clock.recorded().is_none());
 
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
         let set = PluginSet::new().with(asker).unwrap();
         block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
-        assert!(seen.lock().unwrap().clock.as_ref().unwrap().is_none());
+        assert!(seen.lock().unwrap().clock.recorded().is_none());
     }
 
     #[test]
     fn a_host_clock_is_used_when_the_set_has_no_timer_and_only_for_a_plugin_that_holds_clock() {
         let timer = Arc::new(ManualTimer::new());
-        let host_clock = Clock::new(timer.clone());
+        let host_clock = Clock::new(timer);
 
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
         let set = PluginSet::new().with(asker).unwrap();
         let browser = RecordingBrowser::builder().clock(host_clock).build();
         block_on(set.on_browser(&browser)).unwrap();
-        assert!(seen.lock().unwrap().clock.as_ref().unwrap().is_some());
+        assert!(seen.lock().unwrap().clock.recorded().is_some());
 
         let (asker, seen) = Asker::new(Vec::new());
         let set = PluginSet::new().with(asker).unwrap();
         block_on(set.on_browser(&browser)).unwrap();
-        assert!(seen.lock().unwrap().clock.as_ref().unwrap().is_none());
+        assert!(seen.lock().unwrap().clock.recorded().is_none());
     }
 
     #[test]

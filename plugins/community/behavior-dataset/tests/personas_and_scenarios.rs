@@ -37,11 +37,11 @@ fn all_personas_and_scenarios_enumerate_parse_and_roundtrip() {
 #[test]
 fn personas_exhibit_distinct_behavioral_distributions() {
     let mean_for = |kind: PersonaKind, extract: fn(&PersonaProfile) -> f64| -> f64 {
-        let sample_count = 40u64;
-        (1..=sample_count)
+        let sample_count = 40_u32;
+        (1..=u64::from(sample_count))
             .map(|seed| extract(&PersonaProfile::sample(kind, seed)))
             .sum::<f64>()
-            / sample_count as f64
+            / f64::from(sample_count)
     };
 
     let fast_wpm = mean_for(PersonaKind::FastTypist, |p| p.typing_wpm);
@@ -69,7 +69,10 @@ fn every_persona_and_scenario_combination_simulates_cleanly() {
         for scenario in ScenarioKind::ALL {
             let profile = PersonaProfile::sample(persona, 42);
             let out = simulate_scenario(&profile, scenario, 42).unwrap();
-            assert!(!out.events.is_empty());
+            assert!(
+                !out.events.is_empty(),
+                "simulation should emit events for {persona:?}/{scenario:?}"
+            );
             assert!(out.total_duration_ms > 0.0);
 
             match scenario {

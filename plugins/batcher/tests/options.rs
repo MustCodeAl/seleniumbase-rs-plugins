@@ -10,8 +10,8 @@ use seleniumbase_rs_plugin::{
 use seleniumbase_rs_plugin_batcher::{Batcher, BatcherConfig};
 use serde_json::{Value, json};
 
-fn config_error(config: Value) -> String {
-    match Batcher::configure(&config) {
+fn config_error(config: &Value) -> String {
+    match Batcher::configure(config) {
         Err(ref error) if error.is_config() => {
             error.config_message().unwrap_or_default().to_owned()
         }
@@ -48,7 +48,7 @@ fn no_options_means_the_defaults() {
 #[test]
 fn a_misspelt_option_names_the_plugin_and_the_option() {
     assert_eq!(
-        config_error(json!({ "concurency": 4 })),
+        config_error(&json!({ "concurency": 4 })),
         "batcher: unknown option `concurency`"
     );
 }
@@ -67,7 +67,7 @@ fn every_limit_is_checked_at_both_ends() {
         (json!({ "max_jobs": 0 }), "max_jobs"),
         (json!({ "max_jobs": 1_000_001 }), "max_jobs"),
     ] {
-        let message = config_error(config.clone());
+        let message = config_error(&config);
         assert!(
             message.starts_with("batcher: ") && message.contains(&format!("`{option}`")),
             "{config}: {message}"
@@ -88,7 +88,7 @@ fn every_limit_is_checked_at_both_ends() {
 #[test]
 fn a_runner_name_must_be_a_plugin_name() {
     for runner in ["", " ", " fetcher", "my fetcher", "batcher"] {
-        let message = config_error(json!({ "runner": runner }));
+        let message = config_error(&json!({ "runner": runner }));
         assert!(message.contains("`runner`"), "{runner:?}: {message}");
     }
     Batcher::configure(&json!({ "runner": "extractor" })).unwrap();
@@ -96,7 +96,7 @@ fn a_runner_name_must_be_a_plugin_name() {
 
 #[test]
 fn an_empty_resume_file_path_is_refused() {
-    assert!(config_error(json!({ "resume_file": "" })).contains("`resume_file`"));
+    assert!(config_error(&json!({ "resume_file": "" })).contains("`resume_file`"));
 }
 
 #[test]
@@ -136,7 +136,10 @@ fn it_declares_its_category_and_capabilities() {
     }
     assert!(!meta.capabilities.covers(&Capability::CookiesRead));
     assert!(!meta.capabilities.covers(&Capability::NetSensitive));
-    assert!(meta.requires.is_empty());
+    assert!(
+        meta.requires.is_empty(),
+        "default batcher should declare no required dependencies"
+    );
 }
 
 #[test]

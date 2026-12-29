@@ -111,7 +111,7 @@ impl Default for ImapConfig {
     }
 }
 
-fn bad(message: String) -> PluginError {
+fn bad(message: &str) -> PluginError {
     PluginError::Config(format!("imap: {message}"))
 }
 
@@ -129,36 +129,32 @@ impl ImapConfig {
     /// Checks every option; the error names the option.
     pub(crate) fn check(&self) -> Result<()> {
         if self.host.is_empty() {
-            return Err(bad("`host` is required".into()));
+            return Err(bad("`host` is required"));
         }
         if !self
             .host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
         {
-            return Err(bad(
-                "`host` must be a host name such as imap.example.com".into()
-            ));
+            return Err(bad("`host` must be a host name such as imap.example.com"));
         }
         if self.port == 0 {
-            return Err(bad("`port` must not be 0".into()));
+            return Err(bad("`port` must not be 0"));
         }
         if self.user.is_empty() || self.user.chars().any(char::is_control) {
-            return Err(bad("`user` is required and must be plain text".into()));
+            return Err(bad("`user` is required and must be plain text"));
         }
         let name = &self.password_env;
         if name.is_empty() {
             return Err(bad(
-                "`password_env` is required: the name of the environment variable that holds the password"
-                    .into(),
+                "`password_env` is required: the name of the environment variable that holds the password",
             ));
         }
         if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             || name.starts_with(|c: char| c.is_ascii_digit())
         {
             return Err(bad(
-                "`password_env` must be the NAME of an environment variable (letters, digits and `_`), not the password itself"
-                    .into(),
+                "`password_env` must be the NAME of an environment variable (letters, digits and `_`), not the password itself",
             ));
         }
         // The password is sent to `host`, so only names meant for this plugin
@@ -172,23 +168,23 @@ impl ImapConfig {
             .any(|prefix| name.starts_with(prefix))
         {
             let rule = "`password_env` must name a variable starting with IMAP_, MAIL_ or SB_";
-            return Err(bad(if looks_like_variable_name(name) {
-                format!("{rule} (got `{name}`)")
+            return Err(if looks_like_variable_name(name) {
+                bad(&format!("{rule} (got `{name}`)"))
             } else {
-                rule.into()
-            }));
+                bad(rule)
+            });
         }
 
         if self.mailbox.is_empty() || self.mailbox.chars().any(char::is_control) {
-            return Err(bad("`mailbox` is required and must be plain text".into()));
+            return Err(bad("`mailbox` is required and must be plain text"));
         }
         if !(1..=MAX_POLL_SECS).contains(&self.poll_secs) {
-            return Err(bad(format!(
+            return Err(bad(&format!(
                 "`poll_secs` must be between 1 and {MAX_POLL_SECS}"
             )));
         }
         if !(1..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs) {
-            return Err(bad(format!(
+            return Err(bad(&format!(
                 "`timeout_secs` must be between 1 and {MAX_TIMEOUT_SECS}"
             )));
         }
@@ -207,7 +203,7 @@ impl ImapConfig {
                     } else {
                         String::new()
                     };
-                    bad(format!(
+                    bad(&format!(
                         "the environment variable{name} named by `password_env` is not set or is empty; it must hold the password or app password"
                     ))
                 })
