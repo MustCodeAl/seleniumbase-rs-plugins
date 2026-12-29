@@ -16,6 +16,56 @@ static TR_SEL: LazyLock<Selector> =
 static TD_SEL: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("td").expect("valid td selector"));
 
+/// How hyperlinks (`<a>`) are rendered in Markdown output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LinkHandling {
+    /// Preserve Markdown links as `[text](url)`.
+    #[default]
+    Preserve,
+    /// Strip hyperlink targets, keeping only the anchor text.
+    Strip,
+}
+
+impl LinkHandling {
+    /// Returns `true` when hyperlink targets are stripped.
+    #[must_use]
+    pub const fn is_stripped(self) -> bool {
+        matches!(self, Self::Strip)
+    }
+}
+
+impl From<bool> for LinkHandling {
+    fn from(strip: bool) -> Self {
+        if strip { Self::Strip } else { Self::Preserve }
+    }
+}
+
+/// How images (`<img>`) are rendered in Markdown output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ImageHandling {
+    /// Preserve Markdown images as `![alt](src)`.
+    #[default]
+    Preserve,
+    /// Strip `<img>` tags from the output.
+    Strip,
+}
+
+impl ImageHandling {
+    /// Returns `true` when images are stripped.
+    #[must_use]
+    pub const fn is_stripped(self) -> bool {
+        matches!(self, Self::Strip)
+    }
+}
+
+impl From<bool> for ImageHandling {
+    fn from(strip: bool) -> Self {
+        if strip { Self::Strip } else { Self::Preserve }
+    }
+}
+
 /// Options configuring the HTML to Markdown conversion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MarkdownOptions {
@@ -34,25 +84,21 @@ impl MarkdownOptions {
         Self::default()
     }
 
-    /// Sets whether to strip hyperlinks from the output.
+    /// Sets how hyperlinks are handled in the output.
+    ///
+    /// Accepts [`LinkHandling`] or a `bool` (`true` maps to [`LinkHandling::Strip`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "existing public builder setter accepts a bool flag"
-    )]
-    pub fn strip_links(mut self, strip: bool) -> Self {
-        self.strip_links = strip;
+    pub fn strip_links(mut self, links: impl Into<LinkHandling>) -> Self {
+        self.strip_links = links.into().is_stripped();
         self
     }
 
-    /// Sets whether to strip images from the output.
+    /// Sets how images are handled in the output.
+    ///
+    /// Accepts [`ImageHandling`] or a `bool` (`true` maps to [`ImageHandling::Strip`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "existing public builder setter accepts a bool flag"
-    )]
-    pub fn strip_images(mut self, strip: bool) -> Self {
-        self.strip_images = strip;
+    pub fn strip_images(mut self, images: impl Into<ImageHandling>) -> Self {
+        self.strip_images = images.into().is_stripped();
         self
     }
 
@@ -364,5 +410,18 @@ mod tests {
         let md = html_to_markdown(html);
         assert!(md.contains("| Name | Score |"));
         assert!(md.contains("| Alice | 100 |"));
+    }
+
+    #[test]
+    fn semantic_link_and_image_handling_options() {
+        let html =
+            r#"<p>See <a href="https://example.com">docs</a> <img src="x.png" alt="pic"></p>"#;
+        let opts = MarkdownOptions::new()
+            .strip_links(LinkHandling::Strip)
+            .strip_images(ImageHandling::Strip);
+        let md = html_to_markdown_with(html, &opts);
+        assert!(md.contains("docs"), "{md}");
+        assert!(!md.contains("https://example.com"), "{md}");
+        assert!(!md.contains("x.png"), "{md}");
     }
 }

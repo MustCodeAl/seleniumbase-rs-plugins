@@ -151,10 +151,7 @@ fn without_with_contexts_the_browser_offers_none_and_failures_can_be_injected() 
 fn the_drive_helpers_run_a_set_like_the_host_and_the_sink_keeps_lines() {
     let set = PluginSet::new();
     let request = RequestView::new("https://a.test/", "GET", ResourceKind::Document);
-    assert_eq!(
-        drive_request(&set, request.clone()),
-        RequestDecision::Continue
-    );
+    assert_eq!(drive_request(&set, &request), RequestDecision::Continue);
     assert!(drive_response(&set, ResponseView::new(&request, 200, "text/html")).is_empty());
     let sink = VecSink::new();
     sink.record(&json!({"n": 1})).unwrap();

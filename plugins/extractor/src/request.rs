@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::{PluginError, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::schema::{FieldSpec, Schema, Source};
@@ -14,6 +14,42 @@ pub const MAX_JOBS: usize = 10_000;
 
 /// The longest pause between two pages, in milliseconds.
 pub const MAX_DELAY_MS: u64 = 60_000;
+
+/// Whether an optional page part or pre-extraction step is enabled on a [`Request`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+#[non_exhaustive]
+pub enum PageToggle {
+    /// Omit this page part or step (default).
+    #[default]
+    Disabled,
+    /// Include this page part or run this step.
+    Enabled,
+}
+
+impl PageToggle {
+    /// Returns `true` when this toggle is [`Self::Enabled`].
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
+impl From<bool> for PageToggle {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+impl From<PageToggle> for bool {
+    fn from(toggle: PageToggle) -> Self {
+        toggle.is_enabled()
+    }
+}
 
 fn bad(why: impl std::fmt::Display) -> PluginError {
     PluginError::Config(format!("extractor: {why}"))
@@ -42,10 +78,6 @@ fn bad(why: impl std::fmt::Display) -> PluginError {
 /// ```
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "public serde request schema exposes flat boolean page-part toggles"
-)]
 pub struct Request {
     /// The address to open first; without it the page is read where it is.
     pub url: Option<String>,
@@ -62,21 +94,21 @@ pub struct Request {
     /// With `discover`, which kind of structure to prefer.
     pub source: Option<Source>,
     /// Also return the visible text of the page.
-    pub text: bool,
+    pub text: PageToggle,
     /// Also return its `http(s)` links.
-    pub links: bool,
+    pub links: PageToggle,
     /// Also return its tables, as headers and rows.
-    pub tables: bool,
+    pub tables: PageToggle,
     /// Also return its title, description, Open Graph and canonical data.
-    pub meta: bool,
+    pub meta: PageToggle,
     /// Wait for a CSS selector or XPath to appear before extracting.
     pub wait_for: Option<String>,
     /// Wait delay in milliseconds before extracting.
     pub wait_ms: Option<u64>,
     /// Auto-scroll down the page to trigger lazy loading.
-    pub scroll_y: bool,
+    pub scroll_y: PageToggle,
     /// Also return the main content of the page as clean Markdown.
-    pub markdown: bool,
+    pub markdown: PageToggle,
     /// Filter returned records to only these field names.
     pub fields: Option<Vec<String>>,
     /// Automatic structure discovery without selectors (alias for discover).
@@ -109,13 +141,59 @@ impl Request {
         if self.item.is_some() {
             return Err(bad("`item` needs a `select` map"));
         }
-        let wants_page = self.text || self.links || self.tables || self.meta || self.markdown;
+        let wants_page = self.text.is_enabled()
+            || self.links.is_enabled()
+            || self.tables.is_enabled()
+            || self.meta.is_enabled()
+            || self.markdown.is_enabled();
         let discover = self.auto.or(self.discover);
         Ok(match discover {
             Some(false) => Plan::Nothing,
             None if wants_page => Plan::Nothing,
             Some(true) | None => Plan::Discover(self.source),
         })
+    }
+
+    /// Sets whether to include visible page text.
+    #[must_use]
+    pub fn text(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.text = enabled.into();
+        self
+    }
+
+    /// Sets whether to include page links.
+    #[must_use]
+    pub fn links(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.links = enabled.into();
+        self
+    }
+
+    /// Sets whether to include page tables.
+    #[must_use]
+    pub fn tables(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.tables = enabled.into();
+        self
+    }
+
+    /// Sets whether to include page metadata.
+    #[must_use]
+    pub fn meta(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.meta = enabled.into();
+        self
+    }
+
+    /// Sets whether to auto-scroll the page before extraction.
+    #[must_use]
+    pub fn scroll_y(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.scroll_y = enabled.into();
+        self
+    }
+
+    /// Sets whether to include clean Markdown output.
+    #[must_use]
+    pub fn markdown(mut self, enabled: impl Into<PageToggle>) -> Self {
+        self.markdown = enabled.into();
+        self
     }
 
     /// The page parts to read, for the page script.
@@ -209,5 +287,44 @@ impl TaskInput {
         } else {
             self.jobs.clone()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{PageToggle, Request};
+
+    #[test]
+    fn request_deserializes_booleans_and_rejects_unknown_fields() {
+        let req: Request = serde_json::from_value(json!({
+            "links": true,
+            "tables": false,
+            "markdown": true,
+            "scroll_y": true,
+        }))
+        .expect("deserialize Request boolean toggles");
+        assert_eq!(req.links, PageToggle::Enabled);
+        assert_eq!(req.tables, PageToggle::Disabled);
+        assert_eq!(req.markdown, PageToggle::Enabled);
+        assert_eq!(req.scroll_y, PageToggle::Enabled);
+        assert_eq!(
+            req.parts(),
+            json!({
+                "text": false,
+                "links": true,
+                "tables": false,
+                "meta": false,
+                "markdown": true,
+            })
+        );
+
+        let built = Request::default().text(true).meta(PageToggle::Enabled);
+        assert_eq!(built.text, PageToggle::Enabled);
+        assert_eq!(built.meta, PageToggle::Enabled);
+
+        let unknown = serde_json::from_value::<Request>(json!({ "extra_flag": true }));
+        assert!(unknown.is_err(), "unknown Request fields must be rejected");
     }
 }

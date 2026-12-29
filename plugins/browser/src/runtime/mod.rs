@@ -18,8 +18,8 @@ use crate::config::{
 #[cfg(feature = "crx")]
 use crate::crx::{CrxConfig, CrxState};
 use crate::io::spawn_blocking_io;
-use crate::session::{self, ContainerIdentity, OriginStorage, SaveSummary};
-use crate::{MS_PER_SECOND, identity, metadata};
+use crate::session::{self, ContainerIdentity, MS_PER_SECOND, OriginStorage, SaveSummary};
+use crate::{identity, metadata};
 
 pub(super) const NAME: &str = "browser";
 const MAX_RECORDED_TABS: usize = 32;

@@ -48,6 +48,11 @@ impl RunAt {
         let Some(raw) = job.get("run_at") else {
             return Ok(None);
         };
+        Self::parse_value(raw)
+    }
+
+    /// Parses a raw `"run_at"` JSON value (UTC epoch seconds/ms or 5-field cron string).
+    pub(crate) fn parse_value(raw: &Value) -> Result<Option<Self>> {
         if raw.is_null() {
             return Ok(None);
         }

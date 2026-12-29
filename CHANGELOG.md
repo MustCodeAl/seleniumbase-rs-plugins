@@ -5,6 +5,24 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-29
+
+### Added
+
+- **`PageHandle::family(&self) -> BrowserFamily`** (`seleniumbase-rs-plugin`, `seleniumbase-rs-plugin-testing`): Added a default `BrowserFamily::Chromium` accessor on `PageHandle` (forwarded through `Guarded` and `CountedPage`, configurable via `RecordingPage::with_family` and `RecordingPageBuilder::family`) so multi-browser plugins can distinguish Chromium WebDriver tabs (which support CDP via chromedriver) from Firefox/Safari WebDriver tabs.
+- **Typed semantic enums & ergonomic owning conversions**: Exported `#[non_exhaustive]` enums with `From<bool>` compatibility (`RuntimeKind`, `OptionRequirement`, `NavigationKind`, `BodyTruncation`, `SampleLabel`, `ManifestIdentityPolicy`, `OutputShape`, `LinkHandling`, `ImageHandling`, `PageToggle`, `MetadataExtraction`), added `impl Into<PageToggle>` setters on `extractor::Request`, `DocumentMetadata::from_owned_page_metadata` in `langchain`, and `From<Finding>` / `From<&Finding>` for `PtkFinding` in `owasp`.
+
+### Fixed
+
+- **`seleniumbase-rs-plugin-shield`**: Keyed CDP `Network.setBlockedURLs` and `Storage.clearDataForOrigin` hooks on `page.family() == BrowserFamily::Chromium` instead of `page.engine() == Engine::Cdp`, restoring `extra_block_hosts` and CDP storage clearing on Chromium WebDriver sessions while keeping Firefox/Safari fallback behavior intact.
+- **`seleniumbase-rs-plugin-fetcher`**: Fixed UTF-8 multi-byte char-boundary truncation panic (`floor_char_boundary`) and hardened JS string literal encoding in navigate actions via `serde_json::to_string`.
+- **`seleniumbase-rs-plugin-behavior-dataset`**: Fixed `ceil_to_u32(f64::INFINITY)` monotonicity (returns `u32::MAX` instead of `0`), replaced `u32::MAX`-clamping `usize_to_f64` with full 53-bit precision conversion, and deduplicated `MS_PER_MINUTE`.
+- **`seleniumbase-rs-plugin-browser`**: Guarded `pick_index` against zero-length slices, eliminated redundant double deep-clone of `entry.fingerprint` in `ProfileSet::save_all`, avoided a temporary allocation in `with_referrer_policy(impl AsRef<str>)`, and broke the intra-crate `MS_PER_SECOND` module cycle.
+
+### Changed
+
+- **Zero-suppression & modularization refactor**: Eliminated ~51 avoidable `#[expect]` / `#![allow]` attributes across all workspace crates via real structural refactors (typed toggle fields on `OwaspConfig`, `extractor::Request`, and `ShieldConfig` preserving exact JSON/TOML boolean wire format and `deny_unknown_fields`, `impl Borrow` / `&Value` borrows, cast-free `TryFrom` / IEEE-754 conversions, cohesive parameter structs, single-binary integration test modules), split all 16 oversized source modules into acyclic submodules (`<= 435` lines), and eliminated all clone-density hotspots across `browser`, `owasp`, `langchain`, and `behavior-dataset`.
+
 ## [0.19.0] - 2026-12-29
 
 ### Added

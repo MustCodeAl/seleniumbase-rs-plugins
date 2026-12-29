@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    BrowserFamily, Capability, Category, Engine, FulfilledResponse, HostInfo, LaunchContext,
-    Metadata, NetRule, NetworkInterest, Outcome, Plugin, PluginError, PluginSet, REDACTED,
-    RequestDecision, RequestFilter, RequestView, ResourceKind, ResponseView, Result, async_trait,
+    BodyTruncation, BrowserFamily, Capability, Category, Engine, FulfilledResponse, HostInfo,
+    LaunchContext, Metadata, NetRule, NetworkInterest, Outcome, Plugin, PluginError, PluginSet,
+    REDACTED, RequestDecision, RequestFilter, RequestView, ResourceKind, ResponseView, Result,
+    async_trait,
 };
 use seleniumbase_rs_plugin_testing::{block_on, drive_request, drive_response};
 
@@ -540,7 +541,7 @@ fn a_body_the_host_already_cut_stays_marked_as_cut() {
         &set,
         ResponseView::new(&doc, 200, "text/plain")
             .body(b"ab")
-            .truncated(true),
+            .truncated(BodyTruncation::Truncated),
     );
     assert_eq!(
         entries(&log),

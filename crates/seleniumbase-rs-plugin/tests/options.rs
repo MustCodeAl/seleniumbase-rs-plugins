@@ -62,13 +62,13 @@ fn a_wrong_type_or_shape_names_the_plugin_and_says_what_was_wrong() {
 
 #[test]
 fn metadata_option_specs_capture_schema_and_serialize() {
-    use seleniumbase_rs_plugin::{Category, Metadata, OptionSpec, OptionType};
+    use seleniumbase_rs_plugin::{Category, Metadata, OptionRequirement, OptionSpec, OptionType};
 
     let meta = Metadata::new(Category::Core)
         .option(
             OptionSpec::new("mode", OptionType::Enum(vec!["fast".into(), "full".into()]))
                 .default_value("fast")
-                .required(true)
+                .required(OptionRequirement::Required)
                 .description("Crawl mode"),
         )
         .options([

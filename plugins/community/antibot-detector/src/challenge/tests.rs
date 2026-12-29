@@ -120,11 +120,7 @@ fn detects_cloudflare_challenges_blocks_and_turnstile_escalation() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers DataDome, PerimeterX, Akamai, and Imperva detection matrix in one unit test"
-)]
-fn detects_datadome_perimeterx_akamai_and_imperva() {
+fn detects_datadome_and_perimeterx() {
     let datadome = scan(
         "<iframe src=\"https://geo.captcha-delivery.com/captcha/\"></iframe>",
         403,
@@ -165,7 +161,10 @@ fn detects_datadome_perimeterx_akamai_and_imperva() {
         px.evidence.markers.contains(&PERIMETERX_CAPTCHA),
         "PerimeterX captcha marker must match"
     );
+}
 
+#[test]
+fn detects_akamai_challenges_and_blocks() {
     let akamai_verify = scan(
         "<script>location.href='/?bm-verify=AAQAAAAF';</script>",
         200,
@@ -206,7 +205,10 @@ fn detects_datadome_perimeterx_akamai_and_imperva() {
         akamai_block.evidence.markers.contains(&AKAMAI_BLOCK_HOST),
         "Akamai block host marker must match on 403"
     );
+}
 
+#[test]
+fn detects_imperva_blocks_and_pardon_interstitials() {
     let imperva_block = scan(
         "<p>Request unsuccessful. Incapsula incident ID: 12345</p>",
         403,
@@ -247,11 +249,7 @@ fn detects_datadome_perimeterx_akamai_and_imperva() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "covers Kasada, AWS WAF, GeeTest, and rate-limit detection matrix in one unit test"
-)]
-fn detects_kasada_aws_waf_geetest_and_rate_limits() {
+fn detects_kasada_challenges() {
     let kasada_normal = scan("<script>window.KPSDK = {};</script>", 200, &[]);
     assert_eq!(
         kasada_normal.kind,
@@ -273,7 +271,10 @@ fn detects_kasada_aws_waf_geetest_and_rate_limits() {
         kasada_challenge.evidence.markers.contains(&KASADA_SDK),
         "Kasada SDK marker must match on 429"
     );
+}
 
+#[test]
+fn detects_aws_waf_challenges_and_captchas() {
     let aws_js = scan(
         "<script>AwsWafIntegration.getToken();</script>",
         202,
@@ -312,7 +313,10 @@ fn detects_kasada_aws_waf_geetest_and_rate_limits() {
                 .contains(&"x-amzn-waf-action: captcha"),
         "AWS WAF captcha body and header markers must match"
     );
+}
 
+#[test]
+fn detects_geetest_v3_and_v4_and_rate_limits() {
     let gt3 = scan(
         "<script src=\"https://static.geetest.com/static/tools/gt.js\"></script><script>initGeetest({});</script>",
         200,

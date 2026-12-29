@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "antibot-detector"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "serde",
@@ -2077,11 +2077,11 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-cert-trust"
-version = "0.19.0"
+version = "0.19.1"
 
 [[package]]
 name = "seleniumbase-rs-plugin"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "async-trait",
  "seleniumbase-rs-cert-trust",
@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-batcher"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "futures-util",
  "seleniumbase-rs-plugin",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-behavior-dataset"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs",
  "seleniumbase-rs-plugin",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-block-resources"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-browser"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-burp"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "base64",
  "reqwest",
@@ -2164,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-checkout"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-cloud-logging"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "reqwest",
  "ring",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-crawler"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2208,7 +2208,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-extractor"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "scraper",
  "seleniumbase-rs-plugin",
@@ -2221,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-fetcher"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-imap"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "async-imap",
  "futures-util",
@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-json-capture"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-langchain"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs",
  "seleniumbase-rs-plugin",
@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-ocr"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "dirs",
  "ring",
@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-owasp"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-proxy-health"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "antibot-detector",
  "seleniumbase-rs-plugin",
@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-renderer"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "axum",
  "base64",
@@ -2330,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-response-cache"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-testing",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-shield"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "ring",
  "seleniumbase-rs-plugin",
@@ -2358,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-testing"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "serde_json",
@@ -2367,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-visual-cloud"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "base64",
  "reqwest",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugin-zap"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "reqwest",
  "seleniumbase-rs-plugin",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-plugins-builtin"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "seleniumbase-rs-plugin",
  "seleniumbase-rs-plugin-batcher",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs-security-common"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "rustls",
  "seleniumbase-rs-plugin",

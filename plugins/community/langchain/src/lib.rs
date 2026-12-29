@@ -71,7 +71,7 @@ pub mod tool;
 
 pub use document::{Document, DocumentMetadata};
 pub use error::{LangChainError, Result};
-pub use loader::SeleniumBaseLoader;
+pub use loader::{ImageHandling, LinkHandling, MetadataExtraction, SeleniumBaseLoader};
 #[cfg(feature = "plugin")]
 pub use plugin::{LangChainConfig, LangChainPlugin};
 pub use tool::{SeleniumBaseTool, ToolAction, ToolInput, ToolOutput};

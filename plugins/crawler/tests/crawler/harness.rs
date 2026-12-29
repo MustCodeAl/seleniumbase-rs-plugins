@@ -201,12 +201,8 @@ pub(crate) struct Harness {
 }
 
 impl Harness {
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "test helper accepts owned json!(...) values ergonomics across call sites"
-    )]
-    pub(crate) fn new(config: Value, site: Site) -> Self {
-        let crawler = Crawler::configure(&config).expect("configure test crawler");
+    pub(crate) fn new(config: &Value, site: Site) -> Self {
+        let crawler = Crawler::configure(config).expect("configure test crawler");
         Self::with_set(
             PluginSet::strict()
                 .with(crawler)
@@ -278,11 +274,7 @@ impl Harness {
 }
 
 /// Options for a quick crawl: no pause, no robots.txt, plus `extra`.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values across call sites"
-)]
-pub(crate) fn config(start: &[&str], extra: Value) -> Value {
+pub(crate) fn config(start: &[&str], extra: &Value) -> Value {
     let mut base = json!({ "start": start, "delay_ms": 0, "respect_robots": false });
     for (key, value) in extra
         .as_object()

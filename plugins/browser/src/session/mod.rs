@@ -14,3 +14,5 @@ pub(crate) use cookies::{capture_cookies, restore_cookies};
 pub(crate) use store::Store;
 pub use types::{ContainerIdentity, OriginStorage, SaveSummary};
 pub(crate) use types::{ContainerSnapshot, is_http_url, unix_millis};
+
+pub(crate) const MS_PER_SECOND: u64 = 1_000;

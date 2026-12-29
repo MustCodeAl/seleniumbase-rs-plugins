@@ -220,7 +220,7 @@ impl FromIterator<Capability> for CapabilitySet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capability::Enforcement;
+    use crate::capability::{Enforcement, RuntimeKind};
 
     #[test]
     fn strings_round_trip() {
@@ -275,11 +275,11 @@ mod tests {
         assert!(!Capability::HostProcess.wasm_grantable());
         assert!(Capability::NetObserve.wasm_grantable());
         assert_eq!(
-            Capability::HostNet(NetScope::Any).enforcement(false),
+            Capability::HostNet(NetScope::Any).enforcement(RuntimeKind::Native),
             Enforcement::DeclaredOnly
         );
         assert_eq!(
-            Capability::HostNet(NetScope::Any).enforcement(true),
+            Capability::HostNet(NetScope::Any).enforcement(RuntimeKind::Wasm),
             Enforcement::Enforced
         );
     }

@@ -235,6 +235,10 @@ impl<H: PageHandle + ?Sized> PageHandle for Guarded<'_, H> {
         self.inner.engine()
     }
 
+    fn family(&self) -> BrowserFamily {
+        self.inner.family()
+    }
+
     async fn send(&self, method: &str, params: Value) -> Result<Value> {
         match self.rules.vet_send(method, &params)? {
             Vet::Forward => self.inner.send(method, params).await,

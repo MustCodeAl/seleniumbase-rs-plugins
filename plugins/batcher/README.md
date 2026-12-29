@@ -141,4 +141,4 @@ assert_eq!(set.task_names(), ["batcher"]);
 ```
 
 With `RecordingBrowser::builder().contexts().build()` the fakes count live contexts and tabs,
-so a test can check that `concurrency` is kept (see `tests/run.rs`).
+so a test can check that `concurrency` is kept (see `tests/batcher/run.rs`).

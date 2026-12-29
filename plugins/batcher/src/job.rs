@@ -195,10 +195,6 @@ pub(crate) fn skipped_line(index: usize, job: &Value) -> Value {
 struct OpenJob {
     url: String,
     #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "accepted by deny_unknown_fields and read from raw JSON before runner dispatch"
-    )]
     run_at: Option<Value>,
 }
 
@@ -207,6 +203,9 @@ struct OpenJob {
 pub(crate) async fn open(page: &dyn PageHandle, job: &Value) -> Result<Value> {
     let job: OpenJob = serde_json::from_value(job.clone())
         .map_err(|error| PluginError::config_source("batcher: bad job", error))?;
+    if let Some(ref run_at) = job.run_at {
+        let _ = crate::schedule::RunAt::parse_value(run_at)?;
+    }
     origin(&job.url)?;
     page.navigate(&job.url).await?;
     let title = match page.evaluate("document.title").await? {

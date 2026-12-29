@@ -32,7 +32,7 @@ pub(crate) fn base_metadata(config: Option<&ShieldConfig>) -> Metadata {
         } else {
             meta = meta.capability(Cdp("Network".into()));
         }
-        if cfg.clear_between_tests {
+        if cfg.clear_between_tests.is_enabled() {
             meta = meta.capabilities([
                 Capability::TestHooks,
                 Capability::StorageClear,
@@ -40,7 +40,7 @@ pub(crate) fn base_metadata(config: Option<&ShieldConfig>) -> Metadata {
                 Capability::PageEvaluate,
             ]);
         }
-        if cfg.sweep_stale_profiles {
+        if cfg.sweep_stale_profiles.is_enabled() {
             meta = meta.capability(Capability::HostFsWrite(PathScope::Temp));
         }
     } else {

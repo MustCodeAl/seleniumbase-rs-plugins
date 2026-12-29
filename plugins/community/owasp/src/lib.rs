@@ -63,9 +63,10 @@ pub use plugin::{
     IntoCheckToggle, NAME, ObservedResponse, OwaspConfig, OwaspPlugin,
 };
 pub use ptk::{
-    PackedArchiveFormat, PtkAgentSnapshot, PtkEngine, PtkExtensionConfig, PtkExtensionStatus,
-    PtkFinding, PtkManifestInfo, PtkModule, PtkModuleCatalog, PtkModuleMetadata, PtkRuleDefinition,
-    PtkRuleMatcher, PtkScanResult, PtkStats, normalize_cwe_string, parse_cwe_number,
+    ManifestIdentityPolicy, PackedArchiveFormat, PtkAgentSnapshot, PtkEngine, PtkExtensionConfig,
+    PtkExtensionStatus, PtkFinding, PtkManifestInfo, PtkModule, PtkModuleCatalog,
+    PtkModuleMetadata, PtkRuleDefinition, PtkRuleMatcher, PtkScanResult, PtkStats,
+    normalize_cwe_string, parse_cwe_number,
 };
 pub use report::{
     DeduplicationMode, IntoDeduplicationMode, OwaspAuditReport, SARIF_SCHEMA_URL, SeveritySummary,

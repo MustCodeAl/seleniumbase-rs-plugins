@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::toggle::Toggle;
 #[cfg(feature = "tor")]
 use crate::tor::{ControlAuth, Isolation, TorConfig};
 
@@ -26,19 +27,15 @@ enum RawTorOption {
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "mirrors public ShieldConfig flat TOML/JSON boolean policy toggles"
-)]
 pub(super) struct RawShieldConfig {
     level: Level,
     webrtc: WebRtcMode,
-    block_third_party_cookies: bool,
-    ephemeral_profile: bool,
-    sweep_stale_profiles: bool,
-    clear_between_tests: bool,
+    block_third_party_cookies: Toggle,
+    ephemeral_profile: Toggle,
+    sweep_stale_profiles: Toggle,
+    clear_between_tests: Toggle,
     extra_block_hosts: Vec<String>,
-    safe_browsing: bool,
+    safe_browsing: Toggle,
     #[cfg(feature = "tor")]
     tor: Option<RawTorOption>,
     #[cfg(feature = "tor")]
@@ -62,12 +59,12 @@ impl Default for RawShieldConfig {
         Self {
             level: Level::default(),
             webrtc: WebRtcMode::default(),
-            block_third_party_cookies: true,
-            ephemeral_profile: true,
-            sweep_stale_profiles: false,
-            clear_between_tests: false,
+            block_third_party_cookies: Toggle::Enabled,
+            ephemeral_profile: Toggle::Enabled,
+            sweep_stale_profiles: Toggle::Disabled,
+            clear_between_tests: Toggle::Disabled,
             extra_block_hosts: Vec::new(),
-            safe_browsing: true,
+            safe_browsing: Toggle::Enabled,
             #[cfg(feature = "tor")]
             tor: None,
             #[cfg(feature = "tor")]

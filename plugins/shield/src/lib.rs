@@ -30,10 +30,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    BrowserFamily, Configurable, Engine, LaunchSettings, Metadata, NavOutcome, NetworkInterest,
-    Package, PageHandle, Plugin, PluginError, ProfileView, RequestFilter, Requirements,
-    ResponseView, Result, TestInfo, TestOutcome, TestVerdict, async_trait, try_join_all,
-    url_origin,
+    BrowserFamily, Configurable, LaunchSettings, Metadata, NavOutcome, NetworkInterest, Package,
+    PageHandle, Plugin, PluginError, ProfileView, RequestFilter, Requirements, ResponseView,
+    Result, TestInfo, TestOutcome, TestVerdict, async_trait, try_join_all, url_origin,
 };
 #[cfg(feature = "tor")]
 use seleniumbase_rs_plugin::{ContextHandle, ContextId, ContextSettings};
@@ -213,7 +212,7 @@ impl Plugin for Shield {
     }
 
     fn network(&self) -> NetworkInterest {
-        if self.config.clear_between_tests {
+        if self.config.clear_between_tests.is_enabled() {
             NetworkInterest::none().observe(RequestFilter::documents())
         } else {
             NetworkInterest::none()
@@ -221,7 +220,9 @@ impl Plugin for Shield {
     }
 
     async fn before_launch(&self, launch: &mut LaunchSettings) -> Result<()> {
-        if self.config.ephemeral_profile && matches!(launch.profile(), ProfileView::Persistent(_)) {
+        if self.config.ephemeral_profile.is_enabled()
+            && matches!(launch.profile(), ProfileView::Persistent(_))
+        {
             return Err(PluginError::other(
                 "shield: a persistent profile was set; turn `ephemeral_profile` off to allow it",
             ));
@@ -233,7 +234,7 @@ impl Plugin for Shield {
             tor_plugin.before_launch(launch).await?;
         }
 
-        if self.config.sweep_stale_profiles {
+        if self.config.sweep_stale_profiles.is_enabled() {
             profile_sweep::spawn_default_temp_dir_sweep_once();
         }
 
@@ -247,7 +248,7 @@ impl Plugin for Shield {
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
-        if page.engine() != Engine::Cdp {
+        if page.family() != BrowserFamily::Chromium {
             return Ok(());
         }
         let patterns = self.page_patterns();
@@ -261,14 +262,14 @@ impl Plugin for Shield {
     }
 
     async fn after_navigate(&self, _page: &dyn PageHandle, outcome: &NavOutcome) -> Result<()> {
-        if self.config.clear_between_tests {
+        if self.config.clear_between_tests.is_enabled() {
             self.remember_origin(&outcome.url);
         }
         Ok(())
     }
 
     async fn on_response(&self, response: &ResponseView<'_>) -> Result<()> {
-        if self.config.clear_between_tests {
+        if self.config.clear_between_tests.is_enabled() {
             self.remember_origin(&response.request.url);
         }
         Ok(())
@@ -284,12 +285,12 @@ impl Plugin for Shield {
         _outcome: &TestOutcome,
         page: Option<&dyn PageHandle>,
     ) -> Result<TestVerdict> {
-        if !self.config.clear_between_tests {
+        if !self.config.clear_between_tests.is_enabled() {
             return Ok(TestVerdict::Keep);
         }
         let origins = self.take_origins();
         if let Some(page) = page {
-            if page.engine() == Engine::Cdp {
+            if page.family() == BrowserFamily::Chromium {
                 let mut calls = Vec::with_capacity(origins.len().saturating_add(1));
                 calls.push(page.send("Network.clearBrowserCookies", json!({})));
                 for origin in origins {

@@ -81,7 +81,7 @@ fn html_json_ld_table_and_form_extract_cleanly() {
 #[cfg(feature = "ai")]
 mod ai_tests {
     use seleniumbase_rs_plugin_extractor::ai::{
-        AiPromptBuilder, object_schema, parse_ai_records, parse_ai_response,
+        AiPromptBuilder, OutputShape, object_schema, parse_ai_records, parse_ai_response,
     };
     use seleniumbase_rs_plugin_extractor::error::ExtractError;
     use serde_json::json;
@@ -93,7 +93,7 @@ mod ai_tests {
             .json_schema(schema.clone())
             .content("# Widget\nPrice: $19.99")
             .instructions("Extract all listed products.")
-            .expect_array(true)
+            .expect_array(OutputShape::Array)
             .build()
             .expect("valid prompt");
 

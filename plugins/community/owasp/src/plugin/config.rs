@@ -19,7 +19,8 @@ pub const DEFAULT_MAX_OBSERVED_RESPONSES: usize = 1_024;
 pub const DEFAULT_MAX_FINDINGS: usize = 2_048;
 
 /// Enables or disables an individual passive OWASP auditor in [`OwaspConfig`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
 #[non_exhaustive]
 pub enum CheckToggle {
     /// Run this passive auditor.
@@ -34,6 +35,22 @@ impl CheckToggle {
     #[must_use]
     pub const fn is_enabled(self) -> bool {
         matches!(self, Self::Enabled)
+    }
+}
+
+impl From<bool> for CheckToggle {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+impl From<CheckToggle> for bool {
+    fn from(toggle: CheckToggle) -> Self {
+        toggle.is_enabled()
     }
 }
 
@@ -68,25 +85,21 @@ impl IntoCheckToggle for bool {
 /// Configuration for [`OwaspPlugin`](super::OwaspPlugin).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "public serde config toggles for each passive OWASP auditor and report option"
-)]
 pub struct OwaspConfig {
     /// Enable passive HTTP header, CSP, CORS, HSTS, and server banner auditing.
-    pub headers: bool,
+    pub headers: CheckToggle,
     /// Enable passive `Set-Cookie` and `document.cookie` attribute auditing.
-    pub cookies: bool,
+    pub cookies: CheckToggle,
     /// Enable passive `Base64URL` JWT header/claims auditing.
-    pub jwt: bool,
+    pub jwt: CheckToggle,
     /// Enable passive DOM, mixed content, SRI, storage, and `postMessage` auditing.
-    pub dom: bool,
+    pub dom: CheckToggle,
     /// Enable passive `<form>` and `<input>` posture auditing (transport, method, CSRF token, autocomplete).
-    pub forms: bool,
+    pub forms: CheckToggle,
     /// Enable passive endpoint, source map, error disclosure, and response-body secret auditing.
-    pub exposure: bool,
+    pub exposure: CheckToggle,
     /// Enable passive client-side SCA library/version and EOL auditing.
-    pub sca: bool,
+    pub sca: CheckToggle,
     /// Optional severity gate causing `Task::run` to return an error when findings meet or exceed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on: Option<Severity>,
@@ -107,13 +120,13 @@ pub struct OwaspConfig {
 impl Default for OwaspConfig {
     fn default() -> Self {
         Self {
-            headers: true,
-            cookies: true,
-            jwt: true,
-            dom: true,
-            forms: true,
-            exposure: true,
-            sca: true,
+            headers: CheckToggle::Enabled,
+            cookies: CheckToggle::Enabled,
+            jwt: CheckToggle::Enabled,
+            dom: CheckToggle::Enabled,
+            forms: CheckToggle::Enabled,
+            exposure: CheckToggle::Enabled,
+            sca: CheckToggle::Enabled,
             fail_on: None,
             ptk: None,
             observe_urls: Vec::new(),
@@ -155,7 +168,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn headers(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.headers = toggle.into_check_toggle().is_enabled();
+        self.headers = toggle.into_check_toggle();
         self
     }
 
@@ -164,7 +177,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn cookies(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.cookies = toggle.into_check_toggle().is_enabled();
+        self.cookies = toggle.into_check_toggle();
         self
     }
 
@@ -173,7 +186,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn jwt(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.jwt = toggle.into_check_toggle().is_enabled();
+        self.jwt = toggle.into_check_toggle();
         self
     }
 
@@ -182,7 +195,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn dom(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.dom = toggle.into_check_toggle().is_enabled();
+        self.dom = toggle.into_check_toggle();
         self
     }
 
@@ -191,7 +204,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn forms(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.forms = toggle.into_check_toggle().is_enabled();
+        self.forms = toggle.into_check_toggle();
         self
     }
 
@@ -200,7 +213,7 @@ impl OwaspConfig {
     /// Accepts either [`CheckToggle`] or a `bool`.
     #[must_use]
     pub fn sca(mut self, toggle: impl IntoCheckToggle) -> Self {
-        self.sca = toggle.into_check_toggle().is_enabled();
+        self.sca = toggle.into_check_toggle();
         self
     }
 
@@ -216,7 +229,7 @@ impl OwaspConfig {
     /// Disables passive endpoint, source map, error disclosure, and response-body secret auditing.
     #[must_use]
     pub const fn without_exposure(mut self) -> Self {
-        self.exposure = false;
+        self.exposure = CheckToggle::Disabled;
         self
     }
 
@@ -278,5 +291,34 @@ impl fmt::Debug for AuditTaskInput {
             )
             .field("has_html", &self.html.is_some())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CheckToggle, OwaspConfig};
+
+    #[test]
+    fn owasp_config_round_trips_booleans_and_rejects_unknown_fields() {
+        let cfg: OwaspConfig = serde_json::from_value(serde_json::json!({
+            "headers": false,
+            "cookies": true,
+            "sca": false,
+        }))
+        .expect("deserialize boolean toggles");
+        assert_eq!(cfg.headers, CheckToggle::Disabled);
+        assert_eq!(cfg.cookies, CheckToggle::Enabled);
+        assert_eq!(cfg.sca, CheckToggle::Disabled);
+        assert_eq!(cfg.jwt, CheckToggle::Enabled);
+
+        let serialized = serde_json::to_value(&cfg).expect("serialize OwaspConfig");
+        assert_eq!(serialized["headers"], serde_json::json!(false));
+        assert_eq!(serialized["cookies"], serde_json::json!(true));
+        assert_eq!(serialized["sca"], serde_json::json!(false));
+
+        let unknown = serde_json::from_value::<OwaspConfig>(serde_json::json!({
+            "unknown_auditor": true
+        }));
+        assert!(unknown.is_err(), "unknown config fields must be rejected");
     }
 }

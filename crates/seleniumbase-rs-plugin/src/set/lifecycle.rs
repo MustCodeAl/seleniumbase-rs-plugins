@@ -2,6 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::capability::RuntimeKind;
 use crate::error::{PluginError, Result};
 use crate::guard::handles::Scope;
 use crate::handles::{BrowserFamily, BrowserHandle, PageHandle};
@@ -122,7 +123,7 @@ impl PluginSet {
                     capability: capability.clone(),
                     risk: capability.risk(),
                     granted: entry.grants.covers(capability),
-                    enforcement: capability.enforcement(/* wasm = */ false),
+                    enforcement: capability.enforcement(RuntimeKind::Native),
                 });
             }
         }

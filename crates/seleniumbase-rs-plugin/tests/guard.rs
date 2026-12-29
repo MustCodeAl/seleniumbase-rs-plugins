@@ -495,15 +495,23 @@ fn raw_cdp(actor: Actor) -> PluginSet {
         .expect("register trusted actor")
 }
 
-/// The one attempt an actor made.
-#[expect(
-    clippy::panic_in_result_fn,
-    reason = "test helper asserts exactly one recorded attempt before returning its Result"
-)]
-fn attempt(seen: &Seen) -> Result<Value> {
-    let mut all = std::mem::take(&mut *seen.lock().expect("lock seen log"));
+/// Drains every attempt an actor recorded.
+fn drain_attempts(seen: &Seen) -> Vec<Result<Value>> {
+    std::mem::take(&mut *seen.lock().expect("lock seen log"))
+}
+
+/// The single attempt an actor made, asserting it succeeded.
+fn attempt_ok(seen: &Seen) -> Value {
+    let mut all = drain_attempts(seen);
     assert_eq!(all.len(), 1, "the actor should have tried once");
-    all.remove(0)
+    all.remove(0).expect("actor attempt should succeed")
+}
+
+/// The single attempt an actor made, asserting it failed.
+fn attempt_err(seen: &Seen) -> PluginError {
+    let mut all = drain_attempts(seen);
+    assert_eq!(all.len(), 1, "the actor should have tried once");
+    all.remove(0).expect_err("actor attempt should fail")
 }
 
 fn is_refusal(error: &PluginError, plugin: &str, what: &str) -> bool {
@@ -526,7 +534,7 @@ fn the_commands_the_host_owns_are_refused_even_to_a_plugin_with_raw_cdp() {
         let page = RecordingPage::new();
         let set = raw_cdp(Actor::new("raw", Act::PageSend(method, json!({})), &seen));
         block_on(set.on_page_created(&page)).unwrap();
-        let error = attempt(&seen).unwrap_err();
+        let error = attempt_err(&seen);
         assert!(is_refusal(&error, "raw", method), "{method}: {error:?}");
         assert!(page.calls().is_empty(), "{method} reached the tab");
 
@@ -537,7 +545,7 @@ fn the_commands_the_host_owns_are_refused_even_to_a_plugin_with_raw_cdp() {
             &seen,
         ));
         block_on(set.on_browser(&browser)).unwrap();
-        let error = attempt(&seen).unwrap_err();
+        let error = attempt_err(&seen);
         assert!(is_refusal(&error, "raw", method), "{method}: {error:?}");
         assert!(browser.calls().is_empty(), "{method} reached the browser");
     }
@@ -600,13 +608,16 @@ fn a_command_needs_the_capability_the_table_names() {
         }
         let page = RecordingPage::new();
         block_on(one(actor).on_page_created(&page)).unwrap();
-        match (attempt(&seen), refused) {
-            (Ok(_), None) => assert_eq!(page.calls().len(), 1, "{method} was not sent"),
-            (Err(error), Some(what)) => {
+        match refused {
+            None => {
+                attempt_ok(&seen);
+                assert_eq!(page.calls().len(), 1, "{method} was not sent");
+            }
+            Some(what) => {
+                let error = attempt_err(&seen);
                 assert!(is_refusal(&error, "p", what), "{method}: {error:?}");
                 assert!(page.calls().is_empty(), "{method} was sent");
             }
-            (other, expected) => panic!("{method}: {other:?}, expected refusal {expected:?}"),
         }
     }
 }
@@ -618,7 +629,7 @@ fn a_plugin_with_raw_cdp_may_send_what_the_table_would_refuse_others() {
         let page = RecordingPage::new();
         let set = raw_cdp(Actor::new("raw", Act::PageSend(method, json!({})), &seen));
         block_on(set.on_page_created(&page)).unwrap();
-        attempt(&seen).unwrap();
+        attempt_ok(&seen);
         assert_eq!(page.calls(), [Call::Send(method.into(), json!({}))]);
     }
 }
@@ -644,7 +655,7 @@ fn bidi_commands_require_bidi_capability_not_raw_cdp() {
         let set = one(Actor::new("bidi", Act::PageSend(method, json!({})), &seen)
             .with(Capability::Bidi(module)));
         block_on(set.on_page_created(&page)).expect("dispatch on_page_created");
-        attempt(&seen).expect("bidi capability allows bidi method");
+        attempt_ok(&seen);
         assert_eq!(page.calls(), [Call::Send(method.into(), json!({}))]);
 
         let denied_seen = Seen::default();
@@ -655,7 +666,7 @@ fn bidi_commands_require_bidi_capability_not_raw_cdp() {
             &denied_seen,
         ));
         block_on(raw_only.on_page_created(&denied_page)).expect("dispatch raw_only");
-        let error = attempt(&denied_seen).expect_err("raw:cdp must not bypass bidi capability");
+        let error = attempt_err(&denied_seen);
         assert!(
             is_refusal(&error, "raw", &format!("bidi:{module}")),
             "{method}: {error:?}"
@@ -684,7 +695,7 @@ fn a_raw_set_blocked_urls_becomes_block_urls() {
 
     block_on(set.on_page_created(&page)).unwrap();
 
-    assert_eq!(attempt(&seen).unwrap(), json!({}));
+    assert_eq!(attempt_ok(&seen), json!({}));
     assert_eq!(
         page.calls(),
         [Call::BlockUrls(vec!["*.png".into(), "*.gif".into()])],
@@ -705,7 +716,7 @@ fn a_malformed_set_blocked_urls_is_an_error_and_sends_nothing() {
 
     block_on(set.on_page_created(&page)).unwrap();
 
-    let error = attempt(&seen).unwrap_err();
+    let error = attempt_err(&seen);
     assert!(
         error.to_string().contains("`urls` array of strings"),
         "{error}"
@@ -756,7 +767,7 @@ fn a_tab_without_block_urls_gets_the_command_as_before() {
 
     block_on(set.on_page_created(&page)).unwrap();
 
-    attempt(&seen).unwrap();
+    attempt_ok(&seen);
     assert_eq!(
         *page.sent.lock().unwrap(),
         [("Network.setBlockedURLs".to_owned(), params)]
@@ -814,16 +825,15 @@ fn the_typed_page_methods_need_their_capabilities() {
         }
         let page = RecordingPage::new();
         block_on(one(actor).on_page_created(&page)).unwrap();
-        let result = attempt(&seen);
         if allowed {
-            result.unwrap_or_else(|error| panic!("{capability:?}: {error:?}"));
+            attempt_ok(&seen);
             assert_eq!(
                 page.calls().len(),
                 1,
                 "{capability:?} did not reach the tab"
             );
         } else {
-            let error = result.unwrap_err();
+            let error = attempt_err(&seen);
             assert!(
                 is_refusal(&error, "typed", what),
                 "{capability:?}: {error:?}"
@@ -854,7 +864,7 @@ fn navigate_inside_before_navigate_is_reentrant_and_nothing_is_sent() {
             block_on(set.before_navigate(&page, &Navigation::program("https://a.test/"))).unwrap();
 
         assert_eq!(navigation.url, "https://a.test/");
-        let error = attempt(&seen).unwrap_err();
+        let error = attempt_err(&seen);
         assert!(
             matches!(&error, PluginError::Reentrant { plugin, operation: found, hook }
                 if plugin == "nav" && *found == operation && *hook == "before_navigate"),
@@ -874,7 +884,7 @@ fn navigate_is_fine_in_a_hook_that_does_not_run_before_navigate() {
 
     block_on(set.on_page_created(&page)).unwrap();
 
-    attempt(&seen).unwrap();
+    attempt_ok(&seen);
     assert_eq!(page.calls(), [Call::Navigate("https://b.test/".into())]);
 }
 
@@ -887,7 +897,7 @@ fn opening_a_tab_inside_a_context_hook_is_reentrant() {
 
     block_on(set.on_context_created(&*context)).unwrap();
 
-    let error = attempt(&seen).unwrap_err();
+    let error = attempt_err(&seen);
     assert!(
         matches!(&error, PluginError::Reentrant { plugin, operation: "new_page", hook }
             if plugin == "opener" && *hook == "on_context_created"),
@@ -908,9 +918,11 @@ fn a_browser_hook_may_open_contexts_with_the_capability_and_not_without() {
 
         block_on(one(actor).on_browser(&browser)).unwrap();
 
-        match attempt(&seen) {
-            Ok(_) => assert!(granted),
-            Err(error) => assert!(is_refusal(&error, "opener", "contexts"), "{error:?}"),
+        if granted {
+            attempt_ok(&seen);
+        } else {
+            let error = attempt_err(&seen);
+            assert!(is_refusal(&error, "opener", "contexts"), "{error:?}");
         }
         assert_eq!(browser.contexts_made(), expected);
     }
@@ -936,14 +948,10 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
     let seen = Seen::default();
     let browser = RecordingBrowser::new();
     block_on(one(actor(&seen, false)).on_browser(&browser)).unwrap();
-    assert!(is_refusal(
-        &attempt(&seen).unwrap_err(),
-        "creator",
-        "launch.proxy"
-    ));
+    assert!(is_refusal(&attempt_err(&seen), "creator", "launch.proxy"));
 
     block_on(one(actor(&seen, true)).on_browser(&browser)).unwrap();
-    attempt(&seen).unwrap();
+    attempt_ok(&seen);
     assert_eq!(browser.calls().len(), 1);
 
     let sealer = Actor::new("tor", Act::Nothing, &seen).sealing_context_proxies();
@@ -954,7 +962,7 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
         .unwrap();
     let browser = RecordingBrowser::new();
     block_on(set.on_browser(&browser)).unwrap();
-    let error = attempt(&seen).unwrap_err();
+    let error = attempt_err(&seen);
     assert!(
         matches!(&error, PluginError::Sealed { field: "context.proxy", a, b }
             if a == "tor" && b == "creator"),
@@ -974,7 +982,7 @@ fn what_a_guarded_handle_opens_is_guarded_too() {
 
     block_on(set.on_browser(&browser)).unwrap();
 
-    let error = attempt(&seen).unwrap_err();
+    let error = attempt_err(&seen);
     assert!(is_refusal(&error, "deep", "Fetch.enable"), "{error:?}");
     assert_eq!(browser.contexts_made(), 1);
     assert!(
@@ -995,11 +1003,7 @@ fn the_page_of_on_test_end_and_the_browser_of_before_close_are_guarded() {
         block_on(set.on_test_end(&TestInfo::new("t"), &TestOutcome::Passed, Some(&page)));
     assert_eq!(verdict, TestVerdict::Keep);
     assert!(failures.is_empty());
-    assert!(is_refusal(
-        &attempt(&seen).unwrap_err(),
-        "late",
-        "Fetch.enable"
-    ));
+    assert!(is_refusal(&attempt_err(&seen), "late", "Fetch.enable"));
     assert!(
         page.calls().is_empty(),
         "expected no page calls on denied on_test_end"
@@ -1012,11 +1016,7 @@ fn the_page_of_on_test_end_and_the_browser_of_before_close_are_guarded() {
         &seen,
     ));
     assert!(block_on(set.before_close(&browser)).is_empty());
-    assert!(is_refusal(
-        &attempt(&seen).unwrap_err(),
-        "late",
-        "Browser.close"
-    ));
+    assert!(is_refusal(&attempt_err(&seen), "late", "Browser.close"));
     assert!(
         browser.calls().is_empty(),
         "expected no browser calls on denied before_close"

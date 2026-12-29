@@ -136,7 +136,7 @@ pub mod wasm;
 pub use async_trait::async_trait;
 pub use capability::{
     Capability, CapabilitySet, Enforcement, HostScope, NetScope, ParseCapabilityError, PathScope,
-    RawKind, Risk,
+    RawKind, Risk, RuntimeKind,
 };
 /// Pure-Rust X.509 certificate SPKI SHA-256 pin extraction and validation.
 pub use seleniumbase_rs_cert_trust as cert_trust;
@@ -153,10 +153,13 @@ pub use launch::{
     CaptchaOutcome, CaptchaSignal, HumanInputRequest, LaunchContext, LaunchSettings, Package,
     ProfileView, Requirements, WebRtcPolicy,
 };
-pub use metadata::{Budgets, Category, Metadata, OptionSpec, OptionType, Phase, Seals};
+pub use metadata::{
+    Budgets, Category, Metadata, OptionRequirement, OptionSpec, OptionType, Phase, Seals,
+};
 pub use network::{
-    FulfilledResponse, NetRule, NetworkInterest, Outcome, ProtocolEvent, REDACTED, RequestDecision,
-    RequestFilter, RequestView, ResourceKind, ResponseView, RuleAction, glob_match,
+    BodyTruncation, FulfilledResponse, NavigationKind, NetRule, NetworkInterest, Outcome,
+    ProtocolEvent, REDACTED, RequestDecision, RequestFilter, RequestView, ResourceKind,
+    ResponseView, RuleAction, glob_match,
 };
 pub use seleniumbase_rs_cert_trust::{
     CertTrustError, SPKI_SHA256_PIN_LEN, is_valid_spki_sha256_pin, merge_spki_pins,

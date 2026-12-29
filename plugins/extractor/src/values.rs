@@ -244,14 +244,46 @@ pub(crate) fn convert(kind: FieldType, text: &str) -> Result<Value, String> {
     }
 }
 
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    reason = "value is checked to have zero fractional part and magnitude strictly below 1e15, well within exact i64/f64 range"
-)]
+/// Decodes an IEEE-754 `f64` representing an exact integer (`|value| < 2^53`) into `i64`
+/// without `as` casts.
+fn exact_i64(value: f64) -> Option<i64> {
+    const SIGN_BIT: u64 = 1 << 63;
+    const MANTISSA_BITS: u32 = 52;
+    const EXP_BIAS: u64 = 1023;
+    const EXP_MASK: u64 = 0x7ff;
+    const MANTISSA_MASK: u64 = (1_u64 << MANTISSA_BITS) - 1;
+
+    let bits = value.to_bits();
+    if (bits & !SIGN_BIT) == 0 {
+        return Some(0);
+    }
+    let raw_exp = (bits >> MANTISSA_BITS) & EXP_MASK;
+    if raw_exp < EXP_BIAS || raw_exp == EXP_MASK {
+        return None;
+    }
+    let exp = raw_exp - EXP_BIAS;
+    if exp > u64::from(MANTISSA_BITS) {
+        return None;
+    }
+    let frac_bits = MANTISSA_BITS - u32::try_from(exp).ok()?;
+    let significand = (1_u64 << MANTISSA_BITS) | (bits & MANTISSA_MASK);
+    let frac_mask = (1_u64 << frac_bits) - 1;
+    if (significand & frac_mask) != 0 {
+        return None;
+    }
+    let magnitude = i64::try_from(significand >> frac_bits).ok()?;
+    if (bits & SIGN_BIT) != 0 {
+        magnitude.checked_neg()
+    } else {
+        Some(magnitude)
+    }
+}
+
 fn number(value: f64) -> std::result::Result<Value, String> {
-    if value.fract() == 0.0 && value.abs() < MAX_EXACT_INT_FLOAT {
-        return Ok(Value::Number(Number::from(value as i64)));
+    if value.abs() < MAX_EXACT_INT_FLOAT
+        && let Some(integer) = exact_i64(value)
+    {
+        return Ok(Value::Number(Number::from(integer)));
     }
     Number::from_f64(value)
         .map(Value::Number)
@@ -397,15 +429,47 @@ mod tests {
 
     #[test]
     fn conversion_gives_whole_numbers_as_integers() {
-        assert_eq!(convert(FieldType::Number, "12.0").unwrap(), json!(12));
-        assert_eq!(convert(FieldType::Number, "12.5").unwrap(), json!(12.5));
         assert_eq!(
-            convert(FieldType::Money, "£3").unwrap(),
+            convert(FieldType::Number, "12.0").expect("convert integer"),
+            json!(12)
+        );
+        assert_eq!(
+            convert(FieldType::Number, "-42.0").expect("convert negative integer"),
+            json!(-42)
+        );
+        assert_eq!(
+            convert(FieldType::Number, "0.0").expect("convert zero"),
+            json!(0)
+        );
+        assert_eq!(exact_i64(-0.0), Some(0));
+        assert_eq!(exact_i64(1.0), Some(1));
+        assert_eq!(exact_i64(-1.0), Some(-1));
+        assert_eq!(
+            exact_i64(9_007_199_254_740_991.0),
+            Some(9_007_199_254_740_991)
+        );
+        assert_eq!(
+            exact_i64(-9_007_199_254_740_991.0),
+            Some(-9_007_199_254_740_991)
+        );
+        assert_eq!(exact_i64(9_007_199_254_740_992.0), None);
+        assert_eq!(exact_i64(-9_007_199_254_740_992.0), None);
+        assert_eq!(exact_i64(f64::from_bits(1)), None);
+        assert_eq!(exact_i64(1.5), None);
+        assert_eq!(exact_i64(f64::NAN), None);
+        assert_eq!(exact_i64(f64::INFINITY), None);
+        assert_eq!(exact_i64(f64::NEG_INFINITY), None);
+        assert_eq!(
+            convert(FieldType::Number, "12.5").expect("convert fractional"),
+            json!(12.5)
+        );
+        assert_eq!(
+            convert(FieldType::Money, "£3").expect("convert money"),
             json!({ "amount": 3, "currency": "GBP" })
         );
         assert!(
             convert(FieldType::Number, "abc")
-                .unwrap_err()
+                .expect_err("reject non-number")
                 .contains("not a number")
         );
     }

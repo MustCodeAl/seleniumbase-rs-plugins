@@ -110,39 +110,45 @@ impl DocumentMetadata {
         url: impl Into<String>,
         meta: &seleniumbase_rs_plugin_extractor::html::PageMetadata,
     ) -> Self {
+        Self::from_owned_page_metadata(url, meta.clone())
+    }
+
+    /// Constructs `DocumentMetadata` by taking ownership of extracted
+    /// [`seleniumbase_rs_plugin_extractor::html::PageMetadata`], moving fields without copying.
+    #[must_use]
+    pub fn from_owned_page_metadata(
+        url: impl Into<String>,
+        meta: seleniumbase_rs_plugin_extractor::html::PageMetadata,
+    ) -> Self {
         let url_str = url.into();
         let mut extra = BTreeMap::new();
 
-        if let Some(og_title) = &meta.og_title {
-            extra.insert("og_title".to_string(), Value::String(og_title.clone()));
+        let title = meta.title.or_else(|| meta.og_title.clone());
+        let description = meta.description.or_else(|| meta.og_description.clone());
+
+        for (key, value) in [
+            ("og_title", meta.og_title),
+            ("og_description", meta.og_description),
+            ("og_image", meta.og_image),
+            ("og_type", meta.og_type),
+            ("favicon", meta.favicon),
+        ] {
+            if let Some(text) = value {
+                extra.insert(key.to_owned(), Value::String(text));
+            }
         }
-        if let Some(og_desc) = &meta.og_description {
-            extra.insert("og_description".to_string(), Value::String(og_desc.clone()));
-        }
-        if let Some(og_image) = &meta.og_image {
-            extra.insert("og_image".to_string(), Value::String(og_image.clone()));
-        }
-        if let Some(og_type) = &meta.og_type {
-            extra.insert("og_type".to_string(), Value::String(og_type.clone()));
-        }
-        if let Some(favicon) = &meta.favicon {
-            extra.insert("favicon".to_string(), Value::String(favicon.clone()));
-        }
-        for (key, val) in &meta.custom {
-            extra.insert(key.clone(), Value::String(val.clone()));
+        for (key, val) in meta.custom {
+            extra.insert(key, Value::String(val));
         }
 
         Self {
             source: Some(url_str.clone()),
             url: url_str,
-            title: meta.title.clone().or_else(|| meta.og_title.clone()),
-            description: meta
-                .description
-                .clone()
-                .or_else(|| meta.og_description.clone()),
-            language: meta.language.clone(),
-            author: meta.author.clone(),
-            canonical_url: meta.canonical_url.clone(),
+            title,
+            description,
+            language: meta.language,
+            author: meta.author,
+            canonical_url: meta.canonical_url,
             extra,
         }
     }

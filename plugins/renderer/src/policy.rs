@@ -369,16 +369,13 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
     let has_pdf_ext =
         cleaned.len() >= 4 && cleaned[cleaned.len() - 4..].eq_ignore_ascii_case(".pdf");
-    if !has_pdf_ext {
-        let max_stem = MAX_FILENAME_LEN.saturating_sub(4);
-        if cleaned.len() > max_stem {
-            cleaned.truncate(max_stem);
+    let max_stem = MAX_FILENAME_LEN.saturating_sub(4);
+    if !has_pdf_ext || cleaned.len() > MAX_FILENAME_LEN {
+        if has_pdf_ext {
+            cleaned.truncate(cleaned.len() - 4);
         }
+        cleaned.truncate(max_stem);
         cleaned.push_str(".pdf");
-    } else if cleaned.len() > MAX_FILENAME_LEN {
-        let max_stem = MAX_FILENAME_LEN.saturating_sub(4);
-        let stem = cleaned[..max_stem].to_owned();
-        cleaned = format!("{stem}.pdf");
     }
     if cleaned.eq_ignore_ascii_case(".pdf") {
         DEFAULT_PDF_FILENAME.to_owned()
@@ -387,42 +384,38 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
 }
 
+const HEADER_TOKEN_SYMBOLS: &[u8] = b"!#$%&'*+-.^_`|~";
+
+const FORBIDDEN_RESPONSE_HEADERS: &[&str] = &[
+    "connection",
+    "content-length",
+    "host",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "set-cookie",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
 /// Validates a custom HTTP header name/value pair against CRLF injection and invalid token bytes.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError::InvalidInput`] if `name` is empty/malformed or `value` contains CR, LF, or NUL.
 pub fn validate_header_pair(name: &str, value: &str) -> Result<(), RenderError> {
-    if name.is_empty()
-        || !name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b'!' | b'#'
-                        | b'$'
-                        | b'%'
-                        | b'&'
-                        | b'\''
-                        | b'*'
-                        | b'+'
-                        | b'-'
-                        | b'.'
-                        | b'^'
-                        | b'_'
-                        | b'`'
-                        | b'|'
-                        | b'~'
-                )
-        })
-    {
+    let valid_name = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || HEADER_TOKEN_SYMBOLS.contains(&byte));
+    if !valid_name {
         return Err(RenderError::InvalidInput(format!(
             "invalid HTTP header name `{name}`"
         )));
     }
-    if value
-        .bytes()
-        .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
-    {
+    if value.bytes().any(|byte| matches!(byte, b'\r' | b'\n' | 0)) {
         return Err(RenderError::InvalidInput(format!(
             "HTTP header `{name}` value contains forbidden control characters"
         )));
@@ -434,18 +427,8 @@ pub fn validate_header_pair(name: &str, value: &str) -> Result<(), RenderError> 
 /// `<meta name="prerender-header">` must never inject into HTTP responses.
 #[must_use]
 pub fn is_forbidden_response_header(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "connection"
-            | "content-length"
-            | "host"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "set-cookie"
-            | "te"
-            | "trailer"
-            | "transfer-encoding"
-            | "upgrade"
-    )
+    let normalized = name.trim();
+    FORBIDDEN_RESPONSE_HEADERS
+        .iter()
+        .any(|header| normalized.eq_ignore_ascii_case(header))
 }

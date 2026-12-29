@@ -6,7 +6,7 @@ use seleniumbase_rs_plugin::{
     RequestView, Requirements, ResourceKind, ResponseView, TestInfo, TestOutcome, TestVerdict,
     WebRtcPolicy, switch_policy,
 };
-use seleniumbase_rs_plugin_shield::{Level, Shield, ShieldConfig, WebRtcMode, telemetry};
+use seleniumbase_rs_plugin_shield::{Level, Shield, ShieldConfig, Toggle, WebRtcMode, telemetry};
 use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on, drive_response};
 use serde_json::{Value, json};
 
@@ -36,16 +36,16 @@ fn defaults_match_the_design() {
     let config = ShieldConfig::default();
     assert_eq!(config.level, Level::Basic);
     assert_eq!(config.webrtc, WebRtcMode::RelayOnly);
-    assert!(config.block_third_party_cookies);
-    assert!(config.ephemeral_profile);
-    assert!(!config.sweep_stale_profiles);
+    assert_eq!(config.block_third_party_cookies, Toggle::Enabled);
+    assert_eq!(config.ephemeral_profile, Toggle::Enabled);
+    assert_eq!(config.sweep_stale_profiles, Toggle::Disabled);
     // Off until the hooks it needs exist: a default must not promise what is not done.
-    assert!(!config.clear_between_tests);
+    assert_eq!(config.clear_between_tests, Toggle::Disabled);
     assert!(
         config.extra_block_hosts.is_empty(),
         "default config should have no extra_block_hosts"
     );
-    assert!(config.safe_browsing);
+    assert_eq!(config.safe_browsing, Toggle::Enabled);
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn options_are_read_with_kebab_case_names() {
     let config = shield.config();
     assert_eq!(config.level, Level::Strict);
     assert_eq!(config.webrtc, WebRtcMode::RelayOnly);
-    assert!(!config.block_third_party_cookies);
+    assert_eq!(config.block_third_party_cookies, Toggle::Disabled);
     assert_eq!(config.extra_block_hosts, ["tracker.example.com"]);
 }
 
@@ -95,8 +95,8 @@ fn sweep_stale_profiles_and_clear_between_tests_are_accepted() {
         "sweep_stale_profiles": true,
         "clear_between_tests": true,
     }));
-    assert!(cfg.config().sweep_stale_profiles);
-    assert!(cfg.config().clear_between_tests);
+    assert_eq!(cfg.config().sweep_stale_profiles, Toggle::Enabled);
+    assert_eq!(cfg.config().clear_between_tests, Toggle::Enabled);
     assert!(cfg.metadata().capabilities.covers(&Capability::TestHooks));
     assert!(
         cfg.metadata()
@@ -218,11 +218,7 @@ fn multi_browser_requirements_support_chromium_firefox_and_safari() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies Firefox and Safari family-specific privacy settings together"
-)]
-fn firefox_and_safari_before_launch_apply_family_specific_privacy_settings() {
+fn firefox_before_launch_applies_privacy_prefs() {
     let mut ff_launch = LaunchSettings::default();
     ff_launch.set_family(BrowserFamily::Firefox);
     block_on(shield(&Value::Null).before_launch(&mut ff_launch)).expect("firefox before_launch");
@@ -237,35 +233,27 @@ fn firefox_and_safari_before_launch_apply_family_specific_privacy_settings() {
         "Firefox launch should not emit Chromium host_resolver_rules"
     );
     assert_eq!(ff_launch.webrtc_policy, None);
-    assert_eq!(ff_launch.prefs["network.prefetch-next"], json!(false));
-    assert_eq!(ff_launch.prefs["network.dns.disablePrefetch"], json!(true));
-    assert_eq!(ff_launch.prefs["network.predictor.enabled"], json!(false));
-    assert_eq!(
-        ff_launch.prefs["browser.search.suggest.enabled"],
-        json!(false)
-    );
-    assert_eq!(ff_launch.prefs["toolkit.telemetry.enabled"], json!(false));
-    assert_eq!(
-        ff_launch.prefs["datareporting.healthreport.uploadEnabled"],
-        json!(false)
-    );
-    assert_eq!(ff_launch.prefs["network.cookie.cookieBehavior"], json!(1));
-    assert_eq!(
-        ff_launch.prefs["privacy.trackingprotection.enabled"],
-        json!(true)
-    );
-    assert_eq!(
-        ff_launch.prefs["privacy.trackingprotection.socialtracking.enabled"],
-        json!(true)
-    );
-    assert_eq!(
-        ff_launch.prefs["media.peerconnection.ice.default_address_only"],
-        json!(true)
-    );
-    assert_eq!(
-        ff_launch.prefs["media.peerconnection.ice.proxy_only_if_behind_proxy"],
-        json!(true)
-    );
+    for (key, expected) in [
+        ("network.prefetch-next", json!(false)),
+        ("network.dns.disablePrefetch", json!(true)),
+        ("network.predictor.enabled", json!(false)),
+        ("browser.search.suggest.enabled", json!(false)),
+        ("toolkit.telemetry.enabled", json!(false)),
+        ("datareporting.healthreport.uploadEnabled", json!(false)),
+        ("network.cookie.cookieBehavior", json!(1)),
+        ("privacy.trackingprotection.enabled", json!(true)),
+        (
+            "privacy.trackingprotection.socialtracking.enabled",
+            json!(true),
+        ),
+        ("media.peerconnection.ice.default_address_only", json!(true)),
+        (
+            "media.peerconnection.ice.proxy_only_if_behind_proxy",
+            json!(true),
+        ),
+    ] {
+        assert_eq!(ff_launch.prefs[key], expected, "pref `{key}`");
+    }
     assert!(
         !ff_launch
             .prefs
@@ -283,34 +271,27 @@ fn firefox_and_safari_before_launch_apply_family_specific_privacy_settings() {
         .before_launch(&mut ff_custom),
     )
     .expect("firefox custom before_launch");
-    assert!(
-        !ff_custom
-            .prefs
-            .contains_key("network.cookie.cookieBehavior")
-    );
-    assert!(
-        !ff_custom
-            .prefs
-            .contains_key("privacy.trackingprotection.enabled")
-    );
-    assert_eq!(
-        ff_custom.prefs["browser.safebrowsing.malware.enabled"],
-        json!(false)
-    );
-    assert_eq!(
-        ff_custom.prefs["browser.safebrowsing.phishing.enabled"],
-        json!(false)
-    );
-    assert_eq!(
-        ff_custom.prefs["browser.safebrowsing.downloads.enabled"],
-        json!(false)
-    );
-    assert!(
-        !ff_custom
-            .prefs
-            .contains_key("media.peerconnection.ice.default_address_only")
-    );
+    for absent in [
+        "network.cookie.cookieBehavior",
+        "privacy.trackingprotection.enabled",
+        "media.peerconnection.ice.default_address_only",
+    ] {
+        assert!(
+            !ff_custom.prefs.contains_key(absent),
+            "unexpected `{absent}`"
+        );
+    }
+    for key in [
+        "browser.safebrowsing.malware.enabled",
+        "browser.safebrowsing.phishing.enabled",
+        "browser.safebrowsing.downloads.enabled",
+    ] {
+        assert_eq!(ff_custom.prefs[key], json!(false), "pref `{key}`");
+    }
+}
 
+#[test]
+fn safari_and_webdriver_skip_chromium_and_cdp_hooks() {
     let mut safari_launch = LaunchSettings::default();
     safari_launch.set_family(BrowserFamily::Safari);
     let safari_shield = shield(&Value::Null);
@@ -323,13 +304,23 @@ fn firefox_and_safari_before_launch_apply_family_specific_privacy_settings() {
     assert_eq!(safari_launch.webrtc_policy, None);
     assert_eq!(safari_shield.packages().len(), 1);
 
-    // Non-CDP tabs skip CDP-only Network.setBlockedURLs gracefully.
-    let wd_page = RecordingPage::on(Engine::WebDriver);
+    // Non-Chromium WebDriver tabs skip CDP-only Network.setBlockedURLs gracefully,
+    // while Chromium WebDriver tabs still send it via chromedriver's CDP bridge.
+    let safari_page = RecordingPage::on(Engine::WebDriver).with_family(BrowserFamily::Safari);
     let with_hosts = shield(&json!({ "extra_block_hosts": ["tracker.example.com"] }));
-    block_on(with_hosts.on_page_created(&wd_page)).expect("webdriver skips cdp block");
+    block_on(with_hosts.on_page_created(&safari_page)).expect("safari skips cdp block");
     assert!(
-        wd_page.calls().is_empty(),
-        "WebDriver page should receive no CDP calls"
+        safari_page.calls().is_empty(),
+        "Safari WebDriver page should receive no CDP calls"
+    );
+
+    let chrome_wd_page = RecordingPage::on(Engine::WebDriver).with_family(BrowserFamily::Chromium);
+    block_on(with_hosts.on_page_created(&chrome_wd_page)).expect("chromium webdriver blocks");
+    assert!(
+        chrome_wd_page.calls().iter().any(
+            |call| matches!(call, Call::Send(method, _) if method == "Network.setBlockedURLs")
+        ),
+        "Chromium WebDriver page should still receive Network.setBlockedURLs"
     );
 }
 
@@ -774,8 +765,10 @@ fn clear_between_tests_tracks_origins_and_clears_storage_on_test_end() {
 #[test]
 fn clear_between_tests_falls_back_to_js_storage_clear_on_non_cdp_engine() {
     let plugin = shield(&json!({ "clear_between_tests": true }));
-    let set = PluginSet::strict().with(plugin).unwrap();
-    let page = RecordingPage::on(Engine::WebDriver);
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register shield plugin");
+    let page = RecordingPage::on(Engine::WebDriver).with_family(BrowserFamily::Firefox);
 
     let test = TestInfo::new("embedded_test");
     let (verdict, failures) = block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page)));
@@ -800,7 +793,7 @@ fn sweep_stale_profiles_before_launch_runs_with_strict_set() {
 #[cfg(feature = "tor")]
 #[test]
 fn tor_flat_cli_options_and_builder_methods_configure_shield() {
-    use seleniumbase_rs_plugin_shield::{ControlAuth, Isolation, Toggle};
+    use seleniumbase_rs_plugin_shield::{ControlAuth, Isolation};
 
     let from_cli = shield(&json!({
         "level": "strict",

@@ -179,7 +179,7 @@ fn a_state_file_adds_its_own_file_access_and_nothing_wider() {
 
 #[test]
 fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
-    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    let harness = Harness::new(&config(&["https://a.test/"], &json!({})), shop());
     let summary = harness.go(&json!({})).unwrap();
 
     assert_eq!(
@@ -236,7 +236,7 @@ fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
 
 #[test]
 fn a_link_outside_the_scope_is_never_navigated() {
-    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    let harness = Harness::new(&config(&["https://a.test/"], &json!({})), shop());
     harness.go(&json!({})).unwrap();
     assert!(
         harness
@@ -251,7 +251,7 @@ fn a_link_outside_the_scope_is_never_navigated() {
 #[test]
 fn max_depth_stops_the_crawl_a_level_early() {
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "max_depth": 1 })),
+        &config(&["https://a.test/"], &json!({ "max_depth": 1 })),
         shop(),
     );
     let summary = harness.go(&json!({})).unwrap();
@@ -263,7 +263,7 @@ fn max_depth_stops_the_crawl_a_level_early() {
     assert_eq!(summary["truncated"], false);
 
     let zero = Harness::new(
-        config(&["https://a.test/"], json!({ "max_depth": 0 })),
+        &config(&["https://a.test/"], &json!({ "max_depth": 0 })),
         shop(),
     );
     zero.go(&json!({})).unwrap();
@@ -273,7 +273,7 @@ fn max_depth_stops_the_crawl_a_level_early() {
 #[test]
 fn max_pages_stops_the_crawl_and_says_so() {
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "max_pages": 3 })),
+        &config(&["https://a.test/"], &json!({ "max_pages": 3 })),
         shop(),
     );
     let summary = harness.go(&json!({})).unwrap();
@@ -285,9 +285,9 @@ fn max_pages_stops_the_crawl_and_says_so() {
 #[test]
 fn include_and_exclude_patterns_decide_which_links_are_followed() {
     let excluded = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "exclude": ["/private*", "/missing"] }),
+            &json!({ "exclude": ["/private*", "/missing"] }),
         ),
         shop(),
     );
@@ -307,9 +307,9 @@ fn include_and_exclude_patterns_decide_which_links_are_followed() {
     assert_eq!(summary["summary"], "Crawled 6 pages: no broken links");
 
     let included = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "include": ["/about", "https://a.test/products*"] }),
+            &json!({ "include": ["/about", "https://a.test/products*"] }),
         ),
         shop(),
     );
@@ -367,7 +367,7 @@ fn the_scope_decides_which_hosts_are_visited() {
         ),
     ] {
         let harness = Harness::new(
-            config(&["https://a.test/"], json!({ "scope": scope })),
+            &config(&["https://a.test/"], &json!({ "scope": scope })),
             scope_site(),
         );
         harness.go(&json!({})).unwrap();
@@ -391,7 +391,7 @@ fn spellings_of_one_address_are_visited_once() {
             ],
         )
         .page("https://a.test/about", 200, "About", &[]);
-    let harness = Harness::new(config(&["https://a.test/"], json!({})), site);
+    let harness = Harness::new(&config(&["https://a.test/"], &json!({})), site);
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(harness.navigated(), urls(&["/", "/about"]));
     assert_eq!(summary["edges"], 1);
@@ -399,11 +399,11 @@ fn spellings_of_one_address_are_visited_once() {
 
 #[test]
 fn the_start_addresses_come_from_the_input_or_the_options() {
-    let harness = Harness::new(config(&["https://a.test/about"], json!({})), shop());
+    let harness = Harness::new(&config(&["https://a.test/about"], &json!({})), shop());
     harness.go(&json!({})).unwrap();
     assert_eq!(harness.navigated()[0], "https://a.test/about");
 
-    let input = Harness::new(config(&["https://a.test/about"], json!({})), shop());
+    let input = Harness::new(&config(&["https://a.test/about"], &json!({})), shop());
     input
         .go(&json!({ "start": ["https://A.test/products/2", "https://a.test/products/2#x"] }))
         .unwrap();
@@ -412,9 +412,9 @@ fn the_start_addresses_come_from_the_input_or_the_options() {
 
 #[test]
 fn a_bad_input_is_an_error_before_a_tab_is_opened() {
-    let nothing = Harness::new(config(&[], json!({})), shop());
+    let nothing = Harness::new(&config(&[], &json!({})), shop());
     let hosts = Harness::new(
-        config(&[], json!({ "scope": { "hosts": ["a.test"] } })),
+        &config(&[], &json!({ "scope": { "hosts": ["a.test"] } })),
         shop(),
     );
     for (harness, input, want) in [
@@ -449,7 +449,7 @@ fn a_bad_input_is_an_error_before_a_tab_is_opened() {
 #[test]
 fn a_page_that_cannot_be_opened_is_broken_like_a_404_in_python() {
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({})),
+        &config(&["https://a.test/"], &json!({})),
         shop().failing("https://a.test/about"),
     );
     let summary = harness.go(&json!({})).unwrap();
@@ -470,15 +470,15 @@ fn a_status_above_max_status_is_broken_and_the_limit_can_be_raised() {
             .page("https://a.test/", 200, "Home", &["https://a.test/boom"])
             .page("https://a.test/boom", 500, "Boom", &[])
     };
-    let strict = Harness::new(config(&["https://a.test/"], json!({})), site());
+    let strict = Harness::new(&config(&["https://a.test/"], &json!({})), site());
     let summary = strict.go(&json!({})).unwrap();
     assert_eq!(summary["broken"][0]["status"], 500);
     assert_eq!(summary["passed"], false);
 
     let lenient = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "expect": { "max_status": 599 } }),
+            &json!({ "expect": { "max_status": 599 } }),
         ),
         site(),
     );
@@ -523,9 +523,9 @@ fn redirects_in_scope_are_followed_once_and_redirects_out_are_not_followed_at_al
         .page("https://a.test/leaf", 200, "Leaf", &[])
         .page("https://a.test/after", 200, "After", &[]);
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "expect": { "must_reach": ["https://a.test/new"] } }),
+            &json!({ "expect": { "must_reach": ["https://a.test/new"] } }),
         ),
         site,
     );
@@ -561,7 +561,7 @@ fn a_page_that_says_nofollow_is_read_but_not_followed_when_robots_are_respected(
             .page("https://a.test/x", 200, "X", &[])
     };
     let polite = Harness::new(
-        config(&["https://a.test/"], json!({ "respect_robots": true })),
+        &config(&["https://a.test/"], &json!({ "respect_robots": true })),
         site(),
     );
     polite.go(&json!({})).unwrap();
@@ -577,7 +577,7 @@ fn a_page_that_says_nofollow_is_read_but_not_followed_when_robots_are_respected(
     assert_eq!(polite.lines()[1]["links"], 1);
     assert_eq!(polite.lines()[1]["queued"], 0);
 
-    let free = Harness::new(config(&["https://a.test/"], json!({})), site());
+    let free = Harness::new(&config(&["https://a.test/"], &json!({})), site());
     free.go(&json!({})).unwrap();
     assert_eq!(free.navigated(), urls(&["/", "/nf", "/x"]));
 }
@@ -592,7 +592,7 @@ fn use_sitemaps_discovers_and_crawls_in_scope_urls() {
             "<urlset><url><loc>https://a.test/from-map</loc></url><url><loc>https://other.test/skip</loc></url></urlset>",
         );
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "use_sitemaps": true })),
+        &config(&["https://a.test/"], &json!({ "use_sitemaps": true })),
         site,
     );
     let summary = harness.go(&json!({})).unwrap();
@@ -616,9 +616,9 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
     let artifacts = Arc::new(MemoryArtifactWriter::new());
     let artifacts_clone = Arc::clone(&artifacts);
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({
+            &json!({
                 "report_output": "out/report.json",
                 "warc_output": "out/crawl.warc",
                 "graph_output": "out/graph.json"
@@ -669,7 +669,7 @@ fn crawler_artifact_outputs_require_artifacts_write_and_safe_paths() {
 
     let crawler = Crawler::configure(&config(
         &["https://a.test/"],
-        json!({ "report_output": "report.json" }),
+        &json!({ "report_output": "report.json" }),
     ))
     .unwrap();
     assert!(
