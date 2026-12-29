@@ -18,12 +18,8 @@ fn extractor() -> Extractor {
     Extractor::new(ExtractorConfig::default()).expect("build default extractor")
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn config_error(config: Value) -> String {
-    match Extractor::configure(&config) {
+fn config_error(config: &Value) -> String {
+    match Extractor::configure(config) {
         Err(ref error) if error.is_config() => {
             error.config_message().unwrap_or_default().to_owned()
         }
@@ -58,11 +54,7 @@ fn discovered(candidates: &[Value]) -> Value {
     json!({ "candidates": candidates, "truncated": false, "nodes": 10 })
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn read(records: Value, page: Value) -> Value {
+fn read(records: &Value, page: &Value) -> Value {
     json!({ "records": records, "errors": [], "page": page, "truncated": false, "nodes": 4 })
 }
 
@@ -87,7 +79,7 @@ fn defaults_and_bounds() {
     assert_eq!(plugin.config().max_nodes, 20_000);
     assert_eq!(plugin.config().max_fields, 64);
     assert_eq!(
-        config_error(json!({ "bogus": "out" })),
+        config_error(&json!({ "bogus": "out" })),
         "extractor: unknown option `bogus`"
     );
     assert!(!plugin.config().auto_save);
@@ -101,7 +93,7 @@ fn defaults_and_bounds() {
         ("max_text_chars", json!(20_000_000)),
         ("max_links", json!(200_000)),
     ] {
-        let message = config_error(json!({ option: value }));
+        let message = config_error(&json!({ option: value }));
         assert!(message.contains(option), "{message}");
     }
 }
@@ -244,11 +236,11 @@ fn cards_schema() -> Schema {
 fn extraction_types_the_records_and_reports_the_scripts_own_errors() {
     let schema = cards_schema();
     let mut reply = read(
-        json!([
+        &json!([
             { "title": "A", "price": "$5", "link_url": "https://s.test/1" },
             { "title": "B", "price": "free", "link_url": null },
         ]),
-        Value::Null,
+        &Value::Null,
     );
     reply["errors"] = json!(["field title: invalid selector"]);
     let page = RecordingPage::new().evaluating(EXTRACT, reply);
@@ -286,12 +278,8 @@ fn a_schema_is_checked_before_the_page_is_touched() {
     );
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn run(page: &RecordingPage, job: Value) -> Result<Value, PluginError> {
-    block_on(extractor().run_job(page, &job))
+fn run(page: &RecordingPage, job: &Value) -> Result<Value, PluginError> {
+    block_on(extractor().run_job(page, job))
 }
 
 #[test]
@@ -304,11 +292,11 @@ fn a_job_with_a_url_opens_it_discovers_and_extracts() {
         .evaluating(
             EXTRACT,
             read(
-                json!([{ "name": "Widget", "price": "19.99 USD", "sku": "W-1" }]),
-                json!({ "url": "https://shop.test/p/1", "title": "Widget" }),
+                &json!([{ "name": "Widget", "price": "19.99 USD", "sku": "W-1" }]),
+                &json!({ "url": "https://shop.test/p/1", "title": "Widget" }),
             ),
         );
-    let out = run(&page, json!({ "url": "https://shop.test/p/1" })).unwrap();
+    let out = run(&page, &json!({ "url": "https://shop.test/p/1" })).unwrap();
     assert_eq!(out["url"], "https://shop.test/p/1");
     assert_eq!(out["title"], "Widget");
     assert_eq!(out["schema"]["source"], "json-ld");
@@ -334,13 +322,13 @@ fn source_prefers_one_kind_of_structure() {
             DISCOVER,
             discovered(&[product_candidate(), cards_candidate()]),
         )
-        .evaluating(EXTRACT, read(json!([]), Value::Null));
-    let out = run(&page, json!({ "source": "repeat" })).unwrap();
+        .evaluating(EXTRACT, read(&json!([]), &Value::Null));
+    let out = run(&page, &json!({ "source": "repeat" })).unwrap();
     assert_eq!(out["schema"]["source"], "repeat");
     let page = RecordingPage::new()
         .evaluating(DISCOVER, discovered(&[product_candidate()]))
-        .evaluating(EXTRACT, read(json!([]), Value::Null));
-    let out = run(&page, json!({ "source": "table" })).unwrap();
+        .evaluating(EXTRACT, read(&json!([]), &Value::Null));
+    let out = run(&page, &json!({ "source": "table" })).unwrap();
     assert_eq!(
         out["schema"]["source"], "json-ld",
         "falls back to the best there is"
@@ -353,9 +341,9 @@ fn a_page_with_no_structure_gives_no_records_and_says_so() {
         .evaluating(DISCOVER, discovered(&[]))
         .evaluating(
             EXTRACT,
-            read(json!([]), json!({ "url": "u", "title": "t" })),
+            read(&json!([]), &json!({ "url": "u", "title": "t" })),
         );
-    let out = run(&page, json!({})).unwrap();
+    let out = run(&page, &json!({})).unwrap();
     assert_eq!(out["records"], json!([]));
     assert!(out.get("schema").is_none());
     assert_eq!(
@@ -369,13 +357,13 @@ fn a_select_map_reads_exactly_those_selectors_without_discovering() {
     let page = RecordingPage::new().evaluating(
         EXTRACT,
         read(
-            json!([{ "title": "T", "price": "$5.25", "link": "https://s.test/x" }]),
-            json!({ "url": "https://s.test/", "title": "Shop" }),
+            &json!([{ "title": "T", "price": "$5.25", "link": "https://s.test/x" }]),
+            &json!({ "url": "https://s.test/", "title": "Shop" }),
         ),
     );
     let out = run(
         &page,
-        json!({
+        &json!({
             "select": {
                 "title": "h1",
                 "price": { "selector": ".price", "type": "money", "required": true },
@@ -396,9 +384,9 @@ fn a_select_map_reads_exactly_those_selectors_without_discovering() {
 
 #[test]
 fn selectors_travel_as_json_and_cannot_leave_their_string() {
-    let page = RecordingPage::new().evaluating(EXTRACT, read(json!([{ "x": "y" }]), Value::Null));
+    let page = RecordingPage::new().evaluating(EXTRACT, read(&json!([{ "x": "y" }]), &Value::Null));
     let selector = "a[title=\"</script>\"]'));alert(1);//";
-    run(&page, json!({ "select": { "x": selector } })).unwrap();
+    run(&page, &json!({ "select": { "x": selector } })).unwrap();
     let script = &scripts(&page)[0];
     let literal = serde_json::to_string(selector).unwrap();
     assert!(script.contains(&literal), "{script}");
@@ -410,8 +398,8 @@ fn page_parts_alone_need_no_schema_and_come_back_as_asked() {
     let page = RecordingPage::new().evaluating(
         EXTRACT,
         read(
-            json!([]),
-            json!({
+            &json!([]),
+            &json!({
                 "url": "https://s.test/", "title": "Shop",
                 "links": [{ "href": "https://s.test/a", "text": "A" }],
                 "tables": [{ "headers": ["a"], "rows": [["1"]] }],
@@ -422,7 +410,7 @@ fn page_parts_alone_need_no_schema_and_come_back_as_asked() {
     );
     let out = run(
         &page,
-        json!({ "links": true, "tables": true, "meta": true, "text": true }),
+        &json!({ "links": true, "tables": true, "meta": true, "text": true }),
     )
     .unwrap();
     assert_eq!(out["links"][0]["href"], "https://s.test/a");
@@ -445,11 +433,11 @@ fn a_given_schema_is_applied_as_it_is() {
     let page = RecordingPage::new().evaluating(
         EXTRACT,
         read(
-            json!([{ "title": "A", "price": "$5", "link_url": null }]),
-            Value::Null,
+            &json!([{ "title": "A", "price": "$5", "link_url": null }]),
+            &Value::Null,
         ),
     );
-    let out = run(&page, json!({ "schema": schema })).unwrap();
+    let out = run(&page, &json!({ "schema": schema })).unwrap();
     assert_eq!(out["schema"]["item"], ".card");
     assert_eq!(scripts(&page).len(), 1);
 }
@@ -468,7 +456,7 @@ fn a_bad_job_fails_before_the_page_is_touched() {
         json!("https://a.test/"),
         json!({ "schema": { "source": "repeat", "fields": [] } }),
     ] {
-        let error = run(&page, job.clone()).unwrap_err();
+        let error = run(&page, &job).unwrap_err();
         assert!(error.is_config(), "{job}: {error}");
     }
     assert!(page.calls().is_empty(), "{:?}", page.calls());
@@ -477,16 +465,16 @@ fn a_bad_job_fails_before_the_page_is_touched() {
 #[test]
 fn an_odd_reply_to_the_read_is_an_error_not_a_panic() {
     let page = RecordingPage::new().evaluating(EXTRACT, json!("nonsense"));
-    let error = run(&page, json!({ "select": { "a": "p" } })).unwrap_err();
+    let error = run(&page, &json!({ "select": { "a": "p" } })).unwrap_err();
     assert!(error.to_string().contains("unexpected reply"), "{error}");
 }
 
 #[test]
 fn a_truncated_page_says_so() {
-    let mut reply = read(json!([]), Value::Null);
+    let mut reply = read(&json!([]), &Value::Null);
     reply["truncated"] = json!(true);
     let page = RecordingPage::new().evaluating(EXTRACT, reply);
-    let out = run(&page, json!({ "select": { "a": "p" } })).unwrap();
+    let out = run(&page, &json!({ "select": { "a": "p" } })).unwrap();
     assert_eq!(out["truncated"], true);
 }
 
@@ -548,8 +536,8 @@ fn shop_page() -> RecordingPage {
     RecordingPage::new().evaluating(
         EXTRACT,
         read(
-            json!([{ "title": "A" }, { "title": "B" }]),
-            json!({ "url": "https://shop.test/", "title": "Shop" }),
+            &json!([{ "title": "A" }, { "title": "B" }]),
+            &json!({ "url": "https://shop.test/", "title": "Shop" }),
         ),
     )
 }
@@ -677,7 +665,7 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
 fn the_task_extracts_markdown_and_waits_for_selector() {
     let set = PluginSet::new().with(extractor()).unwrap();
     let page = RecordingPage::new()
-        .evaluating(EXTRACT, read(json!([]), Value::Null))
+        .evaluating(EXTRACT, read(&json!([]), &Value::Null))
         .evaluating(
             "const article",
             json!("# Headline\n\nArticle body content."),

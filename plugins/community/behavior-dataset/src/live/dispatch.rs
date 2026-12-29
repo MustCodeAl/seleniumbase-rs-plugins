@@ -30,18 +30,6 @@ pub(crate) enum LiveDispatchMode {
 }
 
 impl LiveDispatchMode {
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "converts the config boolean into the semantic LiveDispatchMode enum"
-    )]
-    pub(crate) const fn from_enabled(enabled: bool) -> Self {
-        if enabled {
-            Self::DispatchToPage
-        } else {
-            Self::RecordOnly
-        }
-    }
-
     const fn is_live(self) -> bool {
         matches!(self, Self::DispatchToPage)
     }

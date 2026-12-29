@@ -7,7 +7,10 @@ use seleniumbase_rs_plugin::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{LangChainError, SeleniumBaseLoader, SeleniumBaseTool, ToolInput};
+use crate::{
+    ImageHandling, LangChainError, LinkHandling, MetadataExtraction, SeleniumBaseLoader,
+    SeleniumBaseTool, ToolInput,
+};
 
 /// Configuration for [`LangChainPlugin`] (`[plugins.langchain]` or `--plugin langchain`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,10 +68,10 @@ impl LangChainPlugin {
     #[must_use]
     pub fn from_config(config: LangChainConfig) -> Self {
         let mut loader = SeleniumBaseLoader::from_urls(config.urls)
-            .strip_links(config.strip_links)
-            .strip_images(config.strip_images)
+            .strip_links(LinkHandling::from(config.strip_links))
+            .strip_images(ImageHandling::from(config.strip_images))
             .max_characters(config.max_characters)
-            .extract_metadata(config.extract_metadata);
+            .extract_metadata(MetadataExtraction::from(config.extract_metadata));
         if let Some(selector) = config.selector {
             loader = loader.selector(selector);
         }

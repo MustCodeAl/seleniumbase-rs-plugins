@@ -46,7 +46,7 @@ pub(super) async fn audit_page_with_input(
         &mut findings,
     );
 
-    if config.cookies {
+    if config.cookies.is_enabled() {
         let cookie_ctx = CookieAuditContext::from_url(Some(&resolved_url));
         for sc in &input.set_cookies {
             findings.extend(audit_set_cookie(sc, &cookie_ctx));
@@ -59,7 +59,7 @@ pub(super) async fn audit_page_with_input(
         }
     }
 
-    if config.dom {
+    if config.dom.is_enabled() {
         let dom_opts = DomAuditOptions {
             inventory_dom_sinks: config.inventory_dom_sinks,
             audit_storage: true,
@@ -67,14 +67,14 @@ pub(super) async fn audit_page_with_input(
         findings.extend(audit_dom(&snapshot, &dom_opts));
     }
 
-    if config.forms {
+    if config.forms.is_enabled() {
         let forms = parse_forms_from_value(&eval_reply);
         if !forms.is_empty() {
             findings.extend(audit_forms(&resolved_url, &forms));
         }
     }
 
-    if config.sca {
+    if config.sca.is_enabled() {
         let sca_res = audit_sca(&snapshot, &combined_headers);
         findings.extend(sca_res.findings);
         for comp in sca_res.components {
@@ -98,7 +98,7 @@ pub(super) async fn audit_page_with_input(
         None
     };
 
-    if !config.jwt {
+    if !config.jwt.is_enabled() {
         findings.retain(|finding| finding.auditor != AuditorKind::Jwt);
     }
 
@@ -177,7 +177,7 @@ fn audit_extra_input_headers(
             extra_slice,
             findings,
         );
-        if config.exposure {
+        if config.exposure.is_enabled() {
             let exp_ctx =
                 ExposureAuditContext::new(resolved_url, HTTP_STATUS_OK, "text/html", extra_slice);
             findings.extend(audit_exposure(&exp_ctx));
@@ -209,7 +209,7 @@ pub(super) fn audit_observed_response(
         &mut findings,
     );
 
-    if config.exposure {
+    if config.exposure.is_enabled() {
         let mut exp_ctx = ExposureAuditContext::new(url, response.status, response.mime, &pairs);
         if let Some(body) = response.body {
             exp_ctx = exp_ctx.body(body);
@@ -222,14 +222,14 @@ pub(super) fn audit_observed_response(
         .map(|b| String::from_utf8_lossy(&b[..b.len().min(DEFAULT_MAX_BODY_BYTES)]));
     findings.extend(session.evaluate_ptk_response(url, &pairs, body_utf8.as_deref()));
 
-    if config.sca && !pairs.is_empty() {
+    if config.sca.is_enabled() && !pairs.is_empty() {
         let empty_snap = DomSnapshot::new(url);
         let sca_res = audit_sca(&empty_snap, &pairs);
         findings.extend(sca_res.findings);
         session.record_components(sca_res.components);
     }
 
-    if !config.jwt {
+    if !config.jwt.is_enabled() {
         findings.retain(|f| f.auditor != AuditorKind::Jwt);
     }
     session.record_response(
@@ -268,7 +268,7 @@ pub(super) fn handle_protocol_event(
             let headers = extract_cdp_header_pairs(&resp["headers"]);
             let mut findings = Vec::new();
             run_header_pipeline(config, url, status, mime, role, &headers, &mut findings);
-            if config.exposure {
+            if config.exposure.is_enabled() {
                 let exp_ctx = ExposureAuditContext::new(url, status, mime, &headers);
                 findings.extend(audit_exposure(&exp_ctx));
             }
@@ -278,7 +278,7 @@ pub(super) fn handle_protocol_event(
         }
         "Network.responseReceivedExtraInfo" => {
             let headers = extract_cdp_header_pairs(&event.params["headers"]);
-            if !headers.is_empty() && config.cookies {
+            if !headers.is_empty() && config.cookies.is_enabled() {
                 session.record_extra_cookies(&headers);
             }
         }
@@ -295,7 +295,7 @@ pub(super) fn run_header_pipeline(
     headers: &[(String, String)],
     out: &mut Vec<Finding>,
 ) {
-    if config.headers {
+    if config.headers.is_enabled() {
         let req_origin = headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("origin"))
@@ -308,14 +308,14 @@ pub(super) fn run_header_pipeline(
             headers,
             request_origin: req_origin,
         });
-        if !config.cookies {
+        if !config.cookies.is_enabled() {
             hdr_findings.retain(|finding| finding.auditor != AuditorKind::Cookies);
         }
-        if !config.jwt {
+        if !config.jwt.is_enabled() {
             hdr_findings.retain(|finding| finding.auditor != AuditorKind::Jwt);
         }
         out.extend(hdr_findings);
-    } else if config.cookies {
+    } else if config.cookies.is_enabled() {
         let cookie_ctx = CookieAuditContext::from_url(Some(url));
         for (name, val) in headers {
             if name.eq_ignore_ascii_case("set-cookie") {

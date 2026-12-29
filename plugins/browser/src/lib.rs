@@ -47,8 +47,6 @@ pub use profile_set::{BucketSignature, ProfileEntry, ProfileSet};
 pub use runtime::BrowserSession;
 pub use session::{ContainerIdentity, OriginStorage, SaveSummary};
 
-pub(crate) const MS_PER_SECOND: u64 = 1_000;
-
 impl ProfileSet {
     /// Build a [`BrowserSession`] plugin instance for every provisioned profile.
     ///

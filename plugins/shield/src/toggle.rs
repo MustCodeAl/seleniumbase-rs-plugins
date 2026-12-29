@@ -1,7 +1,10 @@
 //! Semantic binary toggle shared across shield and Tor configuration types.
 
+use serde::{Deserialize, Serialize};
+
 /// Enables or disables a binary shield protection or runtime check.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
 #[non_exhaustive]
 pub enum Toggle {
     /// Turn the protection or check on.
@@ -16,6 +19,22 @@ impl Toggle {
     #[must_use]
     pub const fn is_enabled(self) -> bool {
         matches!(self, Self::Enabled)
+    }
+}
+
+impl From<bool> for Toggle {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+impl From<Toggle> for bool {
+    fn from(toggle: Toggle) -> Self {
+        toggle.is_enabled()
     }
 }
 
@@ -39,10 +58,6 @@ impl IntoToggle for Toggle {
 
 impl IntoToggle for bool {
     fn into_toggle(self) -> Toggle {
-        if self {
-            Toggle::Enabled
-        } else {
-            Toggle::Disabled
-        }
+        Toggle::from(self)
     }
 }

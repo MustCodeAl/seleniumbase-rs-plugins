@@ -32,6 +32,35 @@ pub enum ResourceKind {
     Other,
 }
 
+/// Whether a network request is a document navigation or a subresource load.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NavigationKind {
+    /// A subresource or non-navigation request (the default).
+    #[default]
+    Subresource,
+    /// A document navigation request.
+    Navigation,
+}
+
+impl NavigationKind {
+    /// Returns `true` when this request is [`Self::Navigation`].
+    #[must_use]
+    pub const fn is_navigation(self) -> bool {
+        matches!(self, Self::Navigation)
+    }
+}
+
+impl From<bool> for NavigationKind {
+    fn from(navigation: bool) -> Self {
+        if navigation {
+            Self::Navigation
+        } else {
+            Self::Subresource
+        }
+    }
+}
+
 /// A request, as a plugin sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -85,14 +114,10 @@ impl RequestView {
         self
     }
 
-    /// Marks the request as a navigation.
+    /// Sets whether the request is a document navigation.
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter mirrors the boolean `navigation` field"
-    )]
-    pub fn navigation(mut self, navigation: bool) -> Self {
-        self.navigation = navigation;
+    pub fn navigation(mut self, navigation: impl Into<NavigationKind>) -> Self {
+        self.navigation = navigation.into().is_navigation();
         self
     }
 
@@ -185,6 +210,35 @@ pub enum Outcome {
     },
 }
 
+/// Whether the host already cut a response body to a size limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BodyTruncation {
+    /// The complete response body was captured (the default).
+    #[default]
+    Complete,
+    /// The host truncated the response body before delivery.
+    Truncated,
+}
+
+impl BodyTruncation {
+    /// Returns `true` when the body is [`Self::Truncated`].
+    #[must_use]
+    pub const fn is_truncated(self) -> bool {
+        matches!(self, Self::Truncated)
+    }
+}
+
+impl From<bool> for BodyTruncation {
+    fn from(truncated: bool) -> Self {
+        if truncated {
+            Self::Truncated
+        } else {
+            Self::Complete
+        }
+    }
+}
+
 /// A response, as a plugin sees it.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -225,14 +279,10 @@ impl<'a> ResponseView<'a> {
         self
     }
 
-    /// Marks the body as already cut by the host.
+    /// Marks whether the body was already cut by the host.
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter mirrors the boolean `truncated` field"
-    )]
-    pub fn truncated(mut self, truncated: bool) -> Self {
-        self.truncated = truncated;
+    pub fn truncated(mut self, truncated: impl Into<BodyTruncation>) -> Self {
+        self.truncated = truncated.into().is_truncated();
         self
     }
 

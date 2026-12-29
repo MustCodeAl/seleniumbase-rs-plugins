@@ -5,7 +5,7 @@ pub(crate) mod model;
 
 pub use generator::DatasetBatchGenerator;
 #[cfg(feature = "plugin")]
-pub(crate) use generator::build_live_sample;
+pub(crate) use generator::{LiveSampleInput, build_live_sample};
 pub(crate) use model::SampleOrigin;
 pub use model::{
     DEFAULT_TYPING_SAMPLES, DatasetBatch, DatasetConfig, DatasetSample, MAX_LIVE_PAGES,

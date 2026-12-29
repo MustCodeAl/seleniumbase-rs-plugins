@@ -258,6 +258,11 @@ pub trait PageHandle: Send + Sync {
     /// The engine that runs the tab.
     fn engine(&self) -> Engine;
 
+    /// The browser family that runs the tab. Defaults to [`BrowserFamily::Chromium`].
+    fn family(&self) -> BrowserFamily {
+        BrowserFamily::Chromium
+    }
+
     /// Sends a Chrome DevTools Protocol command to this tab and returns its
     /// result. Browsers without the protocol return an error.
     async fn send(&self, method: &str, params: Value) -> Result<Value>;

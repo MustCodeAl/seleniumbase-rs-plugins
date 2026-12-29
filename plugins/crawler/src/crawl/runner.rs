@@ -205,9 +205,15 @@ impl Crawler {
 
         let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
         let page = browser.new_page(None).await?;
-        let walked = self
-            .walk(&*page, cx, &matcher, &mut crawl, &hash, &input, &starts)
-            .await;
+        let walk_ctx = WalkContext {
+            page: &*page,
+            cx,
+            matcher: &matcher,
+            hash: &hash,
+            input: &input,
+            starts: &starts,
+        };
+        let walked = self.walk(&walk_ctx, &mut crawl).await;
         // Close the tab unconditionally because this crawl owns it even if walking fails.
         if page.close().await.is_err() {
             // Best-effort tab cleanup; preserve walk/save outcomes.
@@ -290,45 +296,25 @@ impl Crawler {
 
     /// Takes the frontier address by address until it is empty or the page
     /// limit is reached.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal crawl loop splits frontier, matcher, and start URLs cleanly"
-    )]
-    async fn walk(
-        &self,
-        page: &dyn PageHandle,
-        cx: &TaskContext<'_>,
-        matcher: &Matcher,
-        crawl: &mut Crawl,
-        hash: &str,
-        input: &TaskInput,
-        starts: &[String],
-    ) -> Result<()> {
+    async fn walk(&self, walk: &WalkContext<'_, '_>, crawl: &mut Crawl) -> Result<()> {
         let config = &self.config;
         let base_delay = Duration::from_millis(config.delay_ms);
         let mut robots: HashMap<String, Robots> = HashMap::new();
         let mut navigations = 0_usize;
         let mut unsaved = 0_usize;
         if config.use_sitemaps && config.max_depth >= 1 {
-            self.seed_sitemaps(
-                page,
-                cx,
-                matcher,
-                crawl,
-                starts,
-                base_delay,
-                &mut navigations,
-            )
-            .await?;
+            self.seed_sitemaps(walk, crawl, base_delay, &mut navigations)
+                .await?;
         }
         let visit_opts = VisitOptions {
-            wait_for: input
+            wait_for: walk
+                .input
                 .wait_for
                 .as_deref()
                 .or(self.config.wait_for.as_deref()),
-            wait_ms: input.wait_ms.or(self.config.wait_ms),
-            scroll_y: input.scroll_y.or(self.config.scroll_y),
-            page_script: build_page_script(config, input),
+            wait_ms: walk.input.wait_ms.or(self.config.wait_ms),
+            scroll_y: walk.input.scroll_y.or(self.config.scroll_y),
+            page_script: build_page_script(config, walk.input),
         };
 
         while let Some(item) = crawl.next_item(config.max_pages) {
@@ -339,10 +325,10 @@ impl Crawler {
             if config.respect_robots {
                 let origin = parsed.origin();
                 if !robots.contains_key(&origin) {
-                    self.pause(cx, &mut navigations, delay).await;
+                    self.pause(walk.cx, &mut navigations, delay).await;
                     let robots_url = format!("{origin}/robots.txt");
                     self.set_current(Some(&robots_url));
-                    let rules = fetch_robots_page(page, &origin).await?;
+                    let rules = fetch_robots_page(walk.page, &origin).await?;
                     robots.insert(origin.clone(), rules);
                 }
                 let rules = &robots[&origin];
@@ -351,7 +337,7 @@ impl Crawler {
                 }
                 if !rules.allows(&parsed.path_and_query()) {
                     crawl.record_blocked(&item.url);
-                    cx.sink().record(&json!({
+                    walk.cx.sink().record(&json!({
                         "url": item.url,
                         "depth": item.depth,
                         "from": item.from,
@@ -360,11 +346,11 @@ impl Crawler {
                     continue;
                 }
             }
-            self.pause(cx, &mut navigations, delay).await;
+            self.pause(walk.cx, &mut navigations, delay).await;
 
             let index = crawl.begin_visit(&item.url);
             self.set_current(Some(&item.url));
-            let line = match visit_page(page, &item, &visit_opts).await? {
+            let line = match visit_page(walk.page, &item, &visit_opts).await? {
                 Visit::Failed { error, broken } => {
                     if broken {
                         const SYNTHETIC_NOT_FOUND_STATUS: u16 = 404;
@@ -385,15 +371,23 @@ impl Crawler {
                 Visit::Page(landed) => {
                     let final_norm = normalise(&landed.url).unwrap_or_else(|| item.url.clone());
                     let status = self.recorded_status(&final_norm);
-                    record_landed(crawl, matcher, &self.config, status, &item, index, *landed)
+                    record_landed(
+                        crawl,
+                        walk.matcher,
+                        &self.config,
+                        status,
+                        &item,
+                        index,
+                        *landed,
+                    )
                 }
             };
-            cx.sink().record(&line)?;
+            walk.cx.sink().record(&line)?;
 
             if config.state_file.is_some() {
                 unsaved += 1;
                 if crawl.should_save(unsaved, SAVE_EVERY) {
-                    self.save_async(crawl, hash).await?;
+                    self.save_async(crawl, walk.hash).await?;
                     unsaved = 0;
                 }
             }
@@ -401,34 +395,36 @@ impl Crawler {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal sitemap seeding helper forwards shared crawl state"
-    )]
     async fn seed_sitemaps(
         &self,
-        page: &dyn PageHandle,
-        cx: &TaskContext<'_>,
-        matcher: &Matcher,
+        walk: &WalkContext<'_, '_>,
         crawl: &mut Crawl,
-        starts: &[String],
         base_delay: Duration,
         navigations: &mut usize,
     ) -> Result<()> {
         let mut origins = BTreeSet::new();
-        for start in starts {
+        for start in walk.starts {
             if let Some(parsed) = WebUrl::parse(start) {
                 origins.insert(parsed.origin());
             }
         }
         for origin in origins {
-            self.pause(cx, navigations, base_delay).await;
+            self.pause(walk.cx, navigations, base_delay).await;
             let sitemap_url = format!("{origin}/sitemap.xml");
             self.set_current(Some(&sitemap_url));
-            for discovered in fetch_sitemap_page(page, &origin).await? {
-                crawl.enqueue_discovered(matcher, &self.config, &discovered, 1, &sitemap_url);
+            for discovered in fetch_sitemap_page(walk.page, &origin).await? {
+                crawl.enqueue_discovered(walk.matcher, &self.config, &discovered, 1, &sitemap_url);
             }
         }
         Ok(())
     }
+}
+
+struct WalkContext<'a, 'cx> {
+    page: &'a dyn PageHandle,
+    cx: &'a TaskContext<'cx>,
+    matcher: &'a Matcher,
+    hash: &'a str,
+    input: &'a TaskInput,
+    starts: &'a [String],
 }

@@ -17,12 +17,8 @@ use seleniumbase_rs_plugin_testing::{
 };
 use serde_json::{Value, json};
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn fetcher(config: Value) -> Fetcher {
-    Fetcher::configure(&config).expect("configure test fetcher")
+fn fetcher(config: &Value) -> Fetcher {
+    Fetcher::configure(config).expect("configure test fetcher")
 }
 
 fn set_with(fetcher: Fetcher) -> PluginSet {
@@ -31,12 +27,8 @@ fn set_with(fetcher: Fetcher) -> PluginSet {
         .expect("register test fetcher")
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn config_error(config: Value) -> String {
-    match Fetcher::configure(&config) {
+fn config_error(config: &Value) -> String {
+    match Fetcher::configure(config) {
         Err(ref err) => match err.config_message() {
             Some(message) => message.to_owned(),
             None => panic!("expected a configuration error, got {err:?}"),
@@ -57,7 +49,7 @@ fn no_options_means_the_defaults_and_no_interest() {
 #[test]
 fn a_misspelt_option_names_the_plugin_and_the_option() {
     assert_eq!(
-        config_error(json!({ "captrue": ["*"] })),
+        config_error(&json!({ "captrue": ["*"] })),
         "fetcher: unknown option `captrue`"
     );
 }
@@ -65,36 +57,36 @@ fn a_misspelt_option_names_the_plugin_and_the_option() {
 #[test]
 fn a_bad_glob_is_an_error_that_names_it() {
     assert_eq!(
-        config_error(json!({ "block": ["*.png", ""] })),
+        config_error(&json!({ "block": ["*.png", ""] })),
         "fetcher: bad glob `` in `block`"
     );
     assert_eq!(
-        config_error(json!({ "capture": ["a b"] })),
+        config_error(&json!({ "capture": ["a b"] })),
         "fetcher: bad glob `a b` in `capture`"
     );
-    assert!(config_error(json!({ "header_urls": ["x\ny"] })).contains("bad glob"));
+    assert!(config_error(&json!({ "header_urls": ["x\ny"] })).contains("bad glob"));
 }
 
 #[test]
 fn strip_takes_kinds_but_never_documents() {
-    assert!(config_error(json!({ "strip": ["document"] })).contains("cannot remove documents"));
-    assert!(config_error(json!({ "strip": ["pictures"] })).contains("unknown resource kind"));
+    assert!(config_error(&json!({ "strip": ["document"] })).contains("cannot remove documents"));
+    assert!(config_error(&json!({ "strip": ["pictures"] })).contains("unknown resource kind"));
     Fetcher::configure(&json!({ "strip": ["Image", " font ", "xhr"] })).unwrap();
 }
 
 #[test]
 fn headers_that_could_split_or_frame_a_request_are_refused() {
-    assert!(config_error(json!({ "headers": { "X-A": "1\r\nX-B: 2" } })).contains("line break"));
-    assert!(config_error(json!({ "headers": { "Host": "evil.test" } })).contains("cannot be set"));
-    assert!(config_error(json!({ "headers": { "bad name": "1" } })).contains("not a header name"));
-    assert!(config_error(json!({ "headers": { "": "1" } })).contains("not a header name"));
+    assert!(config_error(&json!({ "headers": { "X-A": "1\r\nX-B: 2" } })).contains("line break"));
+    assert!(config_error(&json!({ "headers": { "Host": "evil.test" } })).contains("cannot be set"));
+    assert!(config_error(&json!({ "headers": { "bad name": "1" } })).contains("not a header name"));
+    assert!(config_error(&json!({ "headers": { "": "1" } })).contains("not a header name"));
 }
 
 #[test]
 fn limits_are_bounded() {
-    assert!(config_error(json!({ "max_body_bytes": 70_000_000 })).contains("max_body_bytes"));
-    assert!(config_error(json!({ "max_captures": 100_001 })).contains("max_captures"));
-    assert!(config_error(json!({ "capture": ["*"], "max_captures": 0 })).contains("max_captures"));
+    assert!(config_error(&json!({ "max_body_bytes": 70_000_000 })).contains("max_body_bytes"));
+    assert!(config_error(&json!({ "max_captures": 100_001 })).contains("max_captures"));
+    assert!(config_error(&json!({ "capture": ["*"], "max_captures": 0 })).contains("max_captures"));
 }
 
 #[test]
@@ -135,7 +127,7 @@ fn it_registers_and_runs_on_chromium_over_cdp_only() {
 
 #[test]
 fn blocking_rules_come_first_and_cover_kinds_and_patterns() {
-    let set = set_with(fetcher(json!({
+    let set = set_with(fetcher(&json!({
         "strip": ["image", "font"],
         "block": ["*://ads.example.com/*"],
         "headers": { "Accept-Language": "de" },
@@ -160,7 +152,7 @@ fn blocking_rules_come_first_and_cover_kinds_and_patterns() {
 
 #[test]
 fn strip_and_block_fail_matching_requests_and_name_the_plugin() {
-    let set = set_with(fetcher(json!({
+    let set = set_with(fetcher(&json!({
         "strip": ["image"],
         "block": ["*://ads.example.com/*"],
     })));
@@ -178,11 +170,11 @@ fn strip_and_block_fail_matching_requests_and_name_the_plugin() {
 
 #[test]
 fn headers_go_to_every_request_or_only_to_the_patterns() {
-    let everywhere = set_with(fetcher(json!({ "headers": { "X-Test": "1" } })));
+    let everywhere = set_with(fetcher(&json!({ "headers": { "X-Test": "1" } })));
     let request = RequestView::new("https://a.test/x", "GET", ResourceKind::Fetch);
     assert_eq!(everywhere.extra_headers(&request)["X-Test"], "1");
 
-    let scoped = set_with(fetcher(json!({
+    let scoped = set_with(fetcher(&json!({
         "headers": { "X-Hint": "x" },
         "header_urls": ["https://api.a.test/*"],
     })));
@@ -207,12 +199,8 @@ fn respond(set: &PluginSet, url: &str, mime: &str, body: Option<&[u8]>) {
     feed(set, response);
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "test helper accepts owned json!(...) values ergonomically"
-)]
-fn shared(config: Value) -> (Arc<Fetcher>, PluginSet) {
-    let plugin = Arc::new(Fetcher::configure(&config).expect("configure test fetcher"));
+fn shared(config: &Value) -> (Arc<Fetcher>, PluginSet) {
+    let plugin = Arc::new(Fetcher::configure(config).expect("configure test fetcher"));
     let plugin_clone = Arc::clone(&plugin);
     let set = PluginSet::strict()
         .with_shared(plugin_clone)
@@ -222,7 +210,7 @@ fn shared(config: Value) -> (Arc<Fetcher>, PluginSet) {
 
 #[test]
 fn matching_responses_are_recorded_with_their_body_as_text() {
-    let (plugin, set) = shared(json!({ "capture": ["*/api/*"] }));
+    let (plugin, set) = shared(&json!({ "capture": ["*/api/*"] }));
     respond(
         &set,
         "https://a.test/api/items",
@@ -246,7 +234,7 @@ fn matching_responses_are_recorded_with_their_body_as_text() {
 
 #[test]
 fn a_binary_body_is_recorded_in_base64_and_take_empties_the_log() {
-    let (plugin, set) = shared(json!({ "capture": ["*"] }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"] }));
     respond(
         &set,
         "https://a.test/x.bin",
@@ -261,7 +249,7 @@ fn a_binary_body_is_recorded_in_base64_and_take_empties_the_log() {
 
 #[test]
 fn a_body_is_cut_to_max_body_bytes_and_says_so() {
-    let (plugin, set) = shared(json!({ "capture": ["*"], "max_body_bytes": 4 }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"], "max_body_bytes": 4 }));
     respond(
         &set,
         "https://a.test/big",
@@ -275,7 +263,7 @@ fn a_body_is_cut_to_max_body_bytes_and_says_so() {
 
 #[test]
 fn max_body_bytes_zero_records_no_body() {
-    let (plugin, set) = shared(json!({ "capture": ["*"], "max_body_bytes": 0 }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"], "max_body_bytes": 0 }));
     respond(&set, "https://a.test/x", "text/plain", Some(b"secret body"));
     let captured = plugin.captured();
     assert_eq!(captured[0].text, None);
@@ -284,7 +272,7 @@ fn max_body_bytes_zero_records_no_body() {
 
 #[test]
 fn the_log_never_holds_more_than_max_captures_and_drops_the_oldest() {
-    let (plugin, set) = shared(json!({ "capture": ["*"], "max_captures": 3 }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"], "max_captures": 3 }));
     for idx in 0..10 {
         respond(&set, &format!("https://a.test/{idx}"), "text/plain", None);
         assert!(plugin.captured_len() <= 3);
@@ -299,7 +287,7 @@ fn the_log_never_holds_more_than_max_captures_and_drops_the_oldest() {
 
 #[test]
 fn cookies_and_authorization_are_redacted_in_a_record() {
-    let (plugin, set) = shared(json!({ "capture": ["*"] }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"] }));
     let request = RequestView::new("https://a.test/me", "GET", ResourceKind::Fetch)
         .header("Cookie", "session=secret")
         .header("Authorization", "Bearer t0ken")
@@ -320,7 +308,7 @@ fn cookies_and_authorization_are_redacted_in_a_record() {
 
 #[test]
 fn a_failed_or_blocked_request_is_recorded_with_its_outcome() {
-    let (plugin, set) = shared(json!({ "capture": ["*"] }));
+    let (plugin, set) = shared(&json!({ "capture": ["*"] }));
     let request = RequestView::new("https://a.test/x", "GET", ResourceKind::Fetch);
     feed(
         &set,
@@ -338,7 +326,7 @@ fn a_failed_or_blocked_request_is_recorded_with_its_outcome() {
 
 #[test]
 fn without_the_bodies_capability_a_record_has_no_body() {
-    let plugin = Arc::new(fetcher(json!({ "capture": ["*"] })));
+    let plugin = Arc::new(fetcher(&json!({ "capture": ["*"] })));
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::NetObserve);
     let plugin_clone = Arc::clone(&plugin);
@@ -374,7 +362,7 @@ fn scripts(page: &RecordingPage) -> Vec<String> {
 #[test]
 fn a_job_fetches_in_the_page_and_returns_status_mime_and_text() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
-    let plugin = fetcher(json!({}));
+    let plugin = fetcher(&json!({}));
     let out = block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/data" }))).unwrap();
     assert_eq!(
         out,
@@ -404,7 +392,7 @@ fn a_job_fetches_in_the_page_and_returns_status_mime_and_text() {
 fn the_url_travels_as_a_json_literal_and_cannot_leave_its_string() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
     let url = "https://a.test/\"));alert(1);//?q=`${x}`</script>";
-    block_on(fetcher(json!({})).run_job(&page, &json!({ "url": url }))).unwrap();
+    block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": url }))).unwrap();
     let script = &scripts(&page)[0];
     let literal = serde_json::to_string(url).unwrap();
     assert!(script.contains(&literal), "{script}");
@@ -417,7 +405,7 @@ fn the_url_travels_as_a_json_literal_and_cannot_leave_its_string() {
 #[test]
 fn a_job_can_ask_for_less_than_max_body_bytes_never_more() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
-    let plugin = fetcher(json!({ "max_body_bytes": 1000 }));
+    let plugin = fetcher(&json!({ "max_body_bytes": 1000 }));
     block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/", "max_bytes": 10 }))).unwrap();
     block_on(plugin.run_job(
         &page,
@@ -432,7 +420,7 @@ fn a_job_can_ask_for_less_than_max_body_bytes_never_more() {
 #[test]
 fn a_job_with_a_bad_url_or_field_fails_before_the_page_is_touched() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
-    let plugin = fetcher(json!({}));
+    let plugin = fetcher(&json!({}));
     for job in [
         json!({ "url": "file:///etc/passwd" }),
         json!({ "url": "javascript:alert(1)" }),
@@ -450,7 +438,7 @@ fn a_job_with_a_bad_url_or_field_fails_before_the_page_is_touched() {
 #[test]
 fn an_odd_reply_from_the_page_is_an_error_not_a_panic() {
     let page = RecordingPage::new().evaluating("fetch(", json!("nonsense"));
-    let error = block_on(fetcher(json!({})).run_job(&page, &json!({ "url": "https://a.test/" })))
+    let error = block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": "https://a.test/" })))
         .unwrap_err();
     assert!(error.to_string().contains("unexpected reply"), "{error}");
 }
@@ -458,7 +446,7 @@ fn an_odd_reply_from_the_page_is_an_error_not_a_panic() {
 #[test]
 fn a_page_that_fails_to_evaluate_fails_the_job() {
     let page = RecordingPage::new().failing("evaluate");
-    let result = block_on(fetcher(json!({})).run_job(&page, &json!({ "url": "https://a.test/" })));
+    let result = block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": "https://a.test/" })));
     assert!(result.is_err());
 }
 
@@ -526,7 +514,7 @@ fn navigations(page: &RecordingPage) -> Vec<String> {
 
 #[test]
 fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -581,7 +569,7 @@ fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
 
 #[test]
 fn warm_up_false_fetches_from_wherever_the_tab_is() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -597,7 +585,7 @@ fn warm_up_false_fetches_from_wherever_the_tab_is() {
 
 #[test]
 fn the_task_input_is_checked_before_a_tab_is_opened() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let many: Vec<String> = (0..10_001).map(|n| format!("https://a.test/{n}")).collect();
     for input in [
         json!({}),
@@ -627,7 +615,7 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
     grants.insert(Capability::Task);
     grants.insert(Capability::PageEvaluate);
     let set = PluginSet::strict()
-        .with_grants(fetcher(json!({})), grants)
+        .with_grants(fetcher(&json!({})), grants)
         .unwrap();
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
@@ -650,7 +638,7 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
 
 #[test]
 fn the_task_pauses_between_fetches_by_the_clock() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let timer = Arc::new(ManualTimer::new());
@@ -669,7 +657,7 @@ fn the_task_pauses_between_fetches_by_the_clock() {
 
 #[test]
 fn it_offers_a_task_and_a_job_runner_by_name() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     assert_eq!(set.task_names(), ["fetcher"]);
     assert!(set.job_runner("fetcher").is_ok());
     assert!(set.job_runner("nothing").is_err());
@@ -677,7 +665,7 @@ fn it_offers_a_task_and_a_job_runner_by_name() {
 
 #[test]
 fn a_future_that_is_not_polled_does_nothing() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -690,7 +678,7 @@ fn a_future_that_is_not_polled_does_nothing() {
 
 #[test]
 fn job_runner_fetches_with_navigate_mode_and_renders_dom() {
-    let set = set_with(fetcher(json!({})));
+    let set = set_with(fetcher(&json!({})));
     let runner = set.job_runner("fetcher").unwrap();
     let page = RecordingPage::new().evaluating(
         "document.documentElement.outerHTML",

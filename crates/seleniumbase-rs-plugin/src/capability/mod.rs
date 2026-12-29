@@ -83,6 +83,22 @@ pub enum Risk {
     Critical,
 }
 
+/// Execution runtime of a plugin for capability enforcement checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RuntimeKind {
+    /// Native Rust plugin running in the host process.
+    Native,
+    /// Sandboxed WebAssembly plugin module.
+    Wasm,
+}
+
+impl From<bool> for RuntimeKind {
+    fn from(wasm: bool) -> Self {
+        if wasm { Self::Wasm } else { Self::Native }
+    }
+}
+
 /// Whether the host stops a plugin that goes beyond a capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -219,17 +235,15 @@ impl Capability {
             )
     }
 
-    /// Whether the host enforces it for a plugin of this kind. Host I/O is
-    /// enforced only for WASM; for native Rust it is declared.
+    /// Whether the host enforces it for a plugin of this runtime kind. Host I/O is
+    /// enforced only for [`RuntimeKind::Wasm`]; for [`RuntimeKind::Native`] Rust
+    /// plugins it is declared only.
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "public predicate distinguishes native vs WASM enforcement"
-    )]
-    pub fn enforcement(&self, wasm: bool) -> Enforcement {
+    pub fn enforcement(&self, runtime: impl Into<RuntimeKind>) -> Enforcement {
+        let runtime = runtime.into();
         match self {
             Self::HostNet(_) | Self::HostFsRead(_) | Self::HostFsWrite(_) | Self::HostProcess
-                if !wasm =>
+                if runtime == RuntimeKind::Native =>
             {
                 Enforcement::DeclaredOnly
             }

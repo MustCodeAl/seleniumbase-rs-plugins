@@ -2,13 +2,14 @@
 
 mod raw;
 
+use std::fmt;
 #[cfg(feature = "tor")]
 use std::net::SocketAddr;
 
 use seleniumbase_rs_plugin::PluginError;
 use serde::Deserialize;
 
-use crate::toggle::IntoToggle;
+use crate::toggle::{IntoToggle, Toggle};
 #[cfg(feature = "tor")]
 use crate::tor::{ControlAuth, Isolation, TorConfig};
 
@@ -52,36 +53,32 @@ pub enum WebRtcMode {
 ///
 /// An option that is not listed here is an error, so a typo does not turn a
 /// protection off without a word.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "raw::RawShieldConfig")]
 #[non_exhaustive]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "public shield configuration exposes independent boolean policy toggles"
-)]
 pub struct ShieldConfig {
     /// How much background traffic to cut off. Default `basic`.
     pub level: Level,
     /// What to do about WebRTC. Default `relay-only`.
     pub webrtc: WebRtcMode,
-    /// Block third-party cookies. Default `true`. `false` leaves the browser's
-    /// own setting; it never allows them.
-    pub block_third_party_cookies: bool,
-    /// Refuse to run with a persistent profile. Default `true`: a launch that
+    /// Block third-party cookies. Default [`Toggle::Enabled`] (`true` in config).
+    /// [`Toggle::Disabled`] leaves the browser's own setting; it never allows them.
+    pub block_third_party_cookies: Toggle,
+    /// Refuse to run with a persistent profile. Default [`Toggle::Enabled`]: a launch that
     /// sets one fails with a message instead of keeping state on disk.
-    pub ephemeral_profile: bool,
+    pub ephemeral_profile: Toggle,
     /// Delete the profile folders of dead browsers that earlier runs left in
-    /// the temporary folder. Default `false`.
-    pub sweep_stale_profiles: bool,
+    /// the temporary folder. Default [`Toggle::Disabled`].
+    pub sweep_stale_profiles: Toggle,
     /// Clear cookies and origin storage of every origin a test visited when
-    /// the test ends. Default `false`.
-    pub clear_between_tests: bool,
+    /// the test ends. Default [`Toggle::Disabled`].
+    pub clear_between_tests: Toggle,
     /// Host names whose requests pages may not make, with their subdomains,
     /// such as `tracker.example.com`. Host names only: no scheme, port, path or `*`.
     pub extra_block_hosts: Vec<String>,
-    /// Leave Safe Browsing on. Default `true`. Only `false` makes shield turn
-    /// it off.
-    pub safe_browsing: bool,
+    /// Leave Safe Browsing on. Default [`Toggle::Enabled`]. Only [`Toggle::Disabled`]
+    /// makes shield turn it off.
+    pub safe_browsing: Toggle,
     /// Optional Tor SOCKS5 routing and per-context circuit isolation through a
     /// local Tor daemon (`feature = "tor"`). Accepts `true`, `false`, a
     /// [`TorConfig`] object, or flat `tor_*` CLI options. Default `None`.
@@ -89,17 +86,34 @@ pub struct ShieldConfig {
     pub tor: Option<TorConfig>,
 }
 
+impl fmt::Debug for ShieldConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut dbg = f.debug_struct("ShieldConfig");
+        dbg.field("level", &self.level)
+            .field("webrtc", &self.webrtc)
+            .field("block_third_party_cookies", &self.block_third_party_cookies)
+            .field("ephemeral_profile", &self.ephemeral_profile)
+            .field("sweep_stale_profiles", &self.sweep_stale_profiles)
+            .field("clear_between_tests", &self.clear_between_tests)
+            .field("extra_block_hosts", &self.extra_block_hosts)
+            .field("safe_browsing", &self.safe_browsing);
+        #[cfg(feature = "tor")]
+        dbg.field("tor", &self.tor);
+        dbg.finish()
+    }
+}
+
 impl Default for ShieldConfig {
     fn default() -> Self {
         Self {
             level: Level::default(),
             webrtc: WebRtcMode::default(),
-            block_third_party_cookies: true,
-            ephemeral_profile: true,
-            sweep_stale_profiles: false,
-            clear_between_tests: false,
+            block_third_party_cookies: Toggle::Enabled,
+            ephemeral_profile: Toggle::Enabled,
+            sweep_stale_profiles: Toggle::Disabled,
+            clear_between_tests: Toggle::Disabled,
             extra_block_hosts: Vec::new(),
-            safe_browsing: true,
+            safe_browsing: Toggle::Enabled,
             #[cfg(feature = "tor")]
             tor: None,
         }
@@ -130,35 +144,35 @@ impl ShieldConfig {
     /// Sets [`block_third_party_cookies`](Self::block_third_party_cookies).
     #[must_use]
     pub fn block_third_party_cookies(mut self, block: impl IntoToggle) -> Self {
-        self.block_third_party_cookies = block.into_toggle().is_enabled();
+        self.block_third_party_cookies = block.into_toggle();
         self
     }
 
     /// Sets [`ephemeral_profile`](Self::ephemeral_profile).
     #[must_use]
     pub fn ephemeral_profile(mut self, ephemeral: impl IntoToggle) -> Self {
-        self.ephemeral_profile = ephemeral.into_toggle().is_enabled();
+        self.ephemeral_profile = ephemeral.into_toggle();
         self
     }
 
     /// Sets [`sweep_stale_profiles`](Self::sweep_stale_profiles).
     #[must_use]
     pub fn sweep_stale_profiles(mut self, sweep: impl IntoToggle) -> Self {
-        self.sweep_stale_profiles = sweep.into_toggle().is_enabled();
+        self.sweep_stale_profiles = sweep.into_toggle();
         self
     }
 
     /// Sets [`clear_between_tests`](Self::clear_between_tests).
     #[must_use]
     pub fn clear_between_tests(mut self, clear: impl IntoToggle) -> Self {
-        self.clear_between_tests = clear.into_toggle().is_enabled();
+        self.clear_between_tests = clear.into_toggle();
         self
     }
 
     /// Sets [`safe_browsing`](Self::safe_browsing).
     #[must_use]
     pub fn safe_browsing(mut self, on: impl IntoToggle) -> Self {
-        self.safe_browsing = on.into_toggle().is_enabled();
+        self.safe_browsing = on.into_toggle();
         self
     }
 

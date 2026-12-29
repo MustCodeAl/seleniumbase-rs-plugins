@@ -25,6 +25,6 @@ mod views;
 
 pub use filter::{NetRule, NetworkInterest, RequestFilter, RuleAction, glob_match};
 pub use views::{
-    FulfilledResponse, Outcome, ProtocolEvent, REDACTED, RequestDecision, RequestView,
-    ResourceKind, ResponseView,
+    BodyTruncation, FulfilledResponse, NavigationKind, Outcome, ProtocolEvent, REDACTED,
+    RequestDecision, RequestView, ResourceKind, ResponseView,
 };

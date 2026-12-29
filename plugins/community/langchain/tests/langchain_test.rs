@@ -9,8 +9,8 @@ use seleniumbase_rs_plugin::{
 };
 use seleniumbase_rs_plugin_extractor::html::PageMetadata;
 use seleniumbase_rs_plugin_langchain::{
-    Document, DocumentMetadata, LangChainConfig, LangChainPlugin, SeleniumBaseLoader,
-    SeleniumBaseTool, ToolAction, ToolInput, ToolOutput,
+    Document, DocumentMetadata, ImageHandling, LangChainConfig, LangChainPlugin, LinkHandling,
+    MetadataExtraction, SeleniumBaseLoader, SeleniumBaseTool, ToolAction, ToolInput, ToolOutput,
 };
 use seleniumbase_rs_plugin_testing::{Call, ManualTimer, RecordingBrowser, RecordingPage, VecSink};
 use serde_json::{Value, json};
@@ -173,16 +173,19 @@ fn test_loader_options() {
         </html>
     "#;
 
-    let loader_no_links = SeleniumBaseLoader::new().strip_links(true);
+    let loader_no_links = SeleniumBaseLoader::new()
+        .strip_links(LinkHandling::Strip)
+        .strip_images(ImageHandling::Strip);
     let doc = loader_no_links.load_html(html, "https://example.com");
     assert!(doc.page_content.contains("Example"));
     assert!(!doc.page_content.contains("[Example](https://example.com)"));
+    assert!(!doc.page_content.contains("test.png"));
 
     let loader_capped = SeleniumBaseLoader::new().max_characters(Some(10));
     let doc_capped = loader_capped.load_html(html, "https://example.com");
     assert!(doc_capped.page_content.len() <= 10);
 
-    let loader_no_meta = SeleniumBaseLoader::new().extract_metadata(false);
+    let loader_no_meta = SeleniumBaseLoader::new().extract_metadata(MetadataExtraction::Skip);
     let doc_no_meta = loader_no_meta.load_html(html, "https://example.com");
     assert_eq!(doc_no_meta.metadata.title, None);
     assert_eq!(doc_no_meta.metadata.url, "https://example.com");

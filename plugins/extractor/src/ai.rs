@@ -22,6 +22,28 @@ pub struct AiExtractionPrompt {
     pub json_schema: Value,
 }
 
+/// Expected top-level JSON shape requested from the model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum OutputShape {
+    /// Request a single JSON object matching the schema.
+    #[default]
+    Object,
+    /// Request a JSON array of record objects matching the schema.
+    Array,
+}
+
+impl From<bool> for OutputShape {
+    fn from(expect_array: bool) -> Self {
+        if expect_array {
+            Self::Array
+        } else {
+            Self::Object
+        }
+    }
+}
+
 /// Builder for [`AiExtractionPrompt`].
 #[derive(Clone, Debug, Default)]
 pub struct AiPromptBuilder {
@@ -29,7 +51,7 @@ pub struct AiPromptBuilder {
     content: String,
     instructions: Option<String>,
     max_content_chars: Option<usize>,
-    expect_array: bool,
+    output_shape: OutputShape,
 }
 
 impl AiPromptBuilder {
@@ -43,7 +65,7 @@ impl AiPromptBuilder {
     #[must_use]
     pub fn schema(mut self, schema: &Schema) -> Self {
         self.json_schema = Some(schema.json_schema());
-        self.expect_array = true;
+        self.output_shape = OutputShape::Array;
         self
     }
 
@@ -75,14 +97,12 @@ impl AiPromptBuilder {
         self
     }
 
-    /// Requests a JSON array of records rather than a single JSON object.
+    /// Configures whether the prompt requests a JSON array of records or a single JSON object.
+    ///
+    /// Accepts [`OutputShape`] or a `bool` (`true` maps to [`OutputShape::Array`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "existing public builder setter accepts a bool flag"
-    )]
-    pub const fn expect_array(mut self, expect_array: bool) -> Self {
-        self.expect_array = expect_array;
+    pub fn expect_array(mut self, shape: impl Into<OutputShape>) -> Self {
+        self.output_shape = shape.into();
         self
     }
 
@@ -109,10 +129,9 @@ impl AiPromptBuilder {
             _ => trimmed.to_owned(),
         };
 
-        let shape = if self.expect_array {
-            "a JSON array of objects"
-        } else {
-            "a single JSON object"
+        let shape = match self.output_shape {
+            OutputShape::Array => "a JSON array of objects",
+            OutputShape::Object => "a single JSON object",
         };
 
         let system = format!(

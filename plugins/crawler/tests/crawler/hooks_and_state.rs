@@ -3,8 +3,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use seleniumbase_rs_plugin::{
-    Capability, CapabilitySet, Configurable, Navigation, PluginError, PluginSet, ProtocolEvent,
-    RequestView, ResourceKind, ResponseView, TestVerdict,
+    Capability, CapabilitySet, Configurable, Navigation, NavigationKind, PluginError, PluginSet,
+    ProtocolEvent, RequestView, ResourceKind, ResponseView, TestVerdict,
 };
 use seleniumbase_rs_plugin_crawler::Crawler;
 use seleniumbase_rs_plugin_testing::{RecordingPage, block_on, drive_response};
@@ -14,7 +14,7 @@ use crate::harness::{Harness, Scratch, Site, SitePage, config, finish, shop, url
 
 fn polite(site: Site) -> Harness {
     Harness::new(
-        config(&["https://a.test/"], json!({ "respect_robots": true })),
+        &config(&["https://a.test/"], &json!({ "respect_robots": true })),
         site,
     )
 }
@@ -68,7 +68,7 @@ fn a_missing_robots_txt_allows_everything_and_an_unreachable_one_closes_the_site
 #[test]
 fn robots_txt_can_be_turned_off() {
     let site = shop().robots("https://a.test", 200, "User-agent: *\nDisallow: /\n");
-    let harness = Harness::new(config(&["https://a.test/"], json!({})), site);
+    let harness = Harness::new(&config(&["https://a.test/"], &json!({})), site);
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 8);
     assert!(
@@ -110,9 +110,9 @@ fn a_crawl_delay_in_robots_txt_makes_the_pause_longer() {
 #[test]
 fn the_pause_between_navigations_comes_from_the_clock_and_the_first_has_none() {
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "delay_ms": 500, "max_depth": 0 }),
+            &json!({ "delay_ms": 500, "max_depth": 0 }),
         ),
         shop(),
     );
@@ -148,9 +148,9 @@ fn flaky() -> Site {
 fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_the_browser_reports()
 {
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "delay_ms": 500, "expect": { "no_console_errors": true } }),
+            &json!({ "delay_ms": 500, "expect": { "no_console_errors": true } }),
         ),
         flaky(),
     );
@@ -214,8 +214,8 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
     for event in &events {
         assert!(block_on(harness.set.on_protocol_event(&harness.browser, event)).is_empty());
     }
-    let request =
-        RequestView::new("https://a.test/flaky", "GET", ResourceKind::Document).navigation(true);
+    let request = RequestView::new("https://a.test/flaky", "GET", ResourceKind::Document)
+        .navigation(NavigationKind::Navigation);
     assert!(drive_response(&harness.set, ResponseView::new(&request, 503, "text/html")).is_empty());
 
     harness.timer.advance(Duration::from_millis(500));
@@ -252,7 +252,7 @@ fn while_a_crawl_runs_it_cancels_navigation_outside_the_scope_and_records_what_t
 #[test]
 fn console_errors_outside_a_crawl_are_ignored() {
     let harness = Harness::new(
-        config(&["https://a.test/about"], json!({ "max_depth": 0 })),
+        &config(&["https://a.test/about"], &json!({ "max_depth": 0 })),
         shop(),
     );
     let event = ProtocolEvent::new(
@@ -267,7 +267,7 @@ fn console_errors_outside_a_crawl_are_ignored() {
 #[test]
 fn console_errors_are_only_recorded_unless_the_test_asks_to_fail_on_them() {
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "delay_ms": 500 })),
+        &config(&["https://a.test/"], &json!({ "delay_ms": 500 })),
         flaky(),
     );
     let input = json!({});
@@ -292,7 +292,7 @@ fn console_errors_are_only_recorded_unless_the_test_asks_to_fail_on_them() {
 
 #[test]
 fn a_failed_crawl_fails_the_next_test_once_with_the_summary() {
-    let harness = Harness::new(config(&["https://a.test/"], json!({})), shop());
+    let harness = Harness::new(&config(&["https://a.test/"], &json!({})), shop());
     assert_eq!(harness.test_end(), TestVerdict::Keep, "no crawl yet");
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(
@@ -303,7 +303,8 @@ fn a_failed_crawl_fails_the_next_test_once_with_the_summary() {
 
     let crawler_report = block_on(async {
         // Reaching the plugin itself needs the type: build one and crawl again.
-        let crawler = Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap();
+        let crawler =
+            Crawler::configure(&config(&["https://a.test/"], &json!({}))).expect("configure");
         assert!(crawler.report().is_none());
         crawler
     });
@@ -313,7 +314,7 @@ fn a_failed_crawl_fails_the_next_test_once_with_the_summary() {
 #[test]
 fn a_crawl_that_found_nothing_wrong_keeps_the_test_as_it_is() {
     let harness = Harness::new(
-        config(&["https://a.test/about"], json!({ "max_depth": 0 })),
+        &config(&["https://a.test/about"], &json!({ "max_depth": 0 })),
         shop(),
     );
     let summary = harness.go(&json!({})).unwrap();
@@ -325,7 +326,8 @@ fn a_crawl_that_found_nothing_wrong_keeps_the_test_as_it_is() {
 #[test]
 fn a_shared_crawler_keeps_its_report() {
     let crawler = Arc::new(
-        Crawler::configure(&config(&["https://a.test/"], json!({ "max_depth": 1 }))).unwrap(),
+        Crawler::configure(&config(&["https://a.test/"], &json!({ "max_depth": 1 })))
+            .expect("configure shared crawler"),
     );
     assert!(crawler.report().is_none());
     let crawler_clone = Arc::clone(&crawler);
@@ -343,9 +345,9 @@ fn a_shared_crawler_keeps_its_report() {
 #[test]
 fn must_reach_addresses_that_were_not_loaded_fail_the_report() {
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({
+            &json!({
                 "max_depth": 1,
                 "expect": { "must_reach": [
                     "https://a.test/products/deep",
@@ -378,8 +380,11 @@ fn the_crawl_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::Task);
     grants.insert(Capability::PageEvaluate);
-    let crawler = Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap();
-    let set = PluginSet::strict().with_grants(crawler, grants).unwrap();
+    let crawler =
+        Crawler::configure(&config(&["https://a.test/"], &json!({}))).expect("configure crawler");
+    let set = PluginSet::strict()
+        .with_grants(crawler, grants)
+        .expect("register crawler with grants");
     let harness = Harness::with_set(set, shop());
     let error = harness.go(&json!({})).unwrap_err();
     assert!(
@@ -402,7 +407,9 @@ fn the_crawl_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
 fn after_a_failed_run_the_next_one_can_start() {
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::Task);
-    let crawler = Arc::new(Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap());
+    let crawler = Arc::new(
+        Crawler::configure(&config(&["https://a.test/"], &json!({}))).expect("configure crawler"),
+    );
     let crawler_clone = Arc::clone(&crawler);
     let set = PluginSet::strict()
         .with_grants_shared(crawler_clone, grants)
@@ -417,15 +424,15 @@ fn after_a_failed_run_the_next_one_can_start() {
 fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
     let scratch = Scratch::new("resume");
     let state = scratch.file("crawl.json");
-    let options = |extra: Value| {
+    let options = |extra: &Value| {
         let mut base = json!({ "state_file": state });
-        for (key, value) in extra.as_object().unwrap() {
+        for (key, value) in extra.as_object().expect("options object") {
             base[key] = value.clone();
         }
-        config(&["https://a.test/"], base)
+        config(&["https://a.test/"], &base)
     };
 
-    let first = Harness::new(options(json!({ "max_pages": 3 })), shop());
+    let first = Harness::new(&options(&json!({ "max_pages": 3 })), shop());
     let summary = first.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 3);
     assert_eq!(summary["truncated"], true);
@@ -445,7 +452,7 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
     assert_eq!(saved["config_hash"].as_str().unwrap().len(), 16);
     assert!(saved["edges"].as_array().unwrap().len() >= 3);
 
-    let second = Harness::new(options(json!({ "max_pages": 100 })), shop());
+    let second = Harness::new(&options(&json!({ "max_pages": 100 })), shop());
     let summary = second.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], true);
     assert_eq!(
@@ -466,7 +473,7 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
         "{summary}"
     );
 
-    let third = Harness::new(options(json!({ "max_pages": 100 })), shop());
+    let third = Harness::new(&options(&json!({ "max_pages": 100 })), shop());
     let summary = third.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], true);
     assert!(
@@ -482,20 +489,20 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
 fn a_state_file_of_other_options_is_ignored_and_overwritten() {
     let scratch = Scratch::new("mismatch");
     let state = scratch.file("crawl.json");
-    let options = |extra: Value| {
+    let options = |extra: &Value| {
         let mut base = json!({ "state_file": state });
-        for (key, value) in extra.as_object().unwrap() {
+        for (key, value) in extra.as_object().expect("options object") {
             base[key] = value.clone();
         }
-        config(&["https://a.test/"], base)
+        config(&["https://a.test/"], &base)
     };
-    Harness::new(options(json!({})), shop())
+    Harness::new(&options(&json!({})), shop())
         .go(&json!({}))
-        .unwrap();
-    let before = std::fs::read_to_string(&state).unwrap();
+        .expect("run initial crawl");
+    let before = std::fs::read_to_string(&state).expect("read saved state");
 
     // `exclude` decides which pages are crawled, so the hash differs.
-    let harness = Harness::new(options(json!({ "exclude": ["/private*"] })), shop());
+    let harness = Harness::new(&options(&json!({ "exclude": ["/private*"] })), shop());
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], false);
     assert_eq!(
@@ -506,7 +513,7 @@ fn a_state_file_of_other_options_is_ignored_and_overwritten() {
     assert_eq!(summary["pages"], 7);
     assert_ne!(std::fs::read_to_string(&state).unwrap(), before);
 
-    let again = Harness::new(options(json!({ "exclude": ["/private*"] })), shop());
+    let again = Harness::new(&options(&json!({ "exclude": ["/private*"] })), shop());
     let summary = again.go(&json!({ "resume": false })).unwrap();
     assert_eq!(summary["resumed"], false);
     assert!(summary.get("state_ignored").is_none());
@@ -518,7 +525,7 @@ fn a_state_file_that_cannot_be_written_stops_the_crawl_before_it_starts() {
     let scratch = Scratch::new("unwritable");
     let state = scratch.file("no-such-folder/crawl.json");
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "state_file": state })),
+        &config(&["https://a.test/"], &json!({ "state_file": state })),
         shop(),
     );
     let error = harness.go(&json!({})).unwrap_err().to_string();
@@ -528,7 +535,7 @@ fn a_state_file_that_cannot_be_written_stops_the_crawl_before_it_starts() {
     let corrupt = scratch.file("corrupt.json");
     std::fs::write(&corrupt, "{ not json").unwrap();
     let harness = Harness::new(
-        config(&["https://a.test/"], json!({ "state_file": corrupt })),
+        &config(&["https://a.test/"], &json!({ "state_file": corrupt })),
         shop(),
     );
     let error = harness.go(&json!({})).unwrap_err().to_string();
@@ -539,9 +546,9 @@ fn a_state_file_that_cannot_be_written_stops_the_crawl_before_it_starts() {
 #[test]
 fn finish_helper_runs_a_paused_crawl_to_the_end() {
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({ "delay_ms": 1000, "max_depth": 1 }),
+            &json!({ "delay_ms": 1000, "max_depth": 1 }),
         ),
         shop(),
     );
@@ -566,9 +573,9 @@ fn a_crawl_can_extract_structured_fields_and_markdown_per_page() {
         )
         .page("https://a.test/item-1", 200, "Item One", &[]);
     let harness = Harness::new(
-        config(
+        &config(
             &["https://a.test/"],
-            json!({
+            &json!({
                 "extract": { "title": "h1" },
                 "markdown": true,
             }),

@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use seleniumbase_rs_plugin::{
-    ContextHandle, ContextId, ContextSettings, Engine, PageHandle, PageId, Result, async_trait,
+    BrowserFamily, ContextHandle, ContextId, ContextSettings, Engine, PageHandle, PageId, Result,
+    async_trait,
 };
 use serde_json::Value;
 
@@ -159,6 +160,10 @@ pub(crate) struct CountedPage {
 impl PageHandle for CountedPage {
     fn engine(&self) -> Engine {
         self.page.engine()
+    }
+
+    fn family(&self) -> BrowserFamily {
+        PageHandle::family(&self.page)
     }
 
     fn id(&self) -> PageId {

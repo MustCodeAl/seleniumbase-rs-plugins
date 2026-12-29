@@ -9,6 +9,9 @@ use crate::types::{AuditorKind, Finding, OwaspCategory, Severity, redact_secret}
 use super::catalog::parse_cwe_number;
 use super::types::PtkEngine;
 
+/// Default confidence percentage assigned to deterministic passive findings.
+const FULL_CONFIDENCE: u8 = 100;
+
 /// A single finding formatted in the OWASP PTK passive report schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -101,34 +104,7 @@ impl PtkFinding {
     /// Converts an internal [`Finding`] into a [`PtkFinding`].
     #[must_use]
     pub fn from_finding(finding: &Finding) -> Self {
-        const FULL_CONFIDENCE: u8 = 100;
-
-        let engine = match finding.auditor {
-            AuditorKind::Headers
-            | AuditorKind::Cookies
-            | AuditorKind::Jwt
-            | AuditorKind::Exposure => PtkEngine::DastPassive,
-            AuditorKind::Dom => PtkEngine::IastPassive,
-            AuditorKind::Sca => PtkEngine::Sca,
-            AuditorKind::Ptk => PtkEngine::Passive,
-        };
-        Self {
-            id: finding.rule_id.clone(),
-            engine,
-            name: finding.title.clone(),
-            severity: finding.severity,
-            effective_severity: finding.severity,
-            owasp: Some(finding.category.code().to_owned()),
-            cwe: finding.cwe_code(),
-            wstg: finding.wstg.clone(),
-            url: finding.location.clone(),
-            evidence: finding.evidence.clone(),
-            description: (!finding.description.is_empty()).then(|| finding.description.clone()),
-            remediation: (!finding.remediation.is_empty()).then(|| finding.remediation.clone()),
-            module_id: Some(format!("sbrs-owasp-{}", finding.auditor.as_str())),
-            rule_id: Some(finding.rule_id.clone()),
-            confidence: Some(FULL_CONFIDENCE),
-        }
+        Self::from(finding.clone())
     }
 
     /// Converts this PTK finding into an internal [`Finding`].
@@ -176,6 +152,49 @@ impl PtkFinding {
             out = out.remediation(remediation);
         }
         out
+    }
+}
+
+fn engine_for(auditor: AuditorKind) -> PtkEngine {
+    match auditor {
+        AuditorKind::Headers | AuditorKind::Cookies | AuditorKind::Jwt | AuditorKind::Exposure => {
+            PtkEngine::DastPassive
+        }
+        AuditorKind::Dom => PtkEngine::IastPassive,
+        AuditorKind::Sca => PtkEngine::Sca,
+        AuditorKind::Ptk => PtkEngine::Passive,
+    }
+}
+
+impl From<Finding> for PtkFinding {
+    fn from(finding: Finding) -> Self {
+        let engine = engine_for(finding.auditor);
+        let owasp = Some(finding.category.code().to_owned());
+        let cwe = finding.cwe_code();
+        let module_id = Some(format!("sbrs-owasp-{}", finding.auditor.as_str()));
+        Self {
+            id: finding.rule_id.clone(),
+            engine,
+            name: finding.title,
+            severity: finding.severity,
+            effective_severity: finding.severity,
+            owasp,
+            cwe,
+            wstg: finding.wstg,
+            url: finding.location,
+            evidence: finding.evidence,
+            description: (!finding.description.is_empty()).then_some(finding.description),
+            remediation: (!finding.remediation.is_empty()).then_some(finding.remediation),
+            module_id,
+            rule_id: Some(finding.rule_id),
+            confidence: Some(FULL_CONFIDENCE),
+        }
+    }
+}
+
+impl From<&Finding> for PtkFinding {
+    fn from(finding: &Finding) -> Self {
+        Self::from_finding(finding)
     }
 }
 

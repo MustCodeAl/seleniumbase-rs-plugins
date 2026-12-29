@@ -48,6 +48,7 @@
 pub mod ai;
 mod config;
 pub mod error;
+mod extraction;
 pub mod html;
 mod plugin;
 mod request;
@@ -58,10 +59,10 @@ use seleniumbase_rs_plugin::{PageHandle, PluginError, Result};
 use serde_json::{Map, Value, json};
 
 pub use config::ExtractorConfig;
-pub use request::{MAX_DELAY_MS, MAX_JOBS, Request};
+pub use extraction::{Extraction, MAX_PROBLEMS, Problem, extract_values};
+pub use request::{MAX_DELAY_MS, MAX_JOBS, PageToggle, Request};
 pub use schema::{
-    DetailedField, Extraction, Field, FieldSpec, FieldType, MAX_NAME_LEN, MAX_PROBLEMS,
-    MAX_SELECTOR_LEN, Problem, Schema, Source, extract_values,
+    DetailedField, Field, FieldSpec, FieldType, MAX_NAME_LEN, MAX_SELECTOR_LEN, Schema, Source,
 };
 
 use request::Plan;
@@ -257,7 +258,7 @@ impl Extractor {
                 out.insert(key.to_owned(), value.clone());
             }
         }
-        if request.markdown
+        if request.markdown.is_enabled()
             && let Some(md_text) = extract_page_markdown(page).await
         {
             out.insert("markdown".to_owned(), json!(md_text));
@@ -311,7 +312,7 @@ async fn prepare_extraction_page(page: &dyn PageHandle, request: &Request) -> Re
         let delay_script = format!("(new Promise(r => setTimeout(r, {wait_ms})))");
         page.evaluate(&delay_script).await?;
     }
-    if request.scroll_y {
+    if request.scroll_y.is_enabled() {
         let scroll_script = "(async () => {
             window.scrollTo(0, document.body.scrollHeight);
             await new Promise(r => setTimeout(r, 200));

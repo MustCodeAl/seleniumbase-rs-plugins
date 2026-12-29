@@ -2,7 +2,7 @@
 
 use crate::error::Result;
 use crate::event::reconstruct_field_texts;
-use crate::features::{SessionSummary, TrajectoryFeatures};
+use crate::features::{SampleLabel, SessionSummary, TrajectoryFeatures};
 use crate::persona::{PersonaKind, PersonaProfile};
 use crate::scenario::{ScenarioKind, ScenarioOutput, simulate_linear_baseline, simulate_scenario};
 
@@ -149,7 +149,7 @@ fn build_sample(
     let features = TrajectoryFeatures::extract(
         &output.events,
         &output.stroke_target_widths,
-        is_human,
+        SampleLabel::from(is_human),
         persona,
         scenario,
         seed,
@@ -183,31 +183,31 @@ fn build_sample(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal live-sample constructor mirrors DatasetSample fields directly"
-)]
-pub(crate) fn build_live_sample(
-    sample_id: String,
-    profile: PersonaProfile,
-    scenario: ScenarioKind,
-    seed: u64,
-    output: ScenarioOutput,
-    page_url: Option<String>,
-    action_path: Vec<String>,
-    target_selectors: Vec<String>,
-) -> DatasetSample {
+#[cfg(feature = "plugin")]
+pub(crate) struct LiveSampleInput {
+    pub(crate) sample_id: String,
+    pub(crate) profile: PersonaProfile,
+    pub(crate) scenario: ScenarioKind,
+    pub(crate) seed: u64,
+    pub(crate) output: ScenarioOutput,
+    pub(crate) page_url: Option<String>,
+    pub(crate) action_path: Vec<String>,
+    pub(crate) target_selectors: Vec<String>,
+}
+
+#[cfg(feature = "plugin")]
+pub(crate) fn build_live_sample(input: LiveSampleInput) -> DatasetSample {
     let mut sample = build_sample(
-        sample_id,
+        input.sample_id,
         SampleOrigin::Human,
-        Some(profile),
-        scenario,
-        seed,
-        output,
+        Some(input.profile),
+        input.scenario,
+        input.seed,
+        input.output,
     );
-    sample.page_url = page_url;
-    sample.action_path = action_path;
-    sample.target_selectors = target_selectors;
+    sample.page_url = input.page_url;
+    sample.action_path = input.action_path;
+    sample.target_selectors = input.target_selectors;
     sample
 }
 

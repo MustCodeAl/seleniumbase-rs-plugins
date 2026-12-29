@@ -1,6 +1,7 @@
 //! Helpers that drive a [`PluginSet`] the way the host does, and a sink that
 //! keeps what a task records.
 
+use std::borrow::Borrow;
 use std::sync::Mutex;
 
 use seleniumbase_rs_plugin::{
@@ -13,23 +14,18 @@ use crate::runtime::block_on;
 /// Asks `set` what happens to `request`, as the host does for a request it
 /// paused: see [`PluginSet::on_request`].
 #[must_use]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "ergonomic test helper accepting temporary RequestView values directly"
-)]
-pub fn drive_request(set: &PluginSet, request: RequestView) -> RequestDecision {
-    block_on(set.on_request(&request))
+pub fn drive_request(set: &PluginSet, request: impl Borrow<RequestView>) -> RequestDecision {
+    block_on(set.on_request(request.borrow()))
 }
 
 /// Gives `response` to `set`, as the host does: see [`PluginSet::on_response`].
 /// Returns the errors the plugins' hooks gave.
 #[must_use]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "ergonomic test helper accepting temporary ResponseView values directly"
-)]
-pub fn drive_response(set: &PluginSet, response: ResponseView<'_>) -> Vec<PluginError> {
-    block_on(set.on_response(&response))
+pub fn drive_response<'a>(
+    set: &PluginSet,
+    response: impl Borrow<ResponseView<'a>>,
+) -> Vec<PluginError> {
+    block_on(set.on_response(response.borrow()))
 }
 
 /// A [`Sink`] that keeps every line a task records.

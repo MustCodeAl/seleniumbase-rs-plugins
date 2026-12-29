@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use seleniumbase_rs_plugin::{
-    ContextId, ContextSettings, Engine, PageHandle, PageId, PluginError, Result, async_trait,
+    BrowserFamily, ContextId, ContextSettings, Engine, PageHandle, PageId, PluginError, Result,
+    async_trait,
 };
 use serde_json::Value;
 
@@ -114,6 +115,7 @@ impl Recorder {
 #[derive(Debug)]
 pub struct RecordingPage {
     engine: Engine,
+    family: BrowserFamily,
     recorder: Arc<Recorder>,
     id: PageId,
     context: Option<ContextId>,
@@ -124,6 +126,7 @@ impl Clone for RecordingPage {
     fn clone(&self) -> Self {
         Self {
             engine: self.engine,
+            family: self.family,
             recorder: Arc::clone(&self.recorder),
             id: self.id.clone(),
             context: self.context.clone(),
@@ -155,6 +158,13 @@ impl RecordingPageBuilder {
         self
     }
 
+    /// Sets the browser family [`PageHandle::family`] answers with.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn family(mut self, family: BrowserFamily) -> Self {
+        self.page.family = family;
+        self
+    }
+
     /// Finalizes and returns the configured [`RecordingPage`] fake.
     #[must_use]
     pub fn build(self) -> RecordingPage {
@@ -174,10 +184,18 @@ impl RecordingPage {
     pub fn on(engine: Engine) -> Self {
         Self {
             engine,
+            family: BrowserFamily::Chromium,
             recorder: Arc::default(),
             id: PageId::unknown(),
             context: None,
         }
+    }
+
+    /// Sets the browser family [`PageHandle::family`] answers with.
+    #[must_use]
+    pub fn with_family(mut self, family: BrowserFamily) -> Self {
+        self.family = family;
+        self
     }
 
     /// Makes `evaluate` answer with `reply` for an expression that contains
@@ -239,6 +257,10 @@ impl RecordingPage {
 impl PageHandle for RecordingPage {
     fn engine(&self) -> Engine {
         self.engine
+    }
+
+    fn family(&self) -> BrowserFamily {
+        self.family
     }
 
     async fn send(&self, method: &str, params: Value) -> Result<Value> {

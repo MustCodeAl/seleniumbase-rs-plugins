@@ -66,6 +66,10 @@ impl PageHandle for TrackedPage<'_> {
         self.inner.engine()
     }
 
+    fn family(&self) -> seleniumbase_rs_plugin::BrowserFamily {
+        PageHandle::family(&self.inner)
+    }
+
     async fn send(&self, method: &str, params: Value) -> seleniumbase_rs_plugin::Result<Value> {
         self.inner.send(method, params).await
     }

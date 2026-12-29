@@ -2,9 +2,36 @@
 
 use crate::document::{Document, DocumentMetadata};
 use crate::error::{LangChainError, Result};
+pub use seleniumbase_rs_plugin_extractor::html::{ImageHandling, LinkHandling};
 use seleniumbase_rs_plugin_extractor::html::{
     MarkdownOptions, PageMetadata, html_to_markdown_with,
 };
+
+/// Whether [`SeleniumBaseLoader`] parses `<head>` metadata (`<title>`, meta descriptions,
+/// and `OpenGraph` tags).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MetadataExtraction {
+    /// Extract `<head>` metadata into [`DocumentMetadata`].
+    #[default]
+    Extract,
+    /// Skip `<head>` metadata parsing and populate only the document URL and source.
+    Skip,
+}
+
+impl MetadataExtraction {
+    /// Returns `true` when metadata extraction is enabled.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Extract)
+    }
+}
+
+impl From<bool> for MetadataExtraction {
+    fn from(extract: bool) -> Self {
+        if extract { Self::Extract } else { Self::Skip }
+    }
+}
 
 #[cfg(feature = "plugin")]
 use seleniumbase_rs_plugin::PageHandle;
@@ -47,33 +74,20 @@ use seleniumbase_rs_plugin::PageHandle;
 ///     Some("High performance web extraction.")
 /// );
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeleniumBaseLoader {
     /// URLs configured to load.
     urls: Vec<String>,
     /// Optional CSS selector to scope extraction to a specific sub-tree.
     selector: Option<String>,
-    /// Whether to strip hyperlinks in markdown output.
-    strip_links: bool,
-    /// Whether to strip images in markdown output.
-    strip_images: bool,
+    /// How hyperlinks are rendered in Markdown output.
+    link_handling: LinkHandling,
+    /// How images are rendered in Markdown output.
+    image_handling: ImageHandling,
     /// Optional maximum character limit for extracted markdown.
     max_characters: Option<usize>,
     /// Whether to extract head metadata (title, description, `OpenGraph`).
-    extract_metadata: bool,
-}
-
-impl Default for SeleniumBaseLoader {
-    fn default() -> Self {
-        Self {
-            urls: Vec::new(),
-            selector: None,
-            strip_links: false,
-            strip_images: false,
-            max_characters: None,
-            extract_metadata: true,
-        }
-    }
+    metadata_extraction: MetadataExtraction,
 }
 
 impl SeleniumBaseLoader {
@@ -114,25 +128,21 @@ impl SeleniumBaseLoader {
         self
     }
 
-    /// Configures whether to strip hyperlinks in the extracted Markdown.
+    /// Configures how hyperlinks are handled in the extracted Markdown.
+    ///
+    /// Accepts [`LinkHandling`] or a `bool` (`true` maps to [`LinkHandling::Strip`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter mirrors MarkdownOptions::strip_links"
-    )]
-    pub fn strip_links(mut self, strip: bool) -> Self {
-        self.strip_links = strip;
+    pub fn strip_links(mut self, links: impl Into<LinkHandling>) -> Self {
+        self.link_handling = links.into();
         self
     }
 
-    /// Configures whether to strip images in the extracted Markdown.
+    /// Configures how images are handled in the extracted Markdown.
+    ///
+    /// Accepts [`ImageHandling`] or a `bool` (`true` maps to [`ImageHandling::Strip`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter mirrors MarkdownOptions::strip_images"
-    )]
-    pub fn strip_images(mut self, strip: bool) -> Self {
-        self.strip_images = strip;
+    pub fn strip_images(mut self, images: impl Into<ImageHandling>) -> Self {
+        self.image_handling = images.into();
         self
     }
 
@@ -144,13 +154,11 @@ impl SeleniumBaseLoader {
     }
 
     /// Configures whether to extract page metadata (title, description, etc.).
+    ///
+    /// Accepts [`MetadataExtraction`] or a `bool` (`true` maps to [`MetadataExtraction::Extract`]).
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter toggles optional head metadata extraction"
-    )]
-    pub fn extract_metadata(mut self, extract: bool) -> Self {
-        self.extract_metadata = extract;
+    pub fn extract_metadata(mut self, metadata: impl Into<MetadataExtraction>) -> Self {
+        self.metadata_extraction = metadata.into();
         self
     }
 
@@ -169,15 +177,15 @@ impl SeleniumBaseLoader {
     #[must_use]
     pub fn load_html(&self, html: &str, url: &str) -> Document {
         let markdown_options = MarkdownOptions::new()
-            .strip_links(self.strip_links)
-            .strip_images(self.strip_images)
+            .strip_links(self.link_handling)
+            .strip_images(self.image_handling)
             .max_characters(self.max_characters);
 
         let page_content = html_to_markdown_with(html, &markdown_options);
 
-        let metadata = if self.extract_metadata {
+        let metadata = if self.metadata_extraction.is_enabled() {
             let meta = PageMetadata::from_html(html);
-            DocumentMetadata::from_page_metadata(url, &meta)
+            DocumentMetadata::from_owned_page_metadata(url, meta)
         } else {
             DocumentMetadata::new(url)
         };

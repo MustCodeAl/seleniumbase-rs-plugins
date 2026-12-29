@@ -5,8 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use seleniumbase_rs_plugin_owasp::{
-    AuditorKind, Finding, OwaspAuditReport, OwaspCategory, PackedArchiveFormat, PtkAgentSnapshot,
-    PtkEngine, PtkExtensionConfig, PtkModuleCatalog, PtkScanResult, SARIF_SCHEMA_URL, Severity,
+    AuditorKind, Finding, ManifestIdentityPolicy, OwaspAuditReport, OwaspCategory,
+    PackedArchiveFormat, PtkAgentSnapshot, PtkEngine, PtkExtensionConfig, PtkModuleCatalog,
+    PtkScanResult, SARIF_SCHEMA_URL, Severity,
 };
 
 struct TempDir {
@@ -87,7 +88,7 @@ fn ptk_extension_config_validates_mv3_unpacked_and_chromium_unpacked_layout() {
 
     let cfg = PtkExtensionConfig::new()
         .extension_dir(tmp.path())
-        .require_ptk_manifest(true);
+        .require_ptk_manifest(ManifestIdentityPolicy::RequirePtk);
     let status = cfg.validate_for_launch().unwrap();
     assert_eq!(
         status.extension_dir,
@@ -183,12 +184,7 @@ fn ptk_catalog_parses_object_root_modules_json() {
     );
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end PTK import, export, and SARIF 2.1.0 compliance verification"
-)]
-fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
+fn sample_audit_report() -> OwaspAuditReport {
     let findings = vec![
         Finding::new(
             "OWASP-JWT-ALG-NONE",
@@ -217,7 +213,7 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
         .remediation("Set Strict-Transport-Security header."),
     ];
 
-    let report = OwaspAuditReport::from_parts(
+    OwaspAuditReport::from_parts(
         Some("https://app.example.com/".to_owned()),
         findings,
         Vec::new(),
@@ -225,31 +221,71 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
         1,
         None,
         true,
-    );
-    assert_eq!(report.summary.critical, 1);
-    assert_eq!(report.summary.medium, 1);
-    assert_eq!(report.summary.total, 2);
+    )
+}
+
+#[test]
+fn ptk_bidirectional_report_and_markdown_export() {
+    let report = sample_audit_report();
+    assert_eq!(report.summary.critical, 1, "expected one critical finding");
+    assert_eq!(report.summary.medium, 1, "expected one medium finding");
+    assert_eq!(report.summary.total, 2, "expected two total findings");
     assert_eq!(
         report.wstg_references(),
-        vec!["WSTG-CONF-07".to_owned(), "WSTG-SESS-10".to_owned()]
+        vec!["WSTG-CONF-07".to_owned(), "WSTG-SESS-10".to_owned()],
+        "WSTG references should be sorted and deduplicated"
     );
 
     let md = report.to_markdown();
-    assert!(md.contains("# OWASP Passive Security Audit Report"));
-    assert!(md.contains("OWASP-JWT-ALG-NONE"));
-    assert!(md.contains("WSTG-SESS-10"));
+    assert!(
+        md.contains("# OWASP Passive Security Audit Report"),
+        "Markdown heading missing"
+    );
+    assert!(
+        md.contains("OWASP-JWT-ALG-NONE"),
+        "JWT rule ID missing from Markdown"
+    );
+    assert!(
+        md.contains("WSTG-SESS-10"),
+        "WSTG reference missing from Markdown"
+    );
 
-    let ptk_json = report.to_ptk_json_pretty().unwrap();
-    let imported = PtkScanResult::from_json_str(&ptk_json).unwrap();
-    assert_eq!(imported.scan_mode, "passive");
-    assert_eq!(imported.stats.critical, 1);
-    assert_eq!(imported.stats.medium, 1);
-    assert_eq!(imported.effective_severity(), Some(Severity::Critical));
+    let ptk_json = report.to_ptk_json_pretty().expect("serialize PTK JSON");
+    let imported = PtkScanResult::from_json_str(&ptk_json).expect("re-parse PTK JSON");
+    assert_eq!(
+        imported.scan_mode, "passive",
+        "PTK scan_mode must stay passive"
+    );
+    assert_eq!(
+        imported.stats.critical, 1,
+        "imported critical count mismatch"
+    );
+    assert_eq!(imported.stats.medium, 1, "imported medium count mismatch");
+    assert_eq!(
+        imported.effective_severity(),
+        Some(Severity::Critical),
+        "effective severity should match highest finding"
+    );
     let roundtrip_findings = imported.to_findings();
-    assert_eq!(roundtrip_findings.len(), 2);
-    assert_eq!(roundtrip_findings[0].cwe, Some(347));
-    assert_eq!(roundtrip_findings[0].wstg.as_deref(), Some("WSTG-SESS-10"));
+    assert_eq!(
+        roundtrip_findings.len(),
+        2,
+        "roundtrip finding count mismatch"
+    );
+    assert_eq!(
+        roundtrip_findings[0].cwe,
+        Some(347),
+        "roundtrip CWE mismatch"
+    );
+    assert_eq!(
+        roundtrip_findings[0].wstg.as_deref(),
+        Some("WSTG-SESS-10"),
+        "roundtrip WSTG mismatch"
+    );
+}
 
+#[test]
+fn ptk_upstream_groups_and_agent_snapshot_filtering() {
     let upstream = r#"{
         "target": "https://portal.example.org",
         "scanEngine": "sast_passive",
@@ -271,13 +307,22 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
             }
         ]
     }"#;
-    let parsed_upstream = PtkScanResult::from_json_str(upstream).unwrap();
-    assert_eq!(parsed_upstream.findings.len(), 1);
+    let parsed_upstream = PtkScanResult::from_json_str(upstream).expect("parse upstream PTK JSON");
+    assert_eq!(
+        parsed_upstream.findings.len(),
+        1,
+        "expected one upstream finding"
+    );
     assert_eq!(
         parsed_upstream.findings[0].effective_severity,
-        Severity::Medium
+        Severity::Medium,
+        "upstream effective severity should be preserved"
     );
-    assert_eq!(parsed_upstream.findings[0].cwe.as_deref(), Some("CWE-79"));
+    assert_eq!(
+        parsed_upstream.findings[0].cwe.as_deref(),
+        Some("CWE-79"),
+        "CWE URL should normalize to CWE-79"
+    );
 
     let bridge_json = serde_json::json!({
         "scanStatus": { "ok": true, "sessionId": "sess-1", "status": "completed" },
@@ -303,26 +348,46 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
             ]
         }
     });
-    let agent = PtkAgentSnapshot::from_value(&bridge_json).unwrap();
-    assert!(agent.ok);
-    assert_eq!(agent.status.as_deref(), Some("completed"));
-    assert_eq!(agent.findings.len(), 1);
-    assert_eq!(agent.findings[0].id, "ptk-passive-1");
+    let agent = PtkAgentSnapshot::from_value(&bridge_json).expect("parse PTK agent snapshot");
+    assert!(agent.ok, "agent snapshot should report ok");
+    assert_eq!(
+        agent.status.as_deref(),
+        Some("completed"),
+        "agent snapshot status mismatch"
+    );
+    assert_eq!(
+        agent.findings.len(),
+        1,
+        "active findings must be filtered out of PTK agent snapshot"
+    );
+    assert_eq!(
+        agent.findings[0].id, "ptk-passive-1",
+        "retained passive finding ID mismatch"
+    );
+}
 
+#[test]
+fn sarif_v2_1_0_export_schema_compliance() {
+    let report = sample_audit_report();
     let sarif = report.to_sarif();
-    assert_eq!(sarif["$schema"], SARIF_SCHEMA_URL);
-    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["$schema"], SARIF_SCHEMA_URL, "SARIF $schema mismatch");
+    assert_eq!(sarif["version"], "2.1.0", "SARIF version mismatch");
     let run = &sarif["runs"][0];
     assert_eq!(
-        run["tool"]["driver"]["name"],
-        "seleniumbase-rs-plugin-owasp"
+        run["tool"]["driver"]["name"], "seleniumbase-rs-plugin-owasp",
+        "SARIF driver name mismatch"
     );
-    assert_eq!(run["invocations"][0]["executionSuccessful"], true);
+    assert_eq!(
+        run["invocations"][0]["executionSuccessful"], true,
+        "SARIF invocation must report executionSuccessful"
+    );
 
-    let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
-    let results = run["results"].as_array().unwrap();
-    assert_eq!(rules.len(), 2);
-    assert_eq!(results.len(), 2);
+    let rules = run["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("SARIF rules array");
+    let results = run["results"].as_array().expect("SARIF results array");
+    assert_eq!(rules.len(), 2, "expected two SARIF rules");
+    assert_eq!(results.len(), 2, "expected two SARIF results");
     for result in results {
         let idx = usize::try_from(
             result["ruleIndex"]
@@ -330,20 +395,26 @@ fn ptk_bidirectional_report_and_sarif_v2_1_0_schema_compliance() {
                 .expect("SARIF result ruleIndex"),
         )
         .expect("ruleIndex fits in usize");
-        assert_eq!(rules[idx]["id"], result["ruleId"]);
-        assert!(matches!(
-            result["level"].as_str(),
-            Some("error" | "warning" | "note")
-        ));
+        assert_eq!(
+            rules[idx]["id"], result["ruleId"],
+            "SARIF ruleIndex must match ruleId"
+        );
+        assert!(
+            matches!(result["level"].as_str(), Some("error" | "warning" | "note")),
+            "unexpected SARIF level: {:?}",
+            result["level"]
+        );
         assert!(
             result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
                 .as_str()
-                .is_some()
+                .is_some(),
+            "SARIF result must include artifact URI"
         );
         assert!(
             result["partialFingerprints"]["primaryLocationLineHash"]
                 .as_str()
-                .is_some_and(|h| h.len() == 16)
+                .is_some_and(|h| h.len() == 16),
+            "SARIF result must include 16-hex primaryLocationLineHash"
         );
     }
 }

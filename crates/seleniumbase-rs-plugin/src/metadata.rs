@@ -347,6 +347,35 @@ pub enum OptionType {
     Object,
 }
 
+/// Whether a configuration option declared in [`OptionSpec`] must be supplied by the caller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum OptionRequirement {
+    /// The option may be omitted (the default).
+    #[default]
+    Optional,
+    /// The caller must supply a value for this option.
+    Required,
+}
+
+impl OptionRequirement {
+    /// Returns `true` when this option is [`Self::Required`].
+    #[must_use]
+    pub const fn is_required(self) -> bool {
+        matches!(self, Self::Required)
+    }
+}
+
+impl From<bool> for OptionRequirement {
+    fn from(required: bool) -> Self {
+        if required {
+            Self::Required
+        } else {
+            Self::Optional
+        }
+    }
+}
+
 /// Schema for one configuration option accepted by a [`Configurable`](crate::Configurable) plugin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -385,12 +414,8 @@ impl OptionSpec {
 
     /// Marks whether callers must supply this option.
     #[must_use]
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "builder setter mirrors the boolean `required` field"
-    )]
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = required;
+    pub fn required(mut self, required: impl Into<OptionRequirement>) -> Self {
+        self.required = required.into().is_required();
         self
     }
 

@@ -3,7 +3,7 @@
 
 use seleniumbase_rs_plugin_behavior_dataset::{
     DatasetBatchGenerator, DatasetConfig, EventKind, ExportFormat, PersonaKind, PersonaProfile,
-    ScenarioKind, TrajectoryFeatures, reconstruct_field_texts, reconstruct_typed_text,
+    SampleLabel, ScenarioKind, TrajectoryFeatures, reconstruct_field_texts, reconstruct_typed_text,
     simulate_scenario,
 };
 
@@ -121,7 +121,7 @@ fn typos_and_backspaces_reconstruct_exact_original_text() {
         let features = TrajectoryFeatures::extract(
             &out.events,
             &out.stroke_target_widths,
-            true,
+            SampleLabel::Human,
             Some(profile.kind),
             ScenarioKind::FormEntry,
             seed,

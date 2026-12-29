@@ -3,9 +3,9 @@
 
 use seleniumbase_rs::sb_cdp::{Point, Rect};
 use seleniumbase_rs_plugin_behavior_dataset::{
-    BehaviorEvent, EventKind, PersonaKind, PersonaProfile, ScenarioKind, TrajectoryFeatures,
-    simulate_linear_baseline, simulate_linear_target_approach, simulate_scenario,
-    simulate_target_approach,
+    BehaviorEvent, EventKind, PersonaKind, PersonaProfile, SampleLabel, ScenarioKind,
+    TrajectoryFeatures, simulate_linear_baseline, simulate_linear_target_approach,
+    simulate_scenario, simulate_target_approach,
 };
 
 fn pointer_speeds(events: &[BehaviorEvent]) -> Vec<f64> {
@@ -52,7 +52,7 @@ fn fitts_law_duration_increases_monotonically_with_distance() {
             let features = TrajectoryFeatures::extract(
                 &out.events,
                 &out.stroke_target_widths,
-                true,
+                SampleLabel::Human,
                 Some(profile.kind),
                 ScenarioKind::TargetApproachClick,
                 seed,
@@ -104,7 +104,7 @@ fn fitts_law_duration_increases_monotonically_for_smaller_targets() {
             let features = TrajectoryFeatures::extract(
                 &out.events,
                 &out.stroke_target_widths,
-                true,
+                SampleLabel::Human,
                 Some(profile.kind),
                 ScenarioKind::TargetApproachClick,
                 seed,
@@ -182,7 +182,7 @@ fn human_paths_have_straightness_below_one_and_linear_baseline_equals_one() {
             let human_feat = TrajectoryFeatures::extract(
                 &human.events,
                 &human.stroke_target_widths,
-                true,
+                SampleLabel::Human,
                 Some(profile.kind),
                 scenario,
                 seed,
@@ -201,7 +201,7 @@ fn human_paths_have_straightness_below_one_and_linear_baseline_equals_one() {
             let bot_feat = TrajectoryFeatures::extract(
                 &bot.events,
                 &bot.stroke_target_widths,
-                false,
+                SampleLabel::Bot,
                 None,
                 scenario,
                 seed,
@@ -245,7 +245,7 @@ fn high_overshoot_profile_produces_measurable_overshoots_on_long_targets() {
         let feat = TrajectoryFeatures::extract(
             &out.events,
             &out.stroke_target_widths,
-            true,
+            SampleLabel::Human,
             Some(profile.kind),
             ScenarioKind::TargetApproachClick,
             seed,

@@ -207,22 +207,21 @@ impl Store {
             return Ok(None);
         };
         Ok(Some(Self::from_parts(
-            name.clone(),
-            config.session_dir.clone(),
+            name,
+            config.session_dir.as_deref(),
             config.encryption_key,
         )?))
     }
 
     pub(crate) fn from_parts(
-        name: impl Into<String>,
-        session_dir: Option<PathBuf>,
+        name: &str,
+        session_dir: Option<&Path>,
         key: Option<[u8; 32]>,
     ) -> Result<Self> {
-        let name = name.into();
-        check_name(&name).map_err(|msg| PluginError::config_source("browser", msg))?;
-        let raw_dir = session_dir.unwrap_or_else(|| PathBuf::from(DEFAULT_SESSION_DIR));
+        check_name(name).map_err(|msg| PluginError::config_source("browser", msg))?;
+        let raw_dir = session_dir.unwrap_or_else(|| Path::new(DEFAULT_SESSION_DIR));
         let dir = if raw_dir.is_absolute() {
-            raw_dir
+            raw_dir.to_path_buf()
         } else {
             std::env::current_dir()
                 .map_err(|e| PluginError::config_source("browser: current_dir unavailable", e))?
@@ -230,7 +229,7 @@ impl Store {
         };
         let file = dir.join(format!("{name}.json"));
         Ok(Self {
-            name,
+            name: name.to_owned(),
             dir,
             file,
             key,

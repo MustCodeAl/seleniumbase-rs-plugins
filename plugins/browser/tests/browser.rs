@@ -1,5 +1,6 @@
 //! Integration tests for containerized persistent `browser` sessions.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use seleniumbase_rs_plugin::{
@@ -287,18 +288,9 @@ fn checks_cleanly_against_cdp_host_info() {
     set.check_with(&cdp_ctx(), &HostInfo::cdp()).unwrap();
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end profile round-trip test checks save, encryption, and restore in sequence"
-)]
-fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_trips() {
-    use seleniumbase_rs_plugin::{RequestView, ResourceKind};
+fn encrypted_profile_config(dir: &Path, user_data: &Path, key: [u8; 32]) -> SessionConfig {
     use seleniumbase_rs_plugin_browser::ProfileReferrerRule;
 
-    let dir = tempfile::tempdir().unwrap();
-    let user_data = dir.path().join("chrome-profile");
-    let key = [0x42_u8; 32];
     let fingerprint = json!({
         "seed": 77,
         "user_agent": "Mozilla/5.0 (Macintosh) Chrome/135.0.0.0",
@@ -306,11 +298,11 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
         "timezone": "Europe/Paris",
         "screen": { "width": 1440, "height": 900, "pixel_ratio": 2.0 }
     });
-    let cfg = SessionConfig::builder()
+    SessionConfig::builder()
         .session("enc-acct")
-        .session_dir(dir.path())
-        .user_data_dir(&user_data)
-        .fingerprint(fingerprint.clone())
+        .session_dir(dir)
+        .user_data_dir(user_data)
+        .fingerprint(fingerprint)
         .encryption_key(key)
         .referrer_policy("strict-origin-when-cross-origin")
         .referrer_rule(ProfileReferrerRule::new(
@@ -319,24 +311,10 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
         ))
         .save_on_close(true)
         .build()
-        .unwrap();
+        .expect("build encrypted profile config")
+}
 
-    // Ensure Debug output never reveals the raw key.
-    assert!(!format!("{cfg:?}").contains("66, 66"));
-
-    let plugin = BrowserSession::new(cfg).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
-    let req = RequestView::new("https://shop.example/pay", "GET", ResourceKind::Document);
-    let headers = set.extra_headers(&req);
-    assert_eq!(
-        headers.get("Referer").map(String::as_str),
-        Some("https://shop.example/")
-    );
-    assert_eq!(
-        headers.get("Referrer-Policy").map(String::as_str),
-        Some("strict-origin-when-cross-origin")
-    );
-
+fn save_encrypted_profile_fixture(dir: &Path, user_data: &Path, key: [u8; 32]) {
     let browser = RecordingBrowser::new().replying(
         "Storage.getCookies",
         json!({
@@ -350,50 +328,92 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
             }]
         }),
     );
-    let saver = BrowserSession::new(
-        SessionConfig::builder()
-            .session("enc-acct")
-            .session_dir(dir.path())
-            .user_data_dir(&user_data)
-            .fingerprint(fingerprint)
-            .encryption_key(key)
-            .referrer_policy("strict-origin-when-cross-origin")
-            .referrer_rule(ProfileReferrerRule::new(
-                "https://shop.example/*",
-                Some("https://shop.example/".to_owned()),
-            ))
-            .save_on_close(true)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let summary = block_on(saver.save_profile(&browser)).unwrap();
-    assert_eq!(summary.cookies, 1);
+    let saver = BrowserSession::new(encrypted_profile_config(dir, user_data, key))
+        .expect("create encrypted profile saver");
+    let summary = block_on(saver.save_profile(&browser)).expect("save encrypted profile");
+    assert_eq!(
+        summary.cookies, 1,
+        "expected one saved cookie in encrypted profile fixture"
+    );
+}
 
-    let disk = std::fs::read(dir.path().join("enc-acct.json")).unwrap();
-    assert!(disk.starts_with(b"SBRSBRW1"));
-    assert!(!disk.windows(14).any(|w| w == b"secret-session"));
+#[test]
+fn encrypted_profile_redacts_debug_applies_referrers_and_encrypts_at_rest() {
+    use seleniumbase_rs_plugin::{RequestView, ResourceKind};
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let user_data = dir.path().join("chrome-profile");
+    let key = [0x42_u8; 32];
+    let cfg = encrypted_profile_config(dir.path(), &user_data, key);
+
+    // Ensure Debug output never reveals the raw key.
+    assert!(
+        !format!("{cfg:?}").contains("66, 66"),
+        "SessionConfig Debug output must redact encryption key"
+    );
+
+    let plugin = BrowserSession::new(cfg).expect("create browser session");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register browser session");
+    let req = RequestView::new("https://shop.example/pay", "GET", ResourceKind::Document);
+    let headers = set.extra_headers(&req);
+    assert_eq!(
+        headers.get("Referer").map(String::as_str),
+        Some("https://shop.example/")
+    );
+    assert_eq!(
+        headers.get("Referrer-Policy").map(String::as_str),
+        Some("strict-origin-when-cross-origin")
+    );
+
+    save_encrypted_profile_fixture(dir.path(), &user_data, key);
+    let disk = std::fs::read(dir.path().join("enc-acct.json")).expect("read encrypted profile");
+    assert!(
+        disk.starts_with(b"SBRSBRW1"),
+        "encrypted profile file must start with magic header"
+    );
+    assert!(
+        !disk.windows(14).any(|w| w == b"secret-session"),
+        "encrypted profile file must not contain plaintext cookie value"
+    );
+}
+
+#[test]
+fn encrypted_profile_restores_with_key_rejects_missing_key_and_deletes() {
+    use seleniumbase_rs_plugin::{RequestView, ResourceKind};
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let user_data = dir.path().join("chrome-profile");
+    let key = [0x42_u8; 32];
+    save_encrypted_profile_fixture(dir.path(), &user_data, key);
 
     let no_key = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")
             .session_dir(dir.path())
             .build()
-            .unwrap(),
+            .expect("build keyless config"),
     )
-    .unwrap();
-    assert!(block_on(no_key.load_profile(&RecordingBrowser::new())).is_err());
+    .expect("create keyless session");
+    assert!(
+        block_on(no_key.load_profile(&RecordingBrowser::new())).is_err(),
+        "loading encrypted profile without key must fail"
+    );
 
+    let req = RequestView::new("https://shop.example/pay", "GET", ResourceKind::Document);
     let loader = BrowserSession::new(
         SessionConfig::builder()
             .session("enc-acct")
             .session_dir(dir.path())
             .encryption_key(key)
             .build()
-            .unwrap(),
+            .expect("build loader config"),
     )
-    .unwrap();
-    let loader_set = PluginSet::strict().with(loader).unwrap();
+    .expect("create loader session");
+    let loader_set = PluginSet::strict()
+        .with(loader)
+        .expect("register loader session");
     assert_eq!(
         loader_set
             .extra_headers(&req)
@@ -409,26 +429,37 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
             .session_dir(dir.path())
             .encryption_key(key)
             .build()
-            .unwrap(),
+            .expect("build restore config"),
     )
-    .unwrap();
+    .expect("create restored session");
     let restore_browser = RecordingBrowser::new();
-    assert!(block_on(restored.load_profile(&restore_browser)).unwrap());
-    block_on(restored.on_page_created(&page)).unwrap();
-    assert!(page.calls().iter().any(|c| matches!(
-        c,
-        Call::Send(m, v) if m == "Emulation.setDeviceMetricsOverride" && v["width"] == 1440
-    )));
+    assert!(
+        block_on(restored.load_profile(&restore_browser)).expect("load encrypted profile"),
+        "encrypted profile should load with matching key"
+    );
+    block_on(restored.on_page_created(&page)).expect("dispatch on_page_created");
+    assert!(
+        page.calls().iter().any(|c| matches!(
+            c,
+            Call::Send(m, v) if m == "Emulation.setDeviceMetricsOverride" && v["width"] == 1440
+        )),
+        "restored fingerprint screen width should apply on page creation"
+    );
     assert!(
         BrowserSession::list_profiles(Some(dir.path()))
-            .unwrap()
-            .contains(&"enc-acct".to_owned())
+            .expect("list profiles before delete")
+            .contains(&"enc-acct".to_owned()),
+        "saved profile should appear in list_profiles"
     );
-    assert!(restored.delete_profile().unwrap());
+    assert!(
+        restored.delete_profile().expect("delete saved profile"),
+        "delete_profile should remove saved profile"
+    );
     assert!(
         !BrowserSession::list_profiles(Some(dir.path()))
-            .unwrap()
-            .contains(&"enc-acct".to_owned())
+            .expect("list profiles after delete")
+            .contains(&"enc-acct".to_owned()),
+        "deleted profile should no longer appear in list_profiles"
     );
 }
 
@@ -475,18 +506,12 @@ fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
     assert_eq!(plugins.len(), 8);
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verifies Firefox strict WebDriver check, launch prefs, and page hooks together"
-)]
-fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs() {
+fn firefox_test_config(dir: &Path) -> SessionConfig {
     use seleniumbase_rs_plugin_browser::TargetBrowser;
 
-    let dir = tempfile::tempdir().unwrap();
-    let cfg = SessionConfig::builder()
+    SessionConfig::builder()
         .session("ff-acct")
-        .session_dir(dir.path())
+        .session_dir(dir)
         .browser(TargetBrowser::Firefox)
         .country("DE")
         .user_agent(
@@ -494,22 +519,30 @@ fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs
         )
         .proxy("http://eu.proxy.example:8080")
         .build()
-        .unwrap();
+        .expect("build Firefox session config")
+}
 
-    let plugin = BrowserSession::new(cfg.clone()).unwrap();
+#[test]
+fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let cfg = firefox_test_config(dir.path());
+
+    let plugin = BrowserSession::new(cfg.clone()).expect("create Firefox session");
     let ff_ctx = LaunchContext {
         engine: Engine::WebDriver,
         family: BrowserFamily::Firefox,
         headless: true,
         connecting: false,
     };
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register Firefox session");
     set.check_with(&ff_ctx, &HostInfo::webdriver(BrowserFamily::Firefox))
         .expect("Firefox BrowserSession must pass strict WebDriver host checks");
 
-    let plugin = BrowserSession::new(cfg).unwrap();
+    let plugin = BrowserSession::new(cfg).expect("create Firefox session for launch");
     let mut launch = LaunchSettings::default();
-    block_on(plugin.before_launch(&mut launch)).unwrap();
+    block_on(plugin.before_launch(&mut launch)).expect("run Firefox before_launch");
     assert!(
         !launch.args.iter().any(|a| a.starts_with("--lang=")),
         "Firefox launch must not receive Chromium --lang switch: {:?}",
@@ -543,7 +576,15 @@ fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs
         launch.proxy.as_deref(),
         Some("http://eu.proxy.example:8080")
     );
+}
 
+#[test]
+fn firefox_browser_session_persists_and_restores_web_storage_via_init_script() {
+    use seleniumbase_rs_plugin_browser::TargetBrowser;
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let plugin = BrowserSession::new(firefox_test_config(dir.path()))
+        .expect("create Firefox session for storage test");
     let ff_browser = RecordingBrowser::of(Engine::WebDriver, BrowserFamily::Firefox);
     let ff_page = RecordingPage::on(Engine::WebDriver)
         .at("https://shop.example/ff")
@@ -555,8 +596,8 @@ fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs
                 "session_storage": {}
             }),
         );
-    block_on(plugin.on_browser(&ff_browser)).unwrap();
-    block_on(plugin.on_page_created(&ff_page)).unwrap();
+    block_on(plugin.on_browser(&ff_browser)).expect("run Firefox on_browser");
+    block_on(plugin.on_page_created(&ff_page)).expect("run Firefox on_page_created");
     assert!(
         ff_page.calls().iter().any(|c| matches!(
             c,
@@ -569,26 +610,28 @@ fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs
         &ff_page,
         &NavOutcome::new("https://shop.example/ff").status(200),
     ))
-    .unwrap();
-    let saved = block_on(plugin.save_profile(&ff_browser)).unwrap();
+    .expect("run Firefox after_navigate");
+    let saved = block_on(plugin.save_profile(&ff_browser)).expect("save Firefox profile");
     assert_eq!(saved.cookies, 0);
     assert_eq!(saved.storage_origins, 1);
     assert_eq!(saved.tabs, 1);
 
-    let restored = BrowserSession::for_firefox("ff-acct").unwrap();
-    let _ = restored;
+    let _ = BrowserSession::for_firefox("ff-acct").expect("create for_firefox helper");
     let reloaded = BrowserSession::new(
         SessionConfig::builder()
             .session("ff-acct")
             .session_dir(dir.path())
             .browser(TargetBrowser::Firefox)
             .build()
-            .unwrap(),
+            .expect("build reloaded Firefox config"),
     )
-    .unwrap();
-    assert!(block_on(reloaded.load_profile(&ff_browser)).unwrap());
+    .expect("create reloaded Firefox session");
+    assert!(
+        block_on(reloaded.load_profile(&ff_browser)).expect("load Firefox profile"),
+        "Firefox profile should reload from disk"
+    );
     let ff_page2 = RecordingPage::on(Engine::WebDriver);
-    block_on(reloaded.on_page_created(&ff_page2)).unwrap();
+    block_on(reloaded.on_page_created(&ff_page2)).expect("run restored on_page_created");
     assert!(
         ff_page2.calls().iter().any(|c| matches!(
             c,

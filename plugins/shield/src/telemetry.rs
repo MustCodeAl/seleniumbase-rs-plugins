@@ -129,12 +129,12 @@ pub(crate) fn apply_firefox_launch(
     launch.firefox_pref("browser.search.suggest.enabled", false);
     launch.firefox_pref("toolkit.telemetry.enabled", false);
     launch.firefox_pref("datareporting.healthreport.uploadEnabled", false);
-    if config.block_third_party_cookies {
+    if config.block_third_party_cookies.is_enabled() {
         launch.firefox_pref("network.cookie.cookieBehavior", 1);
         launch.firefox_pref("privacy.trackingprotection.enabled", true);
         launch.firefox_pref("privacy.trackingprotection.socialtracking.enabled", true);
     }
-    if !config.safe_browsing {
+    if !config.safe_browsing.is_enabled() {
         launch.firefox_pref("browser.safebrowsing.malware.enabled", false);
         launch.firefox_pref("browser.safebrowsing.phishing.enabled", false);
         launch.firefox_pref("browser.safebrowsing.downloads.enabled", false);
@@ -156,10 +156,10 @@ fn chromium_prefs(config: &crate::ShieldConfig) -> Vec<(&'static str, serde_json
         ("privacy_sandbox.m1.fledge_enabled", json!(false)),
         ("privacy_sandbox.m1.ad_measurement_enabled", json!(false)),
     ];
-    if config.block_third_party_cookies {
+    if config.block_third_party_cookies.is_enabled() {
         prefs.push(("profile.cookie_controls_mode", json!(1)));
     }
-    if !config.safe_browsing {
+    if !config.safe_browsing.is_enabled() {
         prefs.push(("safebrowsing.enabled", json!(false)));
     }
     prefs

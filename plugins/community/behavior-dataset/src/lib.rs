@@ -54,7 +54,7 @@ pub use dataset::{
 pub use error::{DatasetError, Result};
 pub use event::{BehaviorEvent, EventKind, reconstruct_field_texts, reconstruct_typed_text};
 pub use export::{ExportFormat, JsonlEventRow};
-pub use features::{SessionSummary, TrajectoryFeatures};
+pub use features::{SampleLabel, SessionSummary, TrajectoryFeatures};
 pub use live::{
     DISCOVER_SITE_ELEMENTS_JS, DiscoveredElement, ElementRole, SiteActionStep,
     SiteExplorationReport, SiteExplorer, SiteVisitSummary,
