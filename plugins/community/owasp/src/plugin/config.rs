@@ -83,7 +83,7 @@ impl IntoCheckToggle for bool {
 }
 
 /// Configuration for [`OwaspPlugin`](super::OwaspPlugin).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OwaspConfig {
     /// Enable passive HTTP header, CSP, CORS, HSTS, and server banner auditing.
@@ -115,6 +115,27 @@ pub struct OwaspConfig {
     pub deduplicate: bool,
     /// Emit informational DOM sink inventory findings for inline scripts.
     pub inventory_dom_sinks: bool,
+}
+
+impl fmt::Debug for OwaspConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OwaspConfig")
+            .field("headers", &self.headers)
+            .field("cookies", &self.cookies)
+            .field("jwt", &self.jwt)
+            .field("dom", &self.dom)
+            .field("forms", &self.forms)
+            .field("exposure", &self.exposure)
+            .field("sca", &self.sca)
+            .field("fail_on", &self.fail_on)
+            .field("ptk", &self.ptk)
+            .field("observe_urls", &self.observe_urls)
+            .field("max_observed_responses", &self.max_observed_responses)
+            .field("max_findings", &self.max_findings)
+            .field("deduplicate", &self.deduplicate)
+            .field("inventory_dom_sinks", &self.inventory_dom_sinks)
+            .finish()
+    }
 }
 
 impl Default for OwaspConfig {

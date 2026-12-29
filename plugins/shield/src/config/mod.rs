@@ -2,6 +2,7 @@
 
 mod raw;
 
+use std::fmt;
 #[cfg(feature = "tor")]
 use std::net::SocketAddr;
 
@@ -52,7 +53,7 @@ pub enum WebRtcMode {
 ///
 /// An option that is not listed here is an error, so a typo does not turn a
 /// protection off without a word.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "raw::RawShieldConfig")]
 #[non_exhaustive]
 pub struct ShieldConfig {
@@ -83,6 +84,23 @@ pub struct ShieldConfig {
     /// [`TorConfig`] object, or flat `tor_*` CLI options. Default `None`.
     #[cfg(feature = "tor")]
     pub tor: Option<TorConfig>,
+}
+
+impl fmt::Debug for ShieldConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut dbg = f.debug_struct("ShieldConfig");
+        dbg.field("level", &self.level)
+            .field("webrtc", &self.webrtc)
+            .field("block_third_party_cookies", &self.block_third_party_cookies)
+            .field("ephemeral_profile", &self.ephemeral_profile)
+            .field("sweep_stale_profiles", &self.sweep_stale_profiles)
+            .field("clear_between_tests", &self.clear_between_tests)
+            .field("extra_block_hosts", &self.extra_block_hosts)
+            .field("safe_browsing", &self.safe_browsing);
+        #[cfg(feature = "tor")]
+        dbg.field("tor", &self.tor);
+        dbg.finish()
+    }
 }
 
 impl Default for ShieldConfig {
