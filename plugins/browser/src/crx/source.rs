@@ -188,6 +188,8 @@ fn unpack_archive(bytes: &[u8], dest: &Path) -> std::result::Result<(), SourceEr
 /// Checks that `folder` holds a valid `manifest.json` (and enforces Manifest V3
 /// when `policy` requires it).
 fn check_manifest(folder: &Path, policy: ManifestPolicy) -> std::result::Result<bool, SourceError> {
+    const MANIFEST_V3: u64 = 3;
+
     let path = folder.join("manifest.json");
     let metadata = match fs::metadata(&path) {
         Ok(metadata) if metadata.is_file() => metadata,
@@ -209,7 +211,6 @@ fn check_manifest(folder: &Path, policy: ManifestPolicy) -> std::result::Result<
     if !policy.requires_v3() {
         return Ok(names_a_service_worker(object));
     }
-    const MANIFEST_V3: u64 = 3;
     match object.get("manifest_version") {
         None => Err(SourceError::MissingManifestVersion),
         Some(version) if version.as_u64() == Some(MANIFEST_V3) => {

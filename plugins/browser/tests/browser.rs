@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use seleniumbase_rs_plugin::{
-    BrowserFamily, Configurable, ContextSettings, Engine, HostInfo, LaunchContext, LaunchSettings,
-    NavOutcome, Plugin, PluginSet,
+    BrowserFamily, Capability, Configurable, ContextSettings, Engine, HostInfo, LaunchContext,
+    LaunchSettings, NavOutcome, Plugin, PluginSet,
 };
 use seleniumbase_rs_plugin_browser::{BrowserSession, RotationMode, SessionConfig};
 use seleniumbase_rs_plugin_testing::{Call, RecordingBrowser, RecordingPage, block_on};
@@ -288,6 +288,10 @@ fn checks_cleanly_against_cdp_host_info() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end profile round-trip test checks save, encryption, and restore in sequence"
+)]
 fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_trips() {
     use seleniumbase_rs_plugin::{RequestView, ResourceKind};
     use seleniumbase_rs_plugin_browser::ProfileReferrerRule;
@@ -351,7 +355,7 @@ fn encrypted_profile_with_fingerprint_user_data_dir_and_referrer_rules_round_tri
             .session("enc-acct")
             .session_dir(dir.path())
             .user_data_dir(&user_data)
-            .fingerprint(fingerprint.clone())
+            .fingerprint(fingerprint)
             .encryption_key(key)
             .referrer_policy("strict-origin-when-cross-origin")
             .referrer_rule(ProfileReferrerRule::new(
@@ -472,6 +476,10 @@ fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies Firefox strict WebDriver check, launch prefs, and page hooks together"
+)]
 fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs() {
     use seleniumbase_rs_plugin_browser::TargetBrowser;
 
@@ -514,6 +522,16 @@ fn firefox_browser_session_passes_strict_webdriver_checks_and_uses_firefox_prefs
     assert_eq!(
         launch.prefs.get("intl.locale.requested"),
         Some(&json!("de-DE"))
+    );
+    assert_eq!(launch.prefs.get("geo.enabled"), Some(&json!(true)));
+    let geo_url = launch
+        .prefs
+        .get("geo.provider.network.url")
+        .and_then(serde_json::Value::as_str)
+        .expect("Firefox geolocation provider pref");
+    assert!(
+        geo_url.starts_with("data:application/json,") && geo_url.contains("\"lat\":"),
+        "unexpected Firefox geolocation URL: {geo_url}"
     );
     assert_eq!(
         launch.prefs.get("general.useragent.override"),
@@ -606,8 +624,14 @@ fn safari_and_chromium_fork_aliases_configure_cleanly() {
     .unwrap();
     let mut launch = LaunchSettings::default();
     block_on(safari_geo.before_launch(&mut launch)).unwrap();
-    assert!(launch.args.is_empty());
-    assert!(launch.prefs.is_empty());
+    assert!(
+        launch.args.is_empty(),
+        "Safari launch should add no Chromium args"
+    );
+    assert!(
+        launch.prefs.is_empty(),
+        "Safari launch should add no Firefox prefs"
+    );
     assert!(launch.proxy.is_none());
 
     for alias in ["chrome", "chromium", "edge", "brave", "opera", "vivaldi"] {
@@ -628,4 +652,52 @@ fn safari_and_chromium_fork_aliases_configure_cleanly() {
             .browser,
         TargetBrowser::Safari
     );
+}
+
+#[test]
+fn user_data_dir_fingerprint_screen_and_option_specs_are_wired() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let profile_dir = dir.path().join("custom-profile");
+    let cfg = SessionConfig::builder()
+        .user_data_dir(&profile_dir)
+        .fingerprint(json!({ "screen": { "width": 1280, "height": 720 } }))
+        .build()
+        .expect("valid browser config");
+
+    let plugin = BrowserSession::new(cfg).expect("build BrowserSession");
+    let meta = plugin.metadata();
+    assert!(
+        meta.capabilities.covers(&Capability::LaunchProfile),
+        "user_data_dir must declare LaunchProfile"
+    );
+    assert!(
+        meta.capabilities
+            .covers(&Capability::Cdp("Emulation".into())),
+        "fingerprint.screen must declare cdp:Emulation"
+    );
+
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("strict browser set");
+    let mut launch = LaunchSettings::default();
+    block_on(set.before_launch(&mut launch)).expect("strict before_launch applies user_data_dir");
+    assert_eq!(launch.user_data_dir(), Some(profile_dir.as_path()));
+
+    let described = BrowserSession::describe();
+    let names: Vec<&str> = described
+        .options
+        .iter()
+        .map(|opt| opt.name.as_ref())
+        .collect();
+    for expected in [
+        "user_data_dir",
+        "fingerprint",
+        "referrer_policy",
+        "referrer_rules",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "missing option_spec `{expected}` in {names:?}"
+        );
+    }
 }

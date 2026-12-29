@@ -9,9 +9,13 @@ repository.workspace = true
 keywords = ["seleniumbase-rs", "plugin", "proxy", "health", "rotation"]
 
 [dependencies]
+antibot-detector.workspace = true
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
+
+[lints]
+workspace = true

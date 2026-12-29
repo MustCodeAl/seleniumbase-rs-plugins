@@ -116,9 +116,18 @@ fn metadata_registration_and_strict_config_validation() {
 
     // Passive network() interest must not register intercept filters or blocking rules.
     let interest = set.interest();
-    assert!(interest.rules.is_empty());
-    assert!(interest.intercept.is_empty());
-    assert!(!interest.observe.is_empty());
+    assert!(
+        interest.rules.is_empty(),
+        "passive OWASP plugin should register no blocking rules"
+    );
+    assert!(
+        interest.intercept.is_empty(),
+        "passive OWASP plugin should register no intercept filters"
+    );
+    assert!(
+        !interest.observe.is_empty(),
+        "passive OWASP plugin should register observe filters"
+    );
 
     let req = RequestView::new("https://app.example.com/", "GET", ResourceKind::Document);
     assert_eq!(drive_request(&set, req), RequestDecision::Continue);
@@ -318,7 +327,10 @@ fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
         report.target_url.as_deref(),
         Some("https://shop.example.com/cart")
     );
-    assert!(!report.findings.is_empty());
+    assert!(
+        !report.findings.is_empty(),
+        "audit task should emit passive findings"
+    );
     assert_eq!(sink.lines().len(), report.findings.len());
     assert_eq!(browser.live_pages(), 0);
 

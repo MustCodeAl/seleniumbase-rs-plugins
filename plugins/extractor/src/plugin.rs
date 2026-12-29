@@ -16,7 +16,7 @@ impl Plugin for Extractor {
     }
 
     fn requirements(&self) -> Requirements {
-        Requirements::CHROMIUM_ONLY
+        Requirements::empty()
     }
 
     fn metadata(&self) -> Metadata {
@@ -81,7 +81,9 @@ impl Task for Extractor {
             let (line, page_ok) = match self.run_request(&*page, request).await {
                 Ok(mut answer) => {
                     ok += 1;
-                    records += answer["records"].as_array().map_or(0, |r| r.len() as u64);
+                    records += answer["records"]
+                        .as_array()
+                        .map_or(0, |r| u64::try_from(r.len()).unwrap_or(u64::MAX));
                     answer["index"] = json!(index);
                     (answer, true)
                 }

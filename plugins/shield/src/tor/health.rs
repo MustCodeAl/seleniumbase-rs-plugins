@@ -1,5 +1,5 @@
 //! The checks the plugin makes before the browser starts: something answers as
-//! a SOCKS5 proxy where Tor's SocksPort should be and, when a control port is
+//! a SOCKS5 proxy where Tor's `SocksPort` should be and, when a control port is
 //! configured, Tor says that it finished bootstrapping.
 //!
 //! The checks never request a connection through Tor, so they send no traffic
@@ -17,7 +17,7 @@ use tokio::net::TcpStream;
 use super::config::TorConfig;
 use super::{control, socks};
 
-/// The message when nothing listens on the SocksPort.
+/// The message when nothing listens on the `SocksPort`.
 #[must_use]
 pub fn no_listener_message(address: SocketAddr) -> String {
     format!(
@@ -49,6 +49,8 @@ pub async fn check_with(
     config: &TorConfig,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<()> {
+    const BOOTSTRAP_COMPLETE_PERCENT: u8 = 100;
+
     probe_socks(config.socks).await?;
     if !config.require_bootstrapped {
         return Ok(());
@@ -61,7 +63,6 @@ pub async fn check_with(
     let bootstrap = control::bootstrap_status(control, auth, env)
         .await
         .map_err(|why| PluginError::with_source("tor", why))?;
-    const BOOTSTRAP_COMPLETE_PERCENT: u8 = 100;
     if bootstrap.progress < BOOTSTRAP_COMPLETE_PERCENT {
         let summary = if bootstrap.summary.is_empty() {
             String::new()
@@ -77,7 +78,7 @@ pub async fn check_with(
     Ok(())
 }
 
-/// How long to wait for the SocksPort to accept a connection and answer.
+/// How long to wait for the `SocksPort` to accept a connection and answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Connects to `address` and checks that it answers as a SOCKS5 proxy. No

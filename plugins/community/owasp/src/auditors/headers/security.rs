@@ -101,22 +101,7 @@ pub(super) fn audit_csp_headers(
     let mut frame_ancestors = FrameAncestorsPolicy::Absent;
 
     if csp_headers.is_empty() {
-        if !csp_ro_headers.is_empty() {
-            findings.push(
-                Finding::new(
-                    "OWASP-CSP-REPORT-ONLY-WITHOUT-ENFORCING",
-                    "Only `Content-Security-Policy-Report-Only` is configured",
-                    Severity::Low,
-                    OwaspCategory::A05SecurityMisconfiguration,
-                    AuditorKind::Headers,
-                )
-                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
-                .wstg("WSTG-CONF-12")
-                .location(ctx.url)
-                .description("A report-only CSP observes violations without enforcing script or framing restrictions.")
-                .remediation("Promote the validated policy to an enforcing `Content-Security-Policy` header."),
-            );
-        } else {
+        if csp_ro_headers.is_empty() {
             findings.push(
                 Finding::new(
                     "OWASP-CSP-MISSING",
@@ -130,6 +115,21 @@ pub(super) fn audit_csp_headers(
                 .location(ctx.url)
                 .description("Document lacks a Content-Security-Policy to mitigate XSS and unauthorized script injection.")
                 .remediation("Define a restrictive `Content-Security-Policy` with `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and `frame-ancestors`."),
+            );
+        } else {
+            findings.push(
+                Finding::new(
+                    "OWASP-CSP-REPORT-ONLY-WITHOUT-ENFORCING",
+                    "Only `Content-Security-Policy-Report-Only` is configured",
+                    Severity::Low,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Headers,
+                )
+                .cwe(cwe::PROTECTION_MECHANISM_FAILURE)
+                .wstg("WSTG-CONF-12")
+                .location(ctx.url)
+                .description("A report-only CSP observes violations without enforcing script or framing restrictions.")
+                .remediation("Promote the validated policy to an enforcing `Content-Security-Policy` header."),
             );
         }
     } else {

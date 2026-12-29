@@ -1,6 +1,6 @@
-#![cfg(feature = "tor")]
 //! The plugin's hooks, driven through a `PluginSet` (so the set's capability
-//! and seal checks apply) against a fake Tor SocksPort.
+//! and seal checks apply) against a fake Tor `SocksPort`.
+#![cfg(feature = "tor")]
 
 mod tor_support;
 
@@ -32,7 +32,7 @@ fn tor_at(socks: SocketAddr) -> Tor {
 /// The plugin as the set shares it, while the test keeps its own handle to ask
 /// how many forwarders are alive.
 fn shared(tor: &Arc<Tor>) -> Arc<dyn Plugin> {
-    Arc::clone(tor) as Arc<dyn Plugin>
+    Arc::<Tor>::clone(tor)
 }
 
 fn proxy_address(url: &str) -> SocketAddr {
@@ -58,7 +58,10 @@ async fn is_listening(address: SocketAddr) -> bool {
 /// A CONNECT to a name through the forwarder at `proxy`.
 async fn connect_through(proxy: SocketAddr, host: &str) {
     let mut client = open(proxy).await;
-    client.write_all(&request_name(host, 80)).await.unwrap();
+    client
+        .write_all(&request_name(host, 80))
+        .await
+        .expect("write SOCKS5 CONNECT request");
     assert_eq!(read_n(&mut client, 10).await[1], 0, "the tunnel to {host}");
 }
 
@@ -156,9 +159,7 @@ fn a_cookie_file_makes_the_plugin_declare_that_one_file() {
     assert!(
         with_cookie
             .capabilities
-            .covers(&Capability::HostFsRead(PathScope::Declared(vec![
-                path.clone()
-            ])))
+            .covers(&Capability::HostFsRead(PathScope::Declared(vec![path])))
     );
     assert!(
         !with_cookie
@@ -239,8 +240,14 @@ fn before_launch_points_the_browser_at_a_forwarder_and_shuts_local_dns_off() {
             launch.prefs.get("net.network_prediction_options"),
             Some(&json!(2))
         );
-        assert!(launch.args.is_empty());
-        assert!(launch.extensions.is_empty());
+        assert!(
+            launch.args.is_empty(),
+            "Tor plugin should not add raw launch args"
+        );
+        assert!(
+            launch.extensions.is_empty(),
+            "Tor plugin should not add browser extensions"
+        );
         assert!(launch.enable_features.is_empty() && launch.disable_features.is_empty());
 
         connect_through(proxy_address(&proxy), "example.onion").await;
@@ -580,7 +587,7 @@ struct Meddler(&'static str);
 
 #[async_trait]
 impl Plugin for Meddler {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "meddler"
     }
 

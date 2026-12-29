@@ -2,10 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     BrowserHandle, Capability, Category, Configurable, Metadata, PageHandle, Plugin, PluginError,
-    Requirements, Result, Task, TaskContext, config::options,
+    Requirements, Result, Task, TaskContext, async_trait, config::options,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -173,6 +172,67 @@ impl Configurable for BehaviorDatasetPlugin {
     }
 }
 
+impl BehaviorDatasetPlugin {
+    async fn run_live_journey(
+        &self,
+        cx: &TaskContext<'_>,
+        effective: &DatasetConfig,
+        target_url: &str,
+    ) -> Result<(DatasetBatch, Value)> {
+        const DEFAULT_VIEWPORT_WIDTH: f64 = 1440.0;
+        const DEFAULT_VIEWPORT_HEIGHT: f64 = 900.0;
+
+        let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
+        let page = browser.new_page(None).await?;
+
+        let live_outcome = async {
+            page.navigate(target_url).await?;
+            self.explore_page(&*page, effective).await
+        }
+        .await;
+
+        if page.close().await.is_err() {
+            // Best-effort tab cleanup; preserve live_outcome as the returned error.
+        }
+        let report = live_outcome?;
+
+        let mut samples = vec![report.sample.clone()];
+        if effective.include_baseline_negatives {
+            let generator = DatasetBatchGenerator::new(effective.clone()).map_err(config_err)?;
+            let viewport = report.sample.summary.profile.as_ref().map_or(
+                (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
+                PersonaProfile::viewport,
+            );
+            samples.push(generator.generate_baseline_sample(
+                format!("live_{:08x}_baseline", report.seed),
+                report.sample.summary.scenario,
+                viewport,
+                report.seed,
+            ));
+        }
+
+        let journey_json = json!({
+            "start_url": report.start_url,
+            "visited_urls": report.visited_urls,
+            "pages_visited": report.visits.len(),
+            "steps_executed": report.steps.len(),
+            "persona": report.persona.as_str(),
+            "action_path": report.action_path,
+            "target_selectors": report.target_selectors,
+            "cdp_input_dispatched": report.cdp_input_dispatched,
+            "visits": report.visits,
+            "steps": report.steps,
+        });
+        Ok((
+            DatasetBatch {
+                config: effective.clone(),
+                samples,
+            },
+            journey_json,
+        ))
+    }
+}
+
 #[async_trait]
 impl Task for BehaviorDatasetPlugin {
     /// Runs either a live-site multi-step human journey (when `url` is set) or
@@ -187,57 +247,8 @@ impl Task for BehaviorDatasetPlugin {
         let (effective, include_export) = self.resolve_config(cx.input())?;
 
         let (batch, site_journey) = if let Some(target_url) = effective.url.clone() {
-            let browser = cx.plugins().guarded_browser(NAME, cx.browser())?;
-            let page = browser.new_page(None).await?;
-
-            let live_outcome = async {
-                page.navigate(&target_url).await?;
-                self.explore_page(&*page, &effective).await
-            }
-            .await;
-
-            if page.close().await.is_err() {
-                // Best-effort tab cleanup; preserve live_outcome as the returned error.
-            }
-            let report = live_outcome?;
-
-            let mut samples = vec![report.sample.clone()];
-            if effective.include_baseline_negatives {
-                let generator =
-                    DatasetBatchGenerator::new(effective.clone()).map_err(config_err)?;
-                const DEFAULT_VIEWPORT_WIDTH: f64 = 1440.0;
-                const DEFAULT_VIEWPORT_HEIGHT: f64 = 900.0;
-                let viewport = report.sample.summary.profile.as_ref().map_or(
-                    (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
-                    PersonaProfile::viewport,
-                );
-                samples.push(generator.generate_baseline_sample(
-                    format!("live_{:08x}_baseline", report.seed),
-                    report.sample.summary.scenario,
-                    viewport,
-                    report.seed,
-                ));
-            }
-
-            let journey_json = json!({
-                "start_url": report.start_url,
-                "visited_urls": report.visited_urls,
-                "pages_visited": report.visits.len(),
-                "steps_executed": report.steps.len(),
-                "persona": report.persona.as_str(),
-                "action_path": report.action_path,
-                "target_selectors": report.target_selectors,
-                "cdp_input_dispatched": report.cdp_input_dispatched,
-                "visits": report.visits,
-                "steps": report.steps,
-            });
-            (
-                DatasetBatch {
-                    config: effective.clone(),
-                    samples,
-                },
-                Some(journey_json),
-            )
+            let (batch, journey) = self.run_live_journey(cx, &effective, &target_url).await?;
+            (batch, Some(journey))
         } else {
             let generator = DatasetBatchGenerator::new(effective.clone()).map_err(config_err)?;
             let batch = generator.generate().map_err(other_err)?;
@@ -336,8 +347,7 @@ where
     if count == 0 {
         None
     } else {
-        #[allow(clippy::cast_precision_loss)]
-        Some(sum / count as f64)
+        Some(sum / f64::from(u32::try_from(count).unwrap_or(u32::MAX)))
     }
 }
 

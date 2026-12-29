@@ -153,8 +153,8 @@ fn percent_decode_ascii(raw: &str) -> String {
         if bytes[idx] == b'%'
             && idx + 2 < bytes.len()
             && let (Some(hi), Some(lo)) = (
-                (bytes[idx + 1] as char).to_digit(HEX_RADIX),
-                (bytes[idx + 2] as char).to_digit(HEX_RADIX),
+                char::from(bytes[idx + 1]).to_digit(HEX_RADIX),
+                char::from(bytes[idx + 2]).to_digit(HEX_RADIX),
             )
             && let Ok(decoded_byte) = u8::try_from((hi << NIBBLE_SHIFT) | lo)
         {

@@ -1,3 +1,19 @@
+max-fn-params-bools = 0
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
+
+doc-valid-idents = [
+    "DevTools", "WebSocket", "SeleniumBase", "WebDriver", "BiDi", "XPath",
+    "JavaScript", "TypeScript", "WebRTC", "WebGL", "OpenTelemetry",
+    "ChromeDriver", "GeckoDriver", "SafariDriver", "EdgeDriver", "SQLite",
+    "GitHub", "macOS", "iOS", "mDNS", "TOTP", "CDP", "IANA", "PDF", "URL",
+    "HTML", "JSON", "HAR", "OWASP", "SARIF", "SigV4", "LangChain",
+    "Playwright", "Puppeteer", "Crawlee", "Cloudflare", "DataDome",
+    "PerimeterX", "Prerender", "GraphQL", "OpenAPI", "WebAssembly", "WebAuthn",
+    "..",
+]
+
 disallowed-methods = [
     { path = "std::sync::PoisonError::into_inner", reason = "centralize intentional poison recovery in seleniumbase_rs_plugin::lock_unpoisoned" },
 ]

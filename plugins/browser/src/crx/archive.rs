@@ -45,7 +45,7 @@ pub fn archive(crx: &[u8]) -> std::result::Result<&[u8], CrxError> {
     let word = |at: usize| -> std::result::Result<usize, CrxError> {
         crx.get(at..at + CRX_WORD_BYTES)
             .and_then(|bytes| bytes.try_into().ok())
-            .map(|word: [u8; 4]| u32::from_le_bytes(word) as usize)
+            .and_then(|word: [u8; 4]| usize::try_from(u32::from_le_bytes(word)).ok())
             .ok_or_else(|| CrxError::NotCrx("the header is cut short".into()))
     };
     if crx.get(..CRX_MAGIC.len()) != Some(CRX_MAGIC) {

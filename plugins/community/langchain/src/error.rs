@@ -7,6 +7,7 @@ pub type Result<T, E = LangChainError> = std::result::Result<T, E>;
 
 /// Errors that can occur during LangChain document loading or tool execution.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum LangChainError {
     /// An error occurred while interacting with a web page.
     #[error("page operation failed: {0}")]

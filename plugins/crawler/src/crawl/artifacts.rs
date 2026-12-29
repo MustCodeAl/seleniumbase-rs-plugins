@@ -11,20 +11,36 @@ use crate::warc::WarcWriter;
 
 use super::types::WarcPage;
 
+pub(super) struct ArtifactTargets {
+    report: Option<String>,
+    warc: Option<String>,
+    graph: Option<String>,
+}
+
+impl ArtifactTargets {
+    pub(super) fn from_config(config: &CrawlerConfig) -> Self {
+        Self {
+            report: config.report_output.clone(),
+            warc: config.warc_output.clone(),
+            graph: config.graph_output.clone(),
+        }
+    }
+}
+
 pub(super) fn persist_artifacts(
-    config: &CrawlerConfig,
+    targets: &ArtifactTargets,
     writer: &dyn ArtifactWriter,
     report: &Report,
     statuses: &BTreeMap<String, u16>,
     warc_pages: &[WarcPage],
     now_epoch_s: u64,
 ) -> Result<()> {
-    if let Some(report_path) = &config.report_output {
+    if let Some(report_path) = &targets.report {
         let bytes = serde_json::to_vec_pretty(&report.to_json())
             .map_err(|e| PluginError::with_source("crawler: report encode failed", e))?;
         writer.write(report_path, &bytes)?;
     }
-    if let Some(warc_path) = &config.warc_output {
+    if let Some(warc_path) = &targets.warc {
         let mut buf = Vec::new();
         let mut warc = WarcWriter::new(&mut buf);
         warc.write_warcinfo(warc_path, "seleniumbase-rs-plugin-crawler", None)
@@ -46,7 +62,7 @@ pub(super) fn persist_artifacts(
         }
         writer.write(warc_path, &buf)?;
     }
-    if let Some(graph_path) = &config.graph_output {
+    if let Some(graph_path) = &targets.graph {
         let mut graph = LinkGraphStore::new();
         graph.record_report(report, statuses, now_epoch_s);
         let bytes = serde_json::to_vec_pretty(&graph)

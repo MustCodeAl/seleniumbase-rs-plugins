@@ -1,20 +1,14 @@
 //! Unified OWASP ZAP alert model and JSON, SARIF 2.1.0, and Markdown exporters.
 
+mod format;
+
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use seleniumbase_rs_security_common::sarif::SARIF_SCHEMA_URL;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::config::ZapScanMode;
-use crate::error::Result;
-
-/// SARIF v2.1.0 JSON Schema URL.
-pub const SARIF_SCHEMA_URL: &str = "https://json.schemastore.org/sarif-2.1.0.json";
-
-const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// OWASP ZAP alert risk rating.
 #[derive(
@@ -280,212 +274,6 @@ impl ZapReport {
             alerts,
         }
     }
-
-    /// Serializes the report as compact JSON.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ZapError::Json`](crate::ZapError::Json) if serialization fails.
-    pub fn to_json(&self) -> Result<String> {
-        Ok(serde_json::to_string(self)?)
-    }
-
-    /// Serializes the report as pretty-printed JSON.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ZapError::Json`](crate::ZapError::Json) if serialization fails.
-    pub fn to_json_pretty(&self) -> Result<String> {
-        Ok(serde_json::to_string_pretty(self)?)
-    }
-
-    /// Exports the report as a SARIF v2.1.0 JSON [`Value`].
-    #[must_use]
-    pub fn to_sarif(&self) -> Value {
-        let mut rule_indices: BTreeMap<String, usize> = BTreeMap::new();
-        let mut rules: Vec<Value> = Vec::new();
-
-        for alert in &self.alerts {
-            let rule_id = alert.sarif_rule_id();
-            if rule_indices.contains_key(&rule_id) {
-                continue;
-            }
-            let rule_idx = rules.len();
-            rule_indices.insert(rule_id.clone(), rule_idx);
-
-            let mut tags = vec![
-                "security".to_owned(),
-                "owasp-zap".to_owned(),
-                self.scan_mode.as_str().to_owned(),
-            ];
-            if let Some(cwe) = alert.cwe_code() {
-                tags.push(cwe);
-            }
-            for tag_key in alert.tags.keys() {
-                if !tags.contains(tag_key) {
-                    tags.push(tag_key.clone());
-                }
-            }
-            let full_desc = if alert.description.is_empty() {
-                alert.name.clone()
-            } else {
-                alert.description.clone()
-            };
-            rules.push(json!({
-                "id": rule_id,
-                "name": alert.name,
-                "shortDescription": { "text": alert.name },
-                "fullDescription": { "text": full_desc },
-                "help": {
-                    "text": alert.solution,
-                    "markdown": format!("**Solution:** {}", alert.solution),
-                },
-                "defaultConfiguration": {
-                    "level": alert.risk.sarif_level(),
-                },
-                "properties": {
-                    "tags": tags,
-                    "security-severity": alert.risk.security_severity_score(),
-                    "cwe": alert.cwe_code(),
-                    "wascId": alert.wasc_id,
-                    "zapPluginId": alert.plugin_id,
-                }
-            }));
-        }
-
-        let results: Vec<Value> = self
-            .alerts
-            .iter()
-            .map(|alert| {
-                let rule_id = alert.sarif_rule_id();
-                let rule_index = rule_indices.get(&rule_id).copied().unwrap_or(0);
-                let uri = if alert.url.is_empty() {
-                    self.target_url.as_deref().unwrap_or("about:blank")
-                } else {
-                    alert.url.as_str()
-                };
-                let message = if alert.description.is_empty() {
-                    alert.name.clone()
-                } else {
-                    format!("{}: {}", alert.name, alert.description)
-                };
-                let fp_seed = format!("{rule_id}|{uri}|{}|{}", alert.param, alert.evidence);
-                json!({
-                    "ruleId": rule_id,
-                    "ruleIndex": rule_index,
-                    "level": alert.risk.sarif_level(),
-                    "message": { "text": message },
-                    "locations": [{
-                        "physicalLocation": {
-                            "artifactLocation": { "uri": uri }
-                        },
-                        "logicalLocations": [{
-                            "name": uri,
-                            "kind": "url"
-                        }]
-                    }],
-                    "partialFingerprints": {
-                        "primaryLocationLineHash": fnv1a_hex(&fp_seed)
-                    },
-                    "properties": {
-                        "risk": alert.risk.as_str(),
-                        "confidence": alert.confidence.as_str(),
-                        "method": alert.method,
-                        "param": alert.param,
-                        "evidence": alert.evidence,
-                        "cwe": alert.cwe_code(),
-                    }
-                })
-            })
-            .collect();
-
-        json!({
-            "$schema": SARIF_SCHEMA_URL,
-            "version": "2.1.0",
-            "runs": [{
-                "tool": {
-                    "driver": {
-                        "name": "OWASP ZAP (seleniumbase-rs-plugin-zap)",
-                        "version": env!("CARGO_PKG_VERSION"),
-                        "informationUri": "https://www.zaproxy.org/",
-                        "rules": rules
-                    }
-                },
-                "results": results
-            }]
-        })
-    }
-
-    /// Serializes the SARIF v2.1.0 representation as pretty-printed JSON.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ZapError::Json`](crate::ZapError::Json) if serialization fails.
-    pub fn to_sarif_json_pretty(&self) -> Result<String> {
-        Ok(serde_json::to_string_pretty(&self.to_sarif())?)
-    }
-
-    /// Renders a Markdown summary and alert listing.
-    #[must_use]
-    pub fn to_markdown(&self) -> String {
-        let mut out = String::new();
-        let target = self.target_url.as_deref().unwrap_or("(all targets)");
-        let _ = writeln!(out, "# OWASP ZAP Security Report");
-        let _ = writeln!(out);
-        let _ = writeln!(out, "- **Target:** `{target}`");
-        let _ = writeln!(out, "- **Scan Mode:** `{}`", self.scan_mode.as_str());
-        let _ = writeln!(out, "- **Total Alerts:** {}", self.summary.total);
-        let _ = writeln!(out);
-        let _ = writeln!(out, "## Severity Summary");
-        let _ = writeln!(out);
-        let _ = writeln!(out, "| High | Medium | Low | Informational | Total |");
-        let _ = writeln!(out, "|---:|---:|---:|---:|---:|");
-        let _ = writeln!(
-            out,
-            "| {} | {} | {} | {} | {} |",
-            self.summary.high,
-            self.summary.medium,
-            self.summary.low,
-            self.summary.informational,
-            self.summary.total
-        );
-        let _ = writeln!(out);
-        let _ = writeln!(out, "## Alerts");
-        let _ = writeln!(out);
-        if self.alerts.is_empty() {
-            let _ = writeln!(out, "No OWASP ZAP alerts were reported.");
-            return out;
-        }
-        for (idx, alert) in self.alerts.iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "### {}. [{}] {} (`{}`)",
-                idx + 1,
-                alert.risk.as_str().to_ascii_uppercase(),
-                alert.name,
-                alert.sarif_rule_id()
-            );
-            let _ = writeln!(out, "- **URL:** `{}` (`{}`)", alert.url, alert.method);
-            let _ = writeln!(out, "- **Confidence:** `{}`", alert.confidence.as_str());
-            if let Some(cwe) = alert.cwe_code() {
-                let _ = writeln!(out, "- **CWE:** {cwe}");
-            }
-            if !alert.param.is_empty() {
-                let _ = writeln!(out, "- **Parameter:** `{}`", alert.param);
-            }
-            if !alert.evidence.is_empty() {
-                let _ = writeln!(out, "- **Evidence:** `{}`", alert.evidence);
-            }
-            if !alert.description.is_empty() {
-                let _ = writeln!(out, "- **Description:** {}", alert.description);
-            }
-            if !alert.solution.is_empty() {
-                let _ = writeln!(out, "- **Solution:** {}", alert.solution);
-            }
-            let _ = writeln!(out);
-        }
-        out
-    }
 }
 
 fn now_epoch_ms() -> u64 {
@@ -493,13 +281,4 @@ fn now_epoch_ms() -> u64 {
         Ok(elapsed) => u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         Err(_) => 0,
     }
-}
-
-fn fnv1a_hex(input: &str) -> String {
-    let mut hash = FNV1A_OFFSET_BASIS;
-    for byte in input.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV1A_PRIME);
-    }
-    format!("{hash:016x}")
 }

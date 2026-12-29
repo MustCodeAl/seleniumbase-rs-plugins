@@ -1,10 +1,10 @@
 # seleniumbase-rs-plugin-shield
 
-Privacy hardening for the Chromium browser started by
+Privacy hardening for Chromium, Firefox, and Safari browsers started by
 [seleniumbase-rs](https://github.com/MustCodeAl/seleniumbase-rs), including opt-in
-Tor SOCKS5 routing with per-context circuit isolation. It limits what your own
-browser sends about you; it does not spoof fingerprints or hide automation (see
-[seleniumbase-rs-stealth](https://github.com/MustCodeAl/seleniumbase-rs-stealth)).
+Tor SOCKS5 routing with per-context circuit isolation on Chromium. It limits what
+your own browser sends about you; it does not spoof fingerprints or hide automation
+(see [seleniumbase-rs-stealth](https://github.com/MustCodeAl/seleniumbase-rs-stealth)).
 
 ```sh
 cargo add seleniumbase-rs-plugin-shield --git https://github.com/MustCodeAl/seleniumbase-rs-plugins
@@ -25,11 +25,11 @@ let plugins = PluginSet::strict().with(shield)?;
 
 ## What it does
 
-- Adds browser switches and disables Chromium features responsible for background telemetry (audited against Chromium source in [`src/telemetry.rs`](src/telemetry.rs)).
-- Sets privacy preferences: disables network prediction, search suggestions, Link Doctor error pages, Google spelling service, and Privacy Sandbox topics/Protected Audience/ad measurement; blocks third-party cookies.
-- Sets Chrome's `disable_non_proxied_udp` WebRTC policy, and with `relay-only` (default) forces relay candidates in every tab.
+- **Chromium**: adds browser switches and disables features responsible for background telemetry (audited against Chromium source in [`src/telemetry.rs`](src/telemetry.rs)), sets privacy preferences (network prediction, search suggestions, Link Doctor, spelling service, Privacy Sandbox, third-party cookies), sets `disable_non_proxied_udp` WebRTC policy, and blocks `extra_block_hosts` via `Network.setBlockedURLs`.
+- **Firefox**: applies native Firefox privacy preferences (`network.prefetch-next`, `network.dns.disablePrefetch`, `network.predictor.enabled`, `browser.search.suggest.enabled`, `toolkit.telemetry.enabled`, `datareporting.healthreport.uploadEnabled`, `network.cookie.cookieBehavior`, `privacy.trackingprotection.*`, Safe Browsing, and `media.peerconnection.ice.*`) without emitting Chromium-only switches.
+- **Safari**: leaves `safaridriver`-rejected launch flags/prefs untouched while still injecting the `relay-only` WebRTC candidate shim when enabled.
+- With `webrtc = "relay-only"` (default), injects a page init script that forces relay ICE candidates in every tab across all browser families.
 - Refuses persistent profiles by default (`ephemeral_profile = true`).
-- Blocks `extra_block_hosts` and their subdomains on any port via `Network.setBlockedURLs`.
 - **Opt-in Tor routing (`tor` Cargo feature, enabled by default)**: when `tor = true` or `[plugins.shield.tor]` is configured, routes browser traffic through a local Tor SOCKS5 listener (`127.0.0.1:9050` by default) via per-context loopback forwarders that inject distinct SOCKS5 credentials for Tor's `IsolateSOCKSAuth`, disables QUIC, and maps DNS resolution through Tor so `.onion` addresses resolve cleanly without local DNS leaks. Never installs, starts, or stops Tor.
 
 ## Options

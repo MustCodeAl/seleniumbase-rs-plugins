@@ -46,7 +46,7 @@ impl Probe {
     fn note(&self, what: impl std::fmt::Display) {
         self.log
             .lock()
-            .unwrap()
+            .expect("lock probe log")
             .push(format!("{}:{what}", self.name));
     }
 
@@ -139,7 +139,7 @@ fn log() -> Log {
 }
 
 fn entries(log: &Log) -> Vec<String> {
-    log.lock().unwrap().clone()
+    log.lock().expect("lock hook log").clone()
 }
 
 fn go(url: &str) -> Navigation {
@@ -697,7 +697,7 @@ fn a_set_made_from_grants_runs_hooks_only_for_what_was_granted() {
         .with_grants(plugin, CapabilitySet::new())
         .unwrap();
     assert!(block_on(set.on_test_start(&TestInfo::new("t"))).is_empty());
-    assert!(entries(&log).is_empty());
+    assert!(entries(&log).is_empty(), "expected no logged hook entries");
 }
 
 #[test]
@@ -707,7 +707,8 @@ fn a_set_knows_its_timer_only_when_given_one() {
     let set = PluginSet::new();
     assert!(set.clock().is_none());
     let timer = Arc::new(seleniumbase_rs_plugin_testing::ManualTimer::new());
-    let set = set.into_builder().timer(timer.clone()).build();
+    let timer_clone = Arc::clone(&timer);
+    let set = set.into_builder().timer(timer_clone).build();
     let clock = set.clock().unwrap();
     timer.advance(Duration::from_secs(2));
     assert_eq!(clock.now_ms(), Timer::now_ms(timer.as_ref()));
@@ -763,7 +764,7 @@ fn a_handle_that_offers_nothing_new_says_so_and_url_falls_back_to_evaluate() {
         assert!(matches!(error, PluginError::NotSupported(_)), "{error:?}");
     }
     let browser: &dyn BrowserHandle = &Bare;
-    assert!(browser.extensions().is_empty());
+    assert!(browser.extensions().is_empty(), "expected no extensions");
     assert_eq!(browser.id().as_str(), "unknown");
     assert!(matches!(
         block_on(browser.new_context(ContextSettings::new())).err().unwrap(),

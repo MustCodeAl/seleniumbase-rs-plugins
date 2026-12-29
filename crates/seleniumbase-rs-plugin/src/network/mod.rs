@@ -23,7 +23,7 @@
 mod filter;
 mod views;
 
-pub use filter::{NetRule, NetworkInterest, RequestFilter, RuleAction};
+pub use filter::{NetRule, NetworkInterest, RequestFilter, RuleAction, glob_match};
 pub use views::{
     FulfilledResponse, Outcome, ProtocolEvent, REDACTED, RequestDecision, RequestView,
     ResourceKind, ResponseView,

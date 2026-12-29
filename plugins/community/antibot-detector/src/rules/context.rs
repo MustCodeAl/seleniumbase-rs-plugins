@@ -11,7 +11,7 @@ pub(crate) struct DetectionContext<'a> {
 }
 
 impl<'a> DetectionContext<'a> {
-    pub fn new(
+    pub(crate) fn new(
         html: &str,
         cookies: &'a [Cookie],
         headers: &'a HashMap<String, String>,

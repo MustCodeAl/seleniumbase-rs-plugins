@@ -1,0 +1,22 @@
+[package]
+name = "seleniumbase-rs-security-common"
+description = "Shared internal helpers (proxy launch wiring, URL/HTTP utilities, and SARIF 2.1.0 report builder) for seleniumbase-rs security plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+proxy = ["dep:seleniumbase-rs-plugin", "dep:url", "dep:rustls"]
+
+[dependencies]
+serde_json.workspace = true
+rustls = { workspace = true, optional = true }
+seleniumbase-rs-plugin = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
+[lints]
+workspace = true

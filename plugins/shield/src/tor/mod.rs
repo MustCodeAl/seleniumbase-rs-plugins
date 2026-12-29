@@ -17,7 +17,7 @@
 //!
 //! # What it needs
 //!
-//! A Tor daemon on this machine, with its SocksPort (`127.0.0.1:9050` unless
+//! A Tor daemon on this machine, with its `SocksPort` (`127.0.0.1:9050` unless
 //! `socks` says otherwise). The plugin never installs, starts or stops Tor,
 //! and it talks to loopback addresses only: a `socks` or `control` address that
 //! is not loopback is a configuration error. It works with a browser that the
@@ -53,7 +53,7 @@
 //! user name (it then goes direct: the plugin never builds one), so it cannot
 //! ask Tor for circuits of its own. The forwarder does it: it passes every
 //! connection to Tor with a random isolation parameter of its own, and Tor's
-//! `IsolateSOCKSAuth` (on by default for a SocksPort) puts streams with
+//! `IsolateSOCKSAuth` (on by default for a `SocksPort`) puts streams with
 //! different parameters on different circuits.
 //!
 //! With `isolation = "per-context"` (the default) every browser context made
@@ -218,7 +218,7 @@ impl Tor {
             + usize::from(state.in_flight.is_some())
     }
 
-    /// A forwarder to Tor's SocksPort with an isolation token of its own.
+    /// A forwarder to Tor's `SocksPort` with an isolation token of its own.
     async fn start_forwarder(&self) -> Result<Forwarder> {
         let token =
             IsolationToken::random().map_err(|error| PluginError::with_source("tor", error))?;

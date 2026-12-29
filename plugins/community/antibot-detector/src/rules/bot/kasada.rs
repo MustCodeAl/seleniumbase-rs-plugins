@@ -1,3 +1,4 @@
+use crate::challenge::markers::KASADA_SDK;
 use crate::rules::context::DetectionContext;
 use crate::rules::{
     CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, HTTP_STATUS_FORBIDDEN, HTTP_STATUS_TOO_MANY_REQUESTS,
@@ -49,7 +50,7 @@ pub(crate) fn detect(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> 
 fn detect_cookies(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for cookie in ctx.cookies {
         let name = cookie.name.trim();
-        if name.to_ascii_lowercase().starts_with("kpsdk") {
+        if name.to_ascii_lowercase().starts_with(KASADA_SDK) {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
                 "kpsdk_cookie",
@@ -87,6 +88,7 @@ fn detect_scripts_and_dom(ctx: &DetectionContext<'_>, signals: &mut Vec<Detectio
         ("kpsdk-ips", "KPSDK IPS attribute"),
     ];
 
+    let mut matched_kpsdk_dom = false;
     for (pattern, name) in kasada_markers {
         if ctx.html_lower.contains(pattern) {
             signals.push(DetectionSignal::new(
@@ -95,7 +97,20 @@ fn detect_scripts_and_dom(ctx: &DetectionContext<'_>, signals: &mut Vec<Detectio
                 pattern,
                 CONFIDENCE_HIGH,
             ));
+            matched_kpsdk_dom = true;
         }
+    }
+
+    if !matched_kpsdk_dom
+        && ctx.status_code == Some(HTTP_STATUS_TOO_MANY_REQUESTS)
+        && ctx.html_lower.contains(KASADA_SDK)
+    {
+        signals.push(DetectionSignal::new(
+            SignalKind::Dom,
+            "kpsdk_challenge_marker",
+            KASADA_SDK,
+            CONFIDENCE_HIGH,
+        ));
     }
 }
 

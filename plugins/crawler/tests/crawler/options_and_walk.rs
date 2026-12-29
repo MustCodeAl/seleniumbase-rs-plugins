@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::harness::{Harness, Site, SitePage, config, shop, urls};
 
-fn config_error(config: Value) -> String {
-    match Crawler::configure(&config) {
+fn config_error(config: &Value) -> String {
+    match Crawler::configure(config) {
         Err(ref error) if error.is_config() => {
             error.config_message().unwrap_or_default().to_owned()
         }
@@ -24,7 +24,10 @@ fn no_options_means_the_defaults_and_a_start_is_asked_for_at_run_time() {
     let crawler = Crawler::configure(&Value::Null).unwrap();
     assert_eq!(*crawler.config(), CrawlerConfig::default());
     let config = crawler.config();
-    assert!(config.start.is_empty());
+    assert!(
+        config.start.is_empty(),
+        "default crawler config should have no start URLs"
+    );
     assert_eq!(config.scope, Scope::SameOrigin);
     assert_eq!(config.max_depth, 3);
     assert_eq!(config.max_pages, 500);
@@ -56,7 +59,7 @@ fn the_scope_has_three_spellings() {
 #[test]
 fn bad_options_are_errors_that_name_the_option() {
     assert_eq!(
-        config_error(json!({ "max_pagess": 3 })),
+        config_error(&json!({ "max_pagess": 3 })),
         "crawler: unknown option `max_pagess`"
     );
     for (config, want) in [
@@ -105,9 +108,9 @@ fn bad_options_are_errors_that_name_the_option() {
             "crawler: `/pricing` in `expect.must_reach` is not an http or https address",
         ),
     ] {
-        assert_eq!(config_error(config), want);
+        assert_eq!(config_error(&config), want);
     }
-    let host = config_error(json!({ "scope": { "hosts": ["https://a.test"] } }));
+    let host = config_error(&json!({ "scope": { "hosts": ["https://a.test"] } }));
     assert!(
         host.starts_with("crawler: bad host `https://a.test` in `scope.hosts`"),
         "{host}"
@@ -586,7 +589,7 @@ fn use_sitemaps_discovers_and_crawls_in_scope_urls() {
         .page("https://a.test/from-map", 200, "Mapped", &[])
         .sitemap(
             "https://a.test",
-            r#"<urlset><url><loc>https://a.test/from-map</loc></url><url><loc>https://other.test/skip</loc></url></urlset>"#,
+            "<urlset><url><loc>https://a.test/from-map</loc></url><url><loc>https://other.test/skip</loc></url></urlset>",
         );
     let harness = Harness::new(
         config(&["https://a.test/"], json!({ "use_sitemaps": true })),
@@ -611,6 +614,7 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
         .page("https://a.test/", 200, "Home", &["https://a.test/child"])
         .page("https://a.test/child", 200, "Child", &[]);
     let artifacts = Arc::new(MemoryArtifactWriter::new());
+    let artifacts_clone = Arc::clone(&artifacts);
     let harness = Harness::new(
         config(
             &["https://a.test/"],
@@ -622,7 +626,7 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
         ),
         site,
     )
-    .with_artifacts(artifacts.clone());
+    .with_artifacts(artifacts_clone);
 
     let summary = harness.go(&json!({})).unwrap();
     assert_eq!(summary["pages"], 2);

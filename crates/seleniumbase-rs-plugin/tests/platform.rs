@@ -37,12 +37,13 @@ impl Plugin for P {
     }
     fn per_launch(&self) -> Option<Arc<dyn Plugin>> {
         self.fresh.then(|| {
-            Arc::new(P {
+            let fresh: Arc<dyn Plugin> = Arc::new(P {
                 name: self.name,
                 meta: Some(Metadata::new(Category::Core).version("fresh")),
                 edit: self.edit,
                 fresh: false,
-            }) as Arc<dyn Plugin>
+            });
+            fresh
         })
     }
     async fn before_launch(&self, l: &mut LaunchSettings) -> Result<()> {
@@ -201,13 +202,13 @@ fn launch_changes_need_their_capability() {
     let meta = Metadata::new(Category::Environment).capability(Capability::LaunchArgs);
     let ok = PluginSet::new()
         .with(p("ok", Some(meta.clone()), |l| {
-            l.args.push("--lang=de".into())
+            l.args.push("--lang=de".into());
         }))
         .unwrap();
     assert_eq!(launch(&ok).unwrap().args, ["--lang=de"]);
     let proxy = PluginSet::new()
         .with(p("proxy", Some(meta), |l| {
-            l.proxy = Some("http://x".into())
+            l.proxy = Some("http://x".into());
         }))
         .unwrap();
     assert!(matches!(
@@ -242,7 +243,7 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
     let trusted = PluginSet::new()
         .with_trusted(
             p("t", Some(meta()), |launch_cfg| {
-                launch_cfg.args.push("--js-flags=--foo".into())
+                launch_cfg.args.push("--js-flags=--foo".into());
             }),
             &[Capability::Raw(RawKind::Switches)],
         )
@@ -330,7 +331,7 @@ struct Hello {
 
 #[async_trait]
 impl Plugin for Hello {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "hello"
     }
     fn metadata(&self) -> Metadata {

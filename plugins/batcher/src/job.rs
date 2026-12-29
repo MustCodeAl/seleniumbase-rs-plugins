@@ -2,7 +2,7 @@
 //! resume file, how a failure is judged, the records the task writes, and the
 //! built-in `open` runner.
 
-use seleniumbase_rs_plugin::{PageHandle, PluginError, Result};
+use seleniumbase_rs_plugin::{PageHandle, PluginError, Result, http_origin};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -195,7 +195,10 @@ pub(crate) fn skipped_line(index: usize, job: &Value) -> Value {
 struct OpenJob {
     url: String,
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "accepted by deny_unknown_fields and read from raw JSON before runner dispatch"
+    )]
     run_at: Option<Value>,
 }
 
@@ -222,29 +225,7 @@ pub(crate) async fn open(page: &dyn PageHandle, job: &Value) -> Result<Value> {
 /// The scheme, host and port of an `http` or `https` URL, as `origin/`
 /// without the slash; the error says what is wrong with the URL.
 pub(crate) fn origin(url: &str) -> Result<String> {
-    let bad = |why: &str| PluginError::Config(format!("batcher: `{url}` {why}"));
-    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(bad("has a space or control character"));
-    }
-    let lower = url.to_ascii_lowercase();
-    let scheme_len = if lower.starts_with("https://") {
-        "https://".len()
-    } else if lower.starts_with("http://") {
-        "http://".len()
-    } else {
-        return Err(bad("is not an http or https address"));
-    };
-    let authority = lower[scheme_len..]
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
-    if authority.is_empty() {
-        return Err(bad("has no host"));
-    }
-    if authority.contains('@') {
-        return Err(bad("carries credentials, which are not accepted"));
-    }
-    Ok(format!("{}{authority}", &lower[..scheme_len]))
+    http_origin(url).map_err(|why| PluginError::config_source(format!("batcher: `{url}`"), why))
 }
 
 /// Takes a tab to the front page of the site a job's `url` names, if it has

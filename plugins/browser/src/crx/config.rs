@@ -15,6 +15,7 @@ pub(crate) const MAX_WORKER_TIMEOUT_SECS: u64 = 30;
 
 /// Whether to wait for loaded extension service workers during `on_browser`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum WorkerWait {
     /// Do not wait for extension service workers.
     #[default]
@@ -33,6 +34,7 @@ impl WorkerWait {
 
 /// Manifest version enforcement policy for loaded Chromium extensions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ManifestPolicy {
     /// Require `"manifest_version": 3` on every loaded extension.
     #[default]

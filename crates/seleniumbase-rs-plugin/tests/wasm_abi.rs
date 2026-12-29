@@ -1,6 +1,6 @@
-#![cfg(feature = "wasm")]
 //! The plugin host against WebAssembly modules written in WAT: the happy
 //! paths, and every way a module can be wrong, hostile or runaway.
+#![cfg(feature = "wasm")]
 
 mod wasm_common;
 
@@ -105,8 +105,8 @@ fn a_module_with_only_a_name_is_a_plugin_that_does_nothing() {
     assert_eq!(plugin.name(), "quiet");
     assert_eq!(plugin.requirements(), Requirements::empty());
     assert_eq!(plugin.packages(), Vec::<Package>::new());
-    assert!(plugin.launch_args().is_empty());
-    assert!(plugin.blocked_urls().is_empty());
+    assert!(plugin.launch_args().is_empty(), "expected no launch args");
+    assert!(plugin.blocked_urls().is_empty(), "expected no blocked URLs");
 
     let set = PluginSet::new().with(plugin).unwrap();
     set.check(&firefox()).unwrap();
@@ -126,7 +126,7 @@ fn empty_lists_are_the_same_as_missing_exports() {
         .json("sbrs_blocked_urls", "[]");
     let plugin = load(&module).unwrap();
     assert_eq!(plugin.requirements(), Requirements::empty());
-    assert!(plugin.packages().is_empty());
+    assert!(plugin.packages().is_empty(), "expected no packages");
 }
 
 #[test]
@@ -880,7 +880,7 @@ fn scripts_that_are_wrong_are_refused() {
         r#"[{"code":"x","hosts":["example.com"],"extra":1}]"#,
         r#"[{"code":"","hosts":"everywhere"}]"#,
         r#"[{"code":1,"hosts":"everywhere"}]"#,
-        r#"[1]"#,
+        "[1]",
         many.as_str(),
         many_hosts.as_str(),
     ];

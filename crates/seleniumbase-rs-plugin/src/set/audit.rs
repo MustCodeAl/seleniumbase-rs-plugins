@@ -32,14 +32,23 @@ impl AuditRow {
     }
 }
 
+/// Whether a plugin exposes a runnable task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TaskPresence {
+    /// Plugin offers no task.
+    None,
+    /// Plugin offers a task via [`Plugin::task`](crate::Plugin::task).
+    Present,
+}
+
 /// Checks what a plugin declares outside its metadata: network interest and
 /// a task need the matching capability, granted and offered by the host.
 pub(super) fn verify_declarations(
     name: &str,
     interest: &NetworkInterest,
-    has_task: bool,
+    task: TaskPresence,
     grants: &CapabilitySet,
-    host: &HostInfo,
+    host: HostInfo,
 ) -> Result<()> {
     let mut needs = Vec::new();
     if !interest.observe.is_empty() {
@@ -51,7 +60,7 @@ pub(super) fn verify_declarations(
             "its `network()` declares rules or intercept filters",
         ));
     }
-    if has_task {
+    if task == TaskPresence::Present {
         needs.push((Capability::Task, "it offers a task"));
     }
     for (capability, why) in needs {

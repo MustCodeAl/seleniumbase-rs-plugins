@@ -24,10 +24,14 @@ pub(crate) fn base_metadata(config: Option<&ShieldConfig>) -> Metadata {
             LaunchPrefs,
             LaunchNetwork,
             PageScript(HostScope::Everywhere),
-            Cdp("Network".into()),
         ]);
 
     if let Some(cfg) = config {
+        if cfg.extra_block_hosts.is_empty() {
+            meta = meta.optional(Cdp("Network".into()));
+        } else {
+            meta = meta.capability(Cdp("Network".into()));
+        }
         if cfg.clear_between_tests {
             meta = meta.capabilities([
                 Capability::TestHooks,
@@ -41,6 +45,7 @@ pub(crate) fn base_metadata(config: Option<&ShieldConfig>) -> Metadata {
         }
     } else {
         meta = meta
+            .optional(Cdp("Network".into()))
             .optional(Capability::TestHooks)
             .optional(Capability::StorageClear)
             .optional(Capability::NetObserve)
@@ -97,7 +102,7 @@ impl Configurable for Shield {
                 .description("Additional host names and subdomains to block"),
             OptionSpec::new("safe_browsing", OptionType::Bool)
                 .default_value("true")
-                .description("Keep Chrome Safe Browsing enabled"),
+                .description("Keep browser Safe Browsing enabled"),
         ]);
         #[cfg(feature = "tor")]
         let meta = meta

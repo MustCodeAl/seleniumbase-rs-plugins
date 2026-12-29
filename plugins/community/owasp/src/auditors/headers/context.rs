@@ -2,6 +2,7 @@
 
 /// Classifies an HTTP response as a document navigation or a subresource fetch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ResourceRole {
     /// Top-level or frame document navigation.
     Document,

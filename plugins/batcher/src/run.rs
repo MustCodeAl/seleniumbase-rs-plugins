@@ -64,11 +64,10 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
             runner,
         }
     };
-    let mut resume = config
-        .resume_file
-        .as_deref()
-        .map(ResumeLog::open)
-        .transpose()?;
+    let mut resume = match config.resume_file.as_ref() {
+        Some(path) => Some(ResumeLog::open_async(path.clone()).await?),
+        None => None,
+    };
     let mut tally = Tally::default();
     let mut pending = Vec::with_capacity(jobs.len());
     for (index, job) in jobs.iter().enumerate() {
@@ -91,9 +90,12 @@ pub(crate) async fn run(config: &BatcherConfig, cx: &TaskContext<'_>) -> Result<
     }
 
     let anchor = MonotonicScheduleAnchor::now();
-    let host_queue = config
-        .qps_per_host
-        .map(|qps| HostQueue::new(qps as usize, Duration::from_secs(1)));
+    let host_queue = config.qps_per_host.map(|qps| {
+        HostQueue::new(
+            usize::try_from(qps).unwrap_or(usize::MAX),
+            Duration::from_secs(1),
+        )
+    });
     let run = Run {
         config,
         cx,
@@ -216,7 +218,7 @@ impl Run<'_, '_> {
                 resume.as_mut(),
                 chunk.binary_search_by_key(&done.index, |pending| pending.index),
             ) {
-                log.mark(&chunk[at].key, done.index)?;
+                log.mark_async(&chunk[at].key, done.index).await?;
             }
         }
         tally.chunk_metrics.push(json!({
@@ -273,7 +275,9 @@ impl Run<'_, '_> {
                 Next::Abort => return Err(error),
                 Next::Retry if attempts <= u32::from(self.config.retries) => {
                     const SPLITMIX64_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
-                    let entropy = (pending.index as u64).wrapping_mul(SPLITMIX64_GAMMA);
+                    let entropy = u64::try_from(pending.index)
+                        .unwrap_or(u64::MAX)
+                        .wrapping_mul(SPLITMIX64_GAMMA);
                     self.cx
                         .clock()
                         .sleep(self.config.backoff_with_jitter(attempts, entropy))

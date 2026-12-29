@@ -71,7 +71,7 @@ pub struct PasswordField {
 pub struct JsGlobals {
     /// `jQuery.fn.jquery` / `$.fn.jquery`
     pub jquery_version: Option<String>,
-    /// `angular.version.full` (AngularJS 1.x)
+    /// `angular.version.full` (`AngularJS` 1.x)
     pub angular_version: Option<String>,
     /// `[ng-version]` attribute (Angular 2+)
     pub ng_version: Option<String>,

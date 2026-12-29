@@ -205,7 +205,8 @@ fn a_clock_given_to_the_browser_is_reported() {
 #[test]
 fn block_on_advancing_moves_the_timer_so_a_time_limit_runs_out() {
     let timer = Arc::new(ManualTimer::new());
-    let clock = Clock::new(timer.clone());
+    let timer_clone = Arc::clone(&timer);
+    let clock = Clock::new(timer_clone);
     let waiting = clock.timeout(Duration::from_secs(5), std::future::pending::<()>());
     let outcome = block_on_advancing(&timer, Duration::from_millis(250), waiting);
     assert!(matches!(outcome, Err(PluginError::Timeout(limit)) if limit == Duration::from_secs(5)));

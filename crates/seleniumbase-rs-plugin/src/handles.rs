@@ -21,10 +21,11 @@ pub enum Engine {
 }
 
 /// The family of the browser a plugin runs with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BrowserFamily {
     /// Chrome, Chromium, Edge, Brave, Opera.
+    #[default]
     Chromium,
     /// Mozilla Firefox and Gecko-based browsers.
     Firefox,

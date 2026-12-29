@@ -6,103 +6,19 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod config;
+
+use antibot_detector::challenge::contains_ascii_ignore_case;
 use seleniumbase_rs_plugin::{
     Capability, Category, Configurable, ContextSettings, Metadata, NetworkInterest, Outcome,
     Plugin, PluginError, RequestFilter, ResponseView, Result, async_trait,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Health state of a single proxy endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum ProxyHealthStatus {
-    /// Proxy is healthy and eligible for immediate selection.
-    Healthy,
-    /// Proxy is degraded and backing off until `cooldown_until_epoch_ms`.
-    Degraded {
-        /// Consecutive failure count.
-        failures: u32,
-        /// Monotonic/epoch deadline in milliseconds when cooldown expires.
-        cooldown_until_epoch_ms: u64,
-    },
-    /// Proxy is banned until `cooldown_until_epoch_ms`.
-    Banned {
-        /// Total ban count.
-        bans: u32,
-        /// Deadline in milliseconds when ban expires.
-        cooldown_until_epoch_ms: u64,
-    },
-}
+pub use config::{EgressLedgerEntry, ProxyHealthConfig, ProxyHealthStatus, SignalKind};
 
-/// Signal observed from a response or navigation outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SignalKind {
-    /// Observed an unhealthy HTTP status code (e.g., 403, 429, 503).
-    HttpStatus(u16),
-    /// Observed a bot-challenge or block page marker in the body.
-    ChallengePage,
-    /// Observed a request timeout.
-    Timeout,
-    /// Observed a network-level failure (`Outcome::Failed`).
-    NetworkFailed,
-    /// Observed a denied/blocked outcome (`Outcome::Blocked`).
-    Denied,
-}
-
-/// Configuration for [`ProxyHealth`].
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-#[non_exhaustive]
-pub struct ProxyHealthConfig {
-    /// Candidate proxy URLs managed by the plugin.
-    pub proxies: Vec<String>,
-    /// Failures before a proxy transitions to `Degraded`.
-    pub degrade_threshold: u32,
-    /// Failures before a proxy transitions to `Banned`.
-    pub ban_threshold: u32,
-    /// Initial backoff in milliseconds.
-    pub base_backoff_ms: u64,
-    /// Maximum backoff in milliseconds.
-    pub max_backoff_ms: u64,
-    /// HTTP status codes treated as unhealthy signals.
-    pub bad_statuses: Vec<u16>,
-    /// Case-insensitive body substrings treated as challenge/block signals.
-    pub challenge_markers: Vec<String>,
-}
-
-const DEFAULT_BAN_THRESHOLD: u32 = 3;
-const DEFAULT_BASE_BACKOFF_MS: u64 = 5_000;
-const DEFAULT_MAX_BACKOFF_MS: u64 = 300_000;
-const HTTP_STATUS_FORBIDDEN: u16 = 403;
-const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
-const HTTP_STATUS_SERVICE_UNAVAILABLE: u16 = 503;
 const MAX_BACKOFF_SHIFT: u32 = 16;
 const MAX_OBSERVED_BODY_BYTES: usize = 16 * 1024;
-
-impl Default for ProxyHealthConfig {
-    fn default() -> Self {
-        Self {
-            proxies: Vec::new(),
-            degrade_threshold: 1,
-            ban_threshold: DEFAULT_BAN_THRESHOLD,
-            base_backoff_ms: DEFAULT_BASE_BACKOFF_MS,
-            max_backoff_ms: DEFAULT_MAX_BACKOFF_MS,
-            bad_statuses: vec![
-                HTTP_STATUS_FORBIDDEN,
-                HTTP_STATUS_TOO_MANY_REQUESTS,
-                HTTP_STATUS_SERVICE_UNAVAILABLE,
-            ],
-            challenge_markers: vec![
-                "cf-browser-verification".into(),
-                "attention required".into(),
-                "access denied".into(),
-                "captcha".into(),
-            ],
-        }
-    }
-}
 
 #[derive(Debug, Clone, Default)]
 struct ProxyRecord {
@@ -132,22 +48,6 @@ impl ProxyRecord {
 
 /// Maximum number of per-response ledger entries kept in memory.
 pub const MAX_LEDGER_ENTRIES: usize = 4_096;
-
-/// Redacted per-response egress ledger entry recorded by [`ProxyHealth`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct EgressLedgerEntry {
-    /// Request URL.
-    pub url: String,
-    /// HTTP status code (`0` on transport failure or block).
-    pub status: u16,
-    /// Proxy URL with credentials redacted.
-    pub proxy: String,
-    /// Timestamp in Unix epoch milliseconds.
-    pub timestamp_epoch_ms: u64,
-    /// Resulting proxy health status after this response.
-    pub status_after: ProxyHealthStatus,
-}
 
 #[derive(Debug, Default)]
 struct State {
@@ -424,24 +324,6 @@ impl ProxyHealth {
     }
 }
 
-fn contains_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
-    let Some((&first, rest)) = needle.split_first() else {
-        return true;
-    };
-    if needle.len() > haystack.len() {
-        return false;
-    }
-    let limit = haystack.len() - needle.len();
-    for start in 0..=limit {
-        if haystack[start].eq_ignore_ascii_case(&first)
-            && haystack[start + 1..start + needle.len()].eq_ignore_ascii_case(rest)
-        {
-            return true;
-        }
-    }
-    false
-}
-
 fn redact_proxy(raw: &str) -> String {
     let Some((scheme, rest)) = raw.split_once("://") else {
         return "<redacted>".to_owned();
@@ -533,6 +415,8 @@ mod tests {
     use seleniumbase_rs_plugin::{CapabilitySet, PluginSet, RequestView, ResourceKind};
     use seleniumbase_rs_plugin_testing::drive_response;
 
+    use antibot_detector::challenge::DEFAULT_CHALLENGE_MARKERS;
+
     use super::*;
 
     #[test]
@@ -587,6 +471,15 @@ mod tests {
             b"attention required"
         ));
         assert!(contains_ascii_ignore_case(b"CAPTCHA", b"captcha"));
-        assert!(!contains_ascii_ignore_case(b"captch", b"captcha"));
+        assert!(
+            !contains_ascii_ignore_case(b"captch", b"captcha"),
+            "truncated needle must not match"
+        );
+        let default_cfg = ProxyHealthConfig::default();
+        assert_eq!(
+            default_cfg.challenge_markers.len(),
+            DEFAULT_CHALLENGE_MARKERS.len(),
+            "ProxyHealthConfig default markers should match canonical DEFAULT_CHALLENGE_MARKERS"
+        );
     }
 }

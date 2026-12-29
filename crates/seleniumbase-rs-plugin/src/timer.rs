@@ -97,3 +97,34 @@ impl Clock {
         self.timer.now_ms()
     }
 }
+
+/// Polls a batch of `Unpin` fallible futures concurrently, short-circuiting on
+/// the first `Err` and resolving to `Ok(())` once all complete.
+///
+/// # Errors
+///
+/// Returns the first error yielded by any future in `futures`.
+pub async fn try_join_all<T, E, F>(futures: Vec<F>) -> std::result::Result<(), E>
+where
+    F: Future<Output = std::result::Result<T, E>> + Unpin,
+{
+    let mut pending: Vec<Option<F>> = futures.into_iter().map(Some).collect();
+    poll_fn(move |cx| {
+        let mut all_done = true;
+        for slot in &mut pending {
+            if let Some(fut) = slot.as_mut() {
+                match Pin::new(fut).poll(cx) {
+                    Poll::Ready(Ok(_)) => *slot = None,
+                    Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+                    Poll::Pending => all_done = false,
+                }
+            }
+        }
+        if all_done {
+            Poll::Ready(Ok(()))
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}

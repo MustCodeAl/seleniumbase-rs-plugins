@@ -209,7 +209,7 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// `password` as a control-port QuotedString: in double quotes, with `\` and
+/// `password` as a control-port `QuotedString`: in double quotes, with `\` and
 /// `"` escaped. A line break cannot be sent and is refused.
 pub(crate) fn quote(password: &str) -> Result<String, ControlError> {
     if password.contains(['\r', '\n']) {
@@ -376,7 +376,7 @@ fn read_cookie(path: &Path) -> Result<Vec<u8>, ControlError> {
         source,
     })?;
     let mut bytes = Vec::new();
-    file.take(COOKIE_LENGTH as u64 + 1)
+    file.take(u64::try_from(COOKIE_LENGTH).unwrap_or(u64::MAX) + 1)
         .read_to_end(&mut bytes)
         .map_err(|source| ControlError::Io {
             context: format!("cannot read the cookie file {}", path.display()),
@@ -667,7 +667,10 @@ mod tests {
             status: 250,
             lines: vec!["PROTOCOLINFO 1".into(), "OK".into()],
         };
-        assert!(auth_methods(&none).is_empty());
+        assert!(
+            auth_methods(&none).is_empty(),
+            "expected no auth methods when PROTOCOLINFO omits AUTH line"
+        );
         let null = Reply {
             status: 250,
             lines: vec!["AUTH METHODS=NULL".into()],

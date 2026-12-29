@@ -1,0 +1,13 @@
+[package]
+name = "seleniumbase-rs-cert-trust"
+description = "Zero-dependency pure-Rust X.509 PEM/DER SPKI SHA-256 pin extraction and validation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

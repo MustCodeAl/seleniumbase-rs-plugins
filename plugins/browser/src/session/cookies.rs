@@ -86,16 +86,16 @@ fn choice(
     fields: &Fields,
     field: &'static str,
     allowed: &[&'static str],
-    lenient: bool,
+    mode: ParseMode,
 ) -> std::result::Result<Option<&'static str>, CookieError> {
     match fields.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => match allowed.iter().copied().find(|k| *k == text.as_str()) {
             Some(known) => Ok(Some(known)),
-            None if lenient => Ok(None),
+            None if mode.is_lenient() => Ok(None),
             None => Err(CookieError::UnknownChoice(field)),
         },
-        Some(_) if lenient => Ok(None),
+        Some(_) if mode.is_lenient() => Ok(None),
         Some(_) => Err(CookieError::NotText(field)),
     }
 }
@@ -110,23 +110,23 @@ fn expiry(fields: &Fields) -> std::result::Result<Option<f64>, CookieError> {
     }
 }
 
-fn source_port(fields: &Fields, lenient: bool) -> std::result::Result<Option<i64>, CookieError> {
+fn source_port(fields: &Fields, mode: ParseMode) -> std::result::Result<Option<i64>, CookieError> {
     const MAX_TCP_PORT: i64 = 65_535;
     match fields.get("sourcePort") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(port)) => match port.as_i64() {
             Some(port) if port == -1 || (1..=MAX_TCP_PORT).contains(&port) => Ok(Some(port)),
-            _ if lenient => Ok(None),
+            _ if mode.is_lenient() => Ok(None),
             _ => Err(CookieError::Invalid("`sourcePort` is not a port number")),
         },
-        Some(_) if lenient => Ok(None),
+        Some(_) if mode.is_lenient() => Ok(None),
         Some(_) => Err(CookieError::Invalid("`sourcePort` is not a number")),
     }
 }
 
 fn partition_key(
     fields: &Fields,
-    lenient: bool,
+    mode: ParseMode,
 ) -> std::result::Result<Option<Value>, CookieError> {
     match fields.get("partitionKey") {
         None | Some(Value::Null) => Ok(None),
@@ -140,10 +140,10 @@ fn partition_key(
                 }
                 Ok(Some(Value::Object(key)))
             }
-            _ if lenient => Ok(None),
+            _ if mode.is_lenient() => Ok(None),
             _ => Err(CookieError::Invalid("`partitionKey` has no `topLevelSite`")),
         },
-        Some(_) if lenient => Ok(None),
+        Some(_) if mode.is_lenient() => Ok(None),
         Some(_) => Err(CookieError::Invalid(
             "`partitionKey` is not text or an object",
         )),
@@ -152,7 +152,6 @@ fn partition_key(
 
 impl Cookie {
     pub(crate) fn parse(cookie: &Value, mode: ParseMode) -> std::result::Result<Self, CookieError> {
-        let lenient = mode.is_lenient();
         let Some(fields) = cookie.as_object() else {
             return Err(CookieError::Invalid("it is not an object"));
         };
@@ -172,11 +171,11 @@ impl Cookie {
             expires: expiry(fields)?,
             http_only: flag(fields, "httpOnly")?,
             secure: flag(fields, "secure")?,
-            same_site: choice(fields, "sameSite", SAME_SITE, lenient)?,
-            priority: choice(fields, "priority", PRIORITY, lenient)?,
-            source_scheme: choice(fields, "sourceScheme", SOURCE_SCHEME, lenient)?,
-            source_port: source_port(fields, lenient)?,
-            partition_key: partition_key(fields, lenient)?,
+            same_site: choice(fields, "sameSite", SAME_SITE, mode)?,
+            priority: choice(fields, "priority", PRIORITY, mode)?,
+            source_scheme: choice(fields, "sourceScheme", SOURCE_SCHEME, mode)?,
+            source_port: source_port(fields, mode)?,
+            partition_key: partition_key(fields, mode)?,
         })
     }
 

@@ -1,10 +1,11 @@
 //! A seleniumbase-rs plugin. Rename the crate to `seleniumbase-rs-plugin-<name>`.
 
 use seleniumbase_rs_plugin::{
-    async_trait, Capability, Category, Metadata, PageHandle, Plugin, Result,
+    Capability, Category, Metadata, PageHandle, Plugin, Result, async_trait,
 };
 
 /// Says hello in the console of every page.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Hello;
 
 #[async_trait]
@@ -23,19 +24,19 @@ impl Plugin for Hello {
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
-        page.add_init_script("console.log('hello from a plugin')").await
+        page.add_init_script("console.log('hello from a plugin')")
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seleniumbase_rs_plugin::PluginSet;
-    use seleniumbase_rs_plugin_testing::{block_on, Call, RecordingPage};
+    use seleniumbase_rs_plugin::{BrowserFamily, Engine, LaunchContext, PluginSet};
+    use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on};
 
     #[test]
     fn a_strict_set_accepts_it() {
-        use seleniumbase_rs_plugin::{BrowserFamily, Engine, LaunchContext};
         let set = PluginSet::strict().with(Hello).unwrap();
         let context = LaunchContext {
             engine: Engine::Cdp,
@@ -50,6 +51,12 @@ mod tests {
     fn every_page_says_hello() {
         let page = RecordingPage::new();
         block_on(PluginSet::new().with(Hello).unwrap().on_page_created(&page)).unwrap();
-        assert_eq!(page.calls(), [Call::InitScript("console.log('hello from a plugin')".into())]);
+        assert_eq!(
+            page.calls(),
+            [Call::InitScript(
+                "console.log('hello from a plugin')".into()
+            )],
+            "expected Hello plugin to register its init script"
+        );
     }
 }

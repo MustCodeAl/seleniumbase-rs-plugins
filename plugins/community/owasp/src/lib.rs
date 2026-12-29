@@ -2,7 +2,7 @@
 //! plugin for [seleniumbase-rs](https://github.com/MustCodeAl/seleniumbase-rs).
 //!
 //! Strictly defensive and passive: inspects HTTP headers, CSP ASTs, CORS posture, cookies,
-//! Base64URL JWT structures, DOM/storage exposure, `postMessage('*')` sinks, and client-side
+//! `Base64URL` JWT structures, DOM/storage exposure, `postMessage('*')` sinks, and client-side
 //! library versions without generating exploit payloads, fuzzing, or altering network traffic.
 //!
 //! # Example

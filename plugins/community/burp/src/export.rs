@@ -242,13 +242,10 @@ impl BurpXmlExport {
         let items_open_end_rel = xml[items_open_start..]
             .find('>')
             .ok_or_else(|| BurpError::InvalidXml("unterminated <items> opening tag".to_owned()))?;
-        let items_open_tag = &xml[items_open_start..items_open_start + items_open_end_rel + 1];
+        let items_open_tag = &xml[items_open_start..=(items_open_start + items_open_end_rel)];
         let burp_version = extract_attr(items_open_tag, "burpVersion")
-            .map(unescape_xml)
-            .unwrap_or_else(|| DEFAULT_BURP_VERSION.to_owned());
-        let export_time = extract_attr(items_open_tag, "exportTime")
-            .map(unescape_xml)
-            .unwrap_or_default();
+            .map_or_else(|| DEFAULT_BURP_VERSION.to_owned(), unescape_xml);
+        let export_time = extract_attr(items_open_tag, "exportTime").map_or_default(unescape_xml);
 
         let body_start = items_open_start + items_open_end_rel + 1;
         let body_end = xml[body_start..]
@@ -292,15 +289,12 @@ pub fn export_har_1_2(items: &[BurpHttpItem]) -> Value {
                 .iter()
                 .map(|(name, value)| json!({ "name": name, "value": value }))
                 .collect();
-            let query_string: Vec<Value> = Url::parse(&item.url)
-                .ok()
-                .map(|parsed| {
-                    parsed
-                        .query_pairs()
-                        .map(|(key, value)| json!({ "name": key, "value": value }))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let query_string: Vec<Value> = Url::parse(&item.url).map_or_default(|parsed| {
+                parsed
+                    .query_pairs()
+                    .map(|(key, value)| json!({ "name": key, "value": value }))
+                    .collect()
+            });
 
             let (resp_text, resp_encoding) = match std::str::from_utf8(resp_body) {
                 Ok(text) => (text.to_owned(), None),
@@ -610,7 +604,7 @@ fn extract_tag<'xml>(block: &'xml str, tag: &str) -> Result<(String, &'xml str)>
     let open_end_rel = after_prefix
         .find('>')
         .ok_or_else(|| BurpError::InvalidXml(format!("unterminated <{tag}> tag")))?;
-    let open_tag = &block[open_start..open_start + prefix.len() + open_end_rel + 1];
+    let open_tag = &block[open_start..=(open_start + prefix.len() + open_end_rel)];
     if open_tag.ends_with("/>") {
         return Ok((open_tag.to_owned(), ""));
     }

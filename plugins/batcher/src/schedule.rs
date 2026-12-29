@@ -242,11 +242,12 @@ fn parse_field(field: &str, min: u8, max: u8) -> Result<Vec<u8>> {
 /// Howard Hinnant civil-from-days algorithm in UTC (`1970-01-01` = Thursday = 4).
 fn decompose_utc_minute(epoch_secs: u64) -> (u8, u8, u8, u8, u8) {
     let total_mins = epoch_secs / SECONDS_PER_MINUTE;
-    let minute = (total_mins % SECONDS_PER_MINUTE) as u8;
+    let minute = u8::try_from(total_mins % SECONDS_PER_MINUTE).unwrap_or(0);
     let total_hours = total_mins / SECONDS_PER_MINUTE;
-    let hour = (total_hours % HOURS_PER_DAY) as u8;
-    let days = (total_hours / HOURS_PER_DAY) as i64;
-    let weekday = ((days + UNIX_EPOCH_WEEKDAY_OFFSET).rem_euclid(DAYS_PER_WEEK)) as u8;
+    let hour = u8::try_from(total_hours % HOURS_PER_DAY).unwrap_or(0);
+    let days = i64::try_from(total_hours / HOURS_PER_DAY).unwrap_or(i64::MAX);
+    let weekday =
+        u8::try_from((days + UNIX_EPOCH_WEEKDAY_OFFSET).rem_euclid(DAYS_PER_WEEK)).unwrap_or(0);
 
     let shifted_days = days + CIVIL_EPOCH_DAY_SHIFT;
     let day_of_era = shifted_days.rem_euclid(DAYS_PER_ERA);
@@ -265,7 +266,13 @@ fn decompose_utc_minute(epoch_secs: u64) -> (u8, u8, u8, u8, u8) {
         } else {
             JAN_FEB_WRAP_OFFSET
         };
-    (month as u8, day as u8, hour, minute, weekday)
+    (
+        u8::try_from(month).unwrap_or(1),
+        u8::try_from(day).unwrap_or(1),
+        hour,
+        minute,
+        weekday,
+    )
 }
 
 #[cfg(test)]

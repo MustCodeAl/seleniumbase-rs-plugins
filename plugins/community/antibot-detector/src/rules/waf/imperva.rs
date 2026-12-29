@@ -1,3 +1,7 @@
+use crate::challenge::contains_ascii_ignore_case;
+use crate::challenge::markers::{
+    IMPERVA_IINFO_HEADER, IMPERVA_INCIDENT, IMPERVA_PARDON_TITLE, ProtectionVendor,
+};
 use crate::rules::context::DetectionContext;
 use crate::rules::{CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, CONFIDENCE_STRONG};
 use crate::types::{
@@ -74,10 +78,12 @@ fn detect_cookies(
                 CONFIDENCE_STRONG,
             ));
             *is_blocked = true;
-        } else if name_lower == "reese84" {
+        } else if let Some(clearance) = ProtectionVendor::Imperva.clearance_cookie()
+            && name_lower == clearance
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
-                "reese84",
+                clearance,
                 &cookie.name,
                 CONFIDENCE_HIGH,
             ));
@@ -118,7 +124,8 @@ fn detect_challenge_markers(
             "request unsuccessful. incapsula incident id:",
             "Incapsula block incident notice",
         ),
-        ("incapsula incident id", "Incapsula incident ID marker"),
+        (IMPERVA_INCIDENT, "Incapsula incident ID marker"),
+        (IMPERVA_PARDON_TITLE, "Imperva pardon interruption title"),
         ("incapsula-block-page", "incapsula-block-page id/class"),
         (
             "_incapsula_resource?swkmtdir=",
@@ -141,15 +148,16 @@ fn detect_challenge_markers(
 
 fn detect_headers(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for (key, val) in ctx.headers {
-        let lower_key = key.to_ascii_lowercase();
-        if lower_key == "x-iinfo" {
+        if key.eq_ignore_ascii_case(IMPERVA_IINFO_HEADER) {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
-                "x-iinfo",
+                IMPERVA_IINFO_HEADER,
                 format!("{key}: {val}"),
                 CONFIDENCE_HIGH,
             ));
-        } else if lower_key == "x-cdn" && val.to_ascii_lowercase().contains("incapsula") {
+        } else if key.eq_ignore_ascii_case("x-cdn")
+            && contains_ascii_ignore_case(val.as_bytes(), b"incapsula")
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
                 "x-cdn-incapsula",

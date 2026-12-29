@@ -1,3 +1,5 @@
+//! Integration tests for `antibot-detector` heuristic rules.
+
 use std::collections::HashMap;
 
 use antibot_detector::{
@@ -16,7 +18,10 @@ fn clean_page_returns_no_detections() {
 
     let page = Page::new(html).with_cookies(cookies);
     let page_results = detector.detect(&page).expect("detection should succeed");
-    assert!(page_results.is_empty());
+    assert!(
+        page_results.is_empty(),
+        "clean page should produce no detections, got {page_results:?}"
+    );
 }
 
 #[test]

@@ -30,7 +30,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    /// Canonical snake_case event name.
+    /// Canonical `snake_case` event name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -160,25 +160,25 @@ impl TimelineBuilder {
         let prev = self.cursor.unwrap_or(to);
         let dx = to.x - prev.x;
         let dy = to.y - prev.y;
-        let ds = dx.hypot(dy);
-        let dt_s = dt_ms / MS_PER_SECOND;
+        let step_dist = dx.hypot(dy);
+        let elapsed_secs = dt_ms / MS_PER_SECOND;
 
-        let velocity = if dt_s > MIN_DT_EPSILON {
-            ds / dt_s
+        let velocity = if elapsed_secs > MIN_DT_EPSILON {
+            step_dist / elapsed_secs
         } else {
             0.0
         };
 
         let (accel, jerk, curvature) =
-            if dt_s > MIN_DT_EPSILON && self.stroke_state.samples_in_stroke > 0 {
+            if elapsed_secs > MIN_DT_EPSILON && self.stroke_state.samples_in_stroke > 0 {
                 let accel = self
                     .stroke_state
                     .prev_velocity
-                    .map_or(0.0, |v0| (velocity - v0) / dt_s);
+                    .map_or(0.0, |v0| (velocity - v0) / elapsed_secs);
                 let jerk = self
                     .stroke_state
                     .prev_accel
-                    .map_or(0.0, |a0| (accel - a0) / dt_s);
+                    .map_or(0.0, |a0| (accel - a0) / elapsed_secs);
                 let curvature = self
                     .stroke_state
                     .prev_vec
@@ -190,10 +190,10 @@ impl TimelineBuilder {
                 (0.0, 0.0, 0.0)
             };
 
-        if dt_s > MIN_DT_EPSILON {
+        if elapsed_secs > MIN_DT_EPSILON {
             self.stroke_state.samples_in_stroke += 1;
             self.stroke_state.prev_velocity = Some(velocity);
-            if ds > GEOMETRY_EPSILON {
+            if step_dist > GEOMETRY_EPSILON {
                 self.stroke_state.prev_vec = Some((dx, dy));
             }
         }

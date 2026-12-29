@@ -1,3 +1,5 @@
+use crate::challenge::contains_ascii_ignore_case;
+use crate::challenge::markers::{DATADOME_HEADER, DATADOME_HOST, ProtectionVendor};
 use crate::rules::context::DetectionContext;
 use crate::rules::{CONFIDENCE_DEFINITIVE, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM, CONFIDENCE_STRONG};
 use crate::types::{
@@ -48,7 +50,9 @@ pub(crate) fn detect(ctx: &DetectionContext<'_>) -> Option<BotProtectionResult> 
 fn detect_cookies(ctx: &DetectionContext<'_>, signals: &mut Vec<DetectionSignal>) {
     for cookie in ctx.cookies {
         let name = cookie.name.trim();
-        if name.eq_ignore_ascii_case("datadome") {
+        if let Some(clearance) = ProtectionVendor::DataDome.clearance_cookie()
+            && name.eq_ignore_ascii_case(clearance)
+        {
             signals.push(DetectionSignal::new(
                 SignalKind::Cookie,
                 "datadome_cookie",
@@ -71,15 +75,11 @@ fn detect_captcha_iframe(
     signals: &mut Vec<DetectionSignal>,
     is_blocked: &mut bool,
 ) {
-    if ctx.html_lower.contains("geo.captcha-delivery.com/captcha")
-        || ctx.html_lower.contains("geo.captcha-delivery.com")
-        || ctx.html_lower.contains("ct.captcha-delivery.com")
-        || (ctx.html_lower.contains("<iframe") && ctx.html_lower.contains("captcha-delivery.com"))
-    {
+    if ctx.html_lower.contains(DATADOME_HOST) {
         signals.push(DetectionSignal::new(
             SignalKind::Iframe,
             "datadome_captcha_iframe",
-            "captcha-delivery.com",
+            DATADOME_HOST,
             CONFIDENCE_DEFINITIVE,
         ));
         *is_blocked = true;
@@ -165,10 +165,9 @@ fn detect_headers(
     is_blocked: &mut bool,
 ) {
     for (key, val) in ctx.headers {
-        let lower_key = key.to_ascii_lowercase();
-        if lower_key == "x-datadome"
-            || lower_key == "x-datadome-cid"
-            || lower_key == "x-datadome-response"
+        if key.eq_ignore_ascii_case(DATADOME_HEADER)
+            || key.eq_ignore_ascii_case("x-datadome-cid")
+            || key.eq_ignore_ascii_case("x-datadome-response")
         {
             signals.push(DetectionSignal::new(
                 SignalKind::Header,
@@ -176,7 +175,9 @@ fn detect_headers(
                 format!("{key}: {val}"),
                 CONFIDENCE_DEFINITIVE,
             ));
-            if val.eq_ignore_ascii_case("block") || val.contains("captcha") {
+            if val.eq_ignore_ascii_case("block")
+                || contains_ascii_ignore_case(val.as_bytes(), b"captcha")
+            {
                 *is_blocked = true;
             }
         }

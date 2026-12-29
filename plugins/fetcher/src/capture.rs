@@ -151,7 +151,7 @@ fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const INPUT_CHUNK_BYTES: usize = 3;
     const OUTPUT_GROUP_CHARS: usize = 4;
-    const SEXTET_MASK: usize = 0x3f;
+    const SEXTET_MASK: u32 = 0x3f;
     const HIGH_BYTE_SHIFT: u32 = 16;
     const MID_BYTE_SHIFT: u32 = 8;
     const FIRST_SEXTET_SHIFT: u32 = 18;
@@ -164,19 +164,16 @@ fn base64(bytes: &[u8]) -> String {
         let packed = (u32::from(chunk[0]) << HIGH_BYTE_SHIFT)
             | (u32::from(*chunk.get(1).unwrap_or(&0)) << MID_BYTE_SHIFT)
             | u32::from(*chunk.get(2).unwrap_or(&0));
-        out.push(char::from(
-            ALPHABET[(packed >> FIRST_SEXTET_SHIFT) as usize & SEXTET_MASK],
-        ));
-        out.push(char::from(
-            ALPHABET[(packed >> SECOND_SEXTET_SHIFT) as usize & SEXTET_MASK],
-        ));
+        let sextet = |shift: u32| usize::try_from((packed >> shift) & SEXTET_MASK).unwrap_or(0);
+        out.push(char::from(ALPHABET[sextet(FIRST_SEXTET_SHIFT)]));
+        out.push(char::from(ALPHABET[sextet(SECOND_SEXTET_SHIFT)]));
         out.push(if chunk.len() > 1 {
-            char::from(ALPHABET[(packed >> THIRD_SEXTET_SHIFT) as usize & SEXTET_MASK])
+            char::from(ALPHABET[sextet(THIRD_SEXTET_SHIFT)])
         } else {
             '='
         });
         out.push(if chunk.len() > 2 {
-            char::from(ALPHABET[packed as usize & SEXTET_MASK])
+            char::from(ALPHABET[sextet(0)])
         } else {
             '='
         });

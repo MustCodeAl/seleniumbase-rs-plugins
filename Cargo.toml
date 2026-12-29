@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/cert-trust",
+    "crates/security-common",
     "crates/seleniumbase-rs-plugin",
     "crates/seleniumbase-rs-plugin-testing",
     "crates/seleniumbase-rs-plugins-builtin",
@@ -12,6 +14,7 @@ members = [
     "plugins/fetcher",
     "plugins/json-capture",
     "plugins/proxy-health",
+    "plugins/renderer",
     "plugins/response-cache",
     "plugins/shield",
     # Community plugins
@@ -31,28 +34,80 @@ members = [
 exclude = ["template"]
 
 [workspace.package]
-version = "0.17.0"
+version = "0.19.0"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT"
 repository = "https://github.com/MustCodeAl/seleniumbase-rs-plugins"
 
 [workspace.dependencies]
-seleniumbase-rs = { version = "0.18.0", git = "https://github.com/MustCodeAl/seleniumbase-rs", tag = "v0.18.0", default-features = false }
-seleniumbase-rs-plugin = { path = "crates/seleniumbase-rs-plugin" }
-seleniumbase-rs-plugin-testing = { path = "crates/seleniumbase-rs-plugin-testing" }
-seleniumbase-rs-plugin-batcher = { path = "plugins/batcher", version = "0.17.0" }
-seleniumbase-rs-plugin-browser = { path = "plugins/browser", version = "0.17.0" }
-seleniumbase-rs-plugin-crawler = { path = "plugins/crawler", version = "0.17.0" }
-seleniumbase-rs-plugin-extractor = { path = "plugins/extractor", version = "0.17.0" }
-seleniumbase-rs-plugin-fetcher = { path = "plugins/fetcher", version = "0.17.0" }
-seleniumbase-rs-plugin-json-capture = { path = "plugins/json-capture", version = "0.17.0" }
-seleniumbase-rs-plugin-proxy-health = { path = "plugins/proxy-health", version = "0.17.0" }
-seleniumbase-rs-plugin-response-cache = { path = "plugins/response-cache", version = "0.17.0" }
-seleniumbase-rs-plugin-shield = { path = "plugins/shield", version = "0.17.0" }
+seleniumbase-rs = { version = "0.18.3", git = "https://github.com/MustCodeAl/seleniumbase-rs", tag = "v0.18.3", default-features = false }
+antibot-detector = { path = "plugins/community/antibot-detector", version = "0.19.0", default-features = false }
+seleniumbase-rs-cert-trust = { path = "crates/cert-trust", version = "0.19.0" }
+seleniumbase-rs-security-common = { path = "crates/security-common", version = "0.19.0" }
+seleniumbase-rs-plugin = { path = "crates/seleniumbase-rs-plugin", version = "0.19.0" }
+seleniumbase-rs-plugin-testing = { path = "crates/seleniumbase-rs-plugin-testing", version = "0.19.0" }
+seleniumbase-rs-plugin-batcher = { path = "plugins/batcher", version = "0.19.0" }
+seleniumbase-rs-plugin-browser = { path = "plugins/browser", version = "0.19.0" }
+seleniumbase-rs-plugin-crawler = { path = "plugins/crawler", version = "0.19.0" }
+seleniumbase-rs-plugin-extractor = { path = "plugins/extractor", version = "0.19.0" }
+seleniumbase-rs-plugin-fetcher = { path = "plugins/fetcher", version = "0.19.0" }
+seleniumbase-rs-plugin-json-capture = { path = "plugins/json-capture", version = "0.19.0" }
+seleniumbase-rs-plugin-proxy-health = { path = "plugins/proxy-health", version = "0.19.0" }
+seleniumbase-rs-plugin-renderer = { path = "plugins/renderer", version = "0.19.0" }
+seleniumbase-rs-plugin-response-cache = { path = "plugins/response-cache", version = "0.19.0" }
+seleniumbase-rs-plugin-shield = { path = "plugins/shield", version = "0.19.0" }
 async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.23"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3.27"
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["io-util", "net", "rt", "sync", "time"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tracing = "0.1"
+url = "2.5"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "allow"
+panic_in_result_fn = "warn"
+missing_panics_doc = "warn"
+missing_errors_doc = "warn"
+missing_assert_message = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+exhaustive_enums = "warn"
+string_add = "warn"
+wildcard_imports = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+as_conversions = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"

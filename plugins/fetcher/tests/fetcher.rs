@@ -17,14 +17,24 @@ use seleniumbase_rs_plugin_testing::{
 };
 use serde_json::{Value, json};
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn fetcher(config: Value) -> Fetcher {
-    Fetcher::configure(&config).unwrap()
+    Fetcher::configure(&config).expect("configure test fetcher")
 }
 
 fn set_with(fetcher: Fetcher) -> PluginSet {
-    PluginSet::strict().with(fetcher).unwrap()
+    PluginSet::strict()
+        .with(fetcher)
+        .expect("register test fetcher")
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn config_error(config: Value) -> String {
     match Fetcher::configure(&config) {
         Err(ref err) => match err.config_message() {
@@ -138,8 +148,14 @@ fn blocking_rules_come_first_and_cover_kinds_and_patterns() {
         interest.rules[2].action,
         RuleAction::SetHeaders(_)
     ));
-    assert!(interest.observe.is_empty());
-    assert!(interest.intercept.is_empty());
+    assert!(
+        interest.observe.is_empty(),
+        "expected no observe filters for rule-only config"
+    );
+    assert!(
+        interest.intercept.is_empty(),
+        "expected no intercept filters for rule-only config"
+    );
 }
 
 #[test]
@@ -191,9 +207,16 @@ fn respond(set: &PluginSet, url: &str, mime: &str, body: Option<&[u8]>) {
     feed(set, response);
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn shared(config: Value) -> (Arc<Fetcher>, PluginSet) {
-    let plugin = Arc::new(Fetcher::configure(&config).unwrap());
-    let set = PluginSet::strict().with_shared(plugin.clone()).unwrap();
+    let plugin = Arc::new(Fetcher::configure(&config).expect("configure test fetcher"));
+    let plugin_clone = Arc::clone(&plugin);
+    let set = PluginSet::strict()
+        .with_shared(plugin_clone)
+        .expect("register shared test fetcher");
     (plugin, set)
 }
 
@@ -318,8 +341,9 @@ fn without_the_bodies_capability_a_record_has_no_body() {
     let plugin = Arc::new(fetcher(json!({ "capture": ["*"] })));
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::NetObserve);
+    let plugin_clone = Arc::clone(&plugin);
     let set = PluginSet::strict()
-        .with_grants_shared(plugin.clone(), grants)
+        .with_grants_shared(plugin_clone, grants)
         .unwrap();
     respond(&set, "https://a.test/x", "text/plain", Some(b"hello"));
     assert_eq!(plugin.captured()[0].text, None);
@@ -564,7 +588,10 @@ fn warm_up_false_fetches_from_wherever_the_tab_is() {
     let input = json!({ "urls": ["https://a.test/1"], "warm_up": false });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
     block_on(set.task("fetcher").unwrap().run(&cx)).unwrap();
-    assert!(navigations(&browser.page).is_empty());
+    assert!(
+        navigations(&browser.page).is_empty(),
+        "expected no warm-up navigation when warm_up is false"
+    );
     assert_eq!(sink.lines()[0]["text"], "one");
 }
 
@@ -614,7 +641,10 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
         "{error}"
     );
     assert!(sink.lines().is_empty(), "{:?}", sink.lines());
-    assert!(navigations(&browser.page).is_empty());
+    assert!(
+        navigations(&browser.page).is_empty(),
+        "expected no navigations when page.navigate capability is missing"
+    );
     assert!(browser.page.calls().contains(&Call::Close));
 }
 
@@ -624,7 +654,8 @@ fn the_task_pauses_between_fetches_by_the_clock() {
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let timer = Arc::new(ManualTimer::new());
-    let clock = Clock::new(timer.clone());
+    let timer_clone = Arc::clone(&timer);
+    let clock = Clock::new(timer_clone);
     let input = json!({ "urls": ["https://a.test/1", "https://a.test/2"], "delay_ms": 500, "warm_up": false });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
     let mut future = std::pin::pin!(set.task("fetcher").unwrap().run(&cx));

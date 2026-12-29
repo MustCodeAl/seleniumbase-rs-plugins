@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use seleniumbase_rs_plugin::{PluginError, Result};
+use seleniumbase_rs_plugin::{PluginError, Result, http_origin};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ pub const MAX_DELAY_MS: u64 = 60_000;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Job {
+    /// Target `http://` or `https://` URL to fetch.
     pub url: String,
     /// At most this many bytes of the body; never more than `max_body_bytes`.
     #[serde(default)]
@@ -55,8 +56,13 @@ pub struct Job {
 }
 
 impl Job {
+    /// Parses a JSON job payload into a validated [`Job`] specification.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Config`] when the JSON value does not match [`Job`]'s schema.
     pub fn parse(job: &Value) -> Result<Self> {
-        serde_json::from_value(job.clone())
+        <Self as serde::Deserialize>::deserialize(job)
             .map_err(|error| PluginError::config_source("fetcher: bad job", error))
     }
 
@@ -75,6 +81,10 @@ impl Job {
 
     /// The expression that fetches the URL. Both values travel as a JSON
     /// literal, so a URL cannot step out of its string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Config`] when [`Self::url`] is not a valid `http` or `https` URL.
     pub fn script(&self, max_body_bytes: usize) -> Result<String> {
         check_url(&self.url)?;
         let max = self
@@ -152,7 +162,7 @@ impl Default for TaskInput {
 
 impl TaskInput {
     pub(crate) fn parse(input: &Value) -> Result<Self> {
-        let parsed: Self = serde_json::from_value(input.clone())
+        let parsed = <Self as serde::Deserialize>::deserialize(input)
             .map_err(|error| PluginError::config_source("fetcher: bad task input", error))?;
         if parsed.urls.is_empty() {
             return Err(PluginError::Config(
@@ -177,16 +187,8 @@ impl TaskInput {
     }
 
     pub(crate) fn jobs(&self) -> Vec<(String, Job)> {
-        self.urls
-            .iter()
-            .map(|url| (url.clone(), self.to_job(url)))
-            .collect()
-    }
-
-    /// Converts a URL in the task to a full [`Job`].
-    fn to_job(&self, url: &str) -> Job {
-        Job {
-            url: url.to_owned(),
+        let template = Job {
+            url: String::new(),
             max_bytes: None,
             mode: self.mode.clone(),
             wait_for: self.wait_for.clone(),
@@ -197,40 +199,22 @@ impl TaskInput {
             actions: self.actions.clone(),
             extract: self.extract.clone(),
             markdown: self.markdown,
-        }
+        };
+        self.urls
+            .iter()
+            .map(|url| {
+                let mut job = template.clone();
+                url.clone_into(&mut job.url);
+                (url.to_owned(), job)
+            })
+            .collect()
     }
 }
 
 /// The scheme, host and port of an `http` or `https` URL, as `origin/`
 /// without the slash; the error says what is wrong with the URL.
 pub(crate) fn origin(url: &str) -> Result<String> {
-    let bad = |why: &str| PluginError::Config(format!("fetcher: `{url}` {why}"));
-    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(bad("has a space or control character"));
-    }
-    const HTTPS_SCHEME: &str = "https://";
-    const HTTP_SCHEME: &str = "http://";
-    let lower = url.to_ascii_lowercase();
-    let scheme_len = if lower.starts_with(HTTPS_SCHEME) {
-        HTTPS_SCHEME.len()
-    } else if lower.starts_with(HTTP_SCHEME) {
-        HTTP_SCHEME.len()
-    } else {
-        return Err(bad("is not an http or https address"));
-    };
-    let rest = &url[scheme_len..];
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() {
-        return Err(bad("has no host"));
-    }
-    if authority.contains('@') {
-        return Err(bad("carries credentials, which are not accepted"));
-    }
-    Ok(format!(
-        "{}{}",
-        &lower[..scheme_len],
-        authority.to_ascii_lowercase()
-    ))
+    http_origin(url).map_err(|why| PluginError::config_source(format!("fetcher: `{url}`"), why))
 }
 
 pub(crate) fn check_url(url: &str) -> Result<()> {

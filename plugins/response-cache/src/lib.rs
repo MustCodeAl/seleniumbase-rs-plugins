@@ -218,19 +218,26 @@ impl Plugin for ResponseCache {
         if !self.config.block_on_cache_hit {
             return Ok(RequestDecision::Continue);
         }
-        let cache = self.clone();
-        let url = request.url.clone();
-        let hit = tokio::task::spawn_blocking(move || cache.lookup(&url))
+        let key = self.cache_key(&request.url);
+        let now_s = now_epoch_s();
+        if !self.store.maybe_fresh_at(&key, now_s) {
+            self.counters.misses.fetch_add(1, Ordering::Relaxed);
+            return Ok(RequestDecision::Continue);
+        }
+        let store = self.store.clone();
+        let hit = tokio::task::spawn_blocking(move || store.get_normalized_at(&key, now_s))
             .await
             .map_err(|e| PluginError::with_source("response-cache: lookup worker failed", e))?
             .map_err(PluginError::from_source)?;
         if let Some(cached) = hit {
+            self.counters.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(RequestDecision::Fulfill(FulfilledResponse::new(
                 cached.status,
                 cached.headers,
                 cached.body.into_bytes(),
             )));
         }
+        self.counters.misses.fetch_add(1, Ordering::Relaxed);
         Ok(RequestDecision::Continue)
     }
 

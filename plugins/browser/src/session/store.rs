@@ -5,11 +5,10 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
-use seleniumbase_rs_plugin::{PluginError, Result};
+use seleniumbase_rs_plugin::{PluginError, PrivateFilePolicy, Result, write_atomic_private};
 use serde_json::{Value, json};
 
 use crate::config::{DEFAULT_SESSION_DIR, SessionConfig, check_name};
@@ -27,8 +26,6 @@ const AES_GCM_NONCE_LEN: usize = 12;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
-#[cfg(unix)]
-const PRIVATE_FILE_MODE: u32 = 0o600;
 
 #[derive(Debug, thiserror::Error)]
 enum StoreError {
@@ -184,27 +181,6 @@ fn create_private_dir(_dir: &Path) -> io::Result<()> {
     ))
 }
 
-#[cfg(unix)]
-fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(PRIVATE_FILE_MODE)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-#[cfg(not(unix))]
-fn write_private_file(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "saving a container needs Unix file permissions",
-    ))
-}
-
 /// Persistent container store rooted at `<session_dir>/<name>.json`.
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -224,8 +200,6 @@ impl fmt::Debug for Store {
             .finish()
     }
 }
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl Store {
     pub(crate) fn from_config(config: &SessionConfig) -> Result<Option<Self>> {
@@ -422,17 +396,21 @@ impl Store {
         } else {
             plain
         };
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let temp = self
-            .dir
-            .join(format!(".{}.{}.{seq}.tmp", self.name, std::process::id()));
-        if let Err(error) = write_private_file(&temp, &bytes) {
-            return Err(cleanup_temp_error(&temp, "write", &self.file, error));
-        }
-        if let Err(error) = fs::rename(&temp, &self.file) {
-            return Err(cleanup_temp_error(&temp, "persist", &self.file, error));
-        }
-        Ok(())
+        write_atomic_private(
+            &self.dir,
+            &self.file,
+            &bytes,
+            PrivateFilePolicy::RequireUnix,
+        )
+        .map_err(|error| {
+            PluginError::with_source(
+                format!(
+                    "browser: cannot persist container `{}`",
+                    self.file.display()
+                ),
+                error,
+            )
+        })
     }
 }
 
@@ -468,24 +446,4 @@ fn decrypt_bytes(key_bytes: &[u8; 32], raw: &[u8]) -> std::result::Result<Vec<u8
         .open_in_place(nonce, Aad::empty(), &mut in_out)
         .map_err(|_| ())?;
     Ok(plain.to_vec())
-}
-
-fn cleanup_temp_error(temp: &Path, action: &str, target: &Path, error: io::Error) -> PluginError {
-    match fs::remove_file(temp) {
-        Ok(()) => PluginError::with_source(
-            format!("browser: cannot {action} container `{}`", target.display()),
-            error,
-        ),
-        Err(cleanup) if cleanup.kind() == io::ErrorKind::NotFound => PluginError::with_source(
-            format!("browser: cannot {action} container `{}`", target.display()),
-            error,
-        ),
-        Err(cleanup) => PluginError::with_source(
-            format!(
-                "browser: cannot {action} container `{}` (temp cleanup failed: {cleanup})",
-                target.display()
-            ),
-            error,
-        ),
-    }
 }

@@ -139,147 +139,179 @@ pub fn parse_forms_from_value(value: &Value) -> Vec<FormInfo> {
 pub fn audit_forms(page_url: &str, forms: &[FormInfo]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let page_lower = page_url.trim().to_ascii_lowercase();
-    let page_is_https = page_lower.starts_with("https://");
-    let page_is_http = page_lower.starts_with("http://");
+    let page_scheme = if page_lower.starts_with("https://") {
+        PageScheme::Https
+    } else if page_lower.starts_with("http://") {
+        PageScheme::Http
+    } else {
+        PageScheme::Other
+    };
 
     for (idx, form) in forms.iter().enumerate() {
-        let form_label = form
-            .id
-            .as_deref()
-            .or(form.name.as_deref())
-            .map_or_else(|| format!("form#{idx}"), str::to_owned);
-        let method = if form.method.is_empty() {
-            "GET"
-        } else {
-            form.method.as_str()
-        };
-        let is_post = method.eq_ignore_ascii_case("POST");
-        let is_get = method.eq_ignore_ascii_case("GET");
-        let action_is_http = form
-            .action
-            .as_deref()
-            .is_some_and(|action| action.trim().to_ascii_lowercase().starts_with("http://"));
-
-        if page_is_https && action_is_http {
-            findings.push(
-                Finding::new(
-                    "OWASP-FORM-INSECURE-ACTION",
-                    "HTTPS page submits `<form>` to plaintext `http://` action URL",
-                    Severity::High,
-                    OwaspCategory::A02CryptographicFailures,
-                    AuditorKind::Dom,
-                )
-                .cwe(cwe::CLEARTEXT_TRANSMISSION)
-                .wstg("WSTG-CRYP-03")
-                .location(page_url.to_owned())
-                .evidence(format!(
-                    "form={form_label}, action={}",
-                    form.action.as_deref().unwrap_or("")
-                ))
-                .description("Submitting form data from an HTTPS page to an `http://` endpoint exposes user inputs in cleartext.")
-                .remediation("Update the form `action` attribute to use `https://`."),
-            );
-        }
-
-        let has_password = form
-            .inputs
-            .iter()
-            .any(|input| input.input_type == "password");
-        if has_password && (page_is_http || is_get) {
-            findings.push(
-                Finding::new(
-                    "OWASP-FORM-PASSWORD-GET-OR-HTTP",
-                    "Password input hosted on `http://` or submitted via `method=\"GET\"`",
-                    Severity::High,
-                    OwaspCategory::A07IdentificationAndAuthenticationFailures,
-                    AuditorKind::Dom,
-                )
-                .cwe(cwe::SENSITIVE_INFO_IN_GET_QUERY)
-                .wstg("WSTG-ATHN-01")
-                .location(page_url.to_owned())
-                .evidence(format!("form={form_label}, method={method}"))
-                .description("Password fields on `http://` pages or `GET` forms leak credentials in transit, URLs, browser history, and server logs.")
-                .remediation("Serve authentication forms over HTTPS and use `method=\"POST\"`."),
-            );
-        }
-
-        if is_post {
-            let has_csrf_hidden = form.inputs.iter().any(|input| {
-                if input.input_type != "hidden" {
-                    return false;
-                }
-                let combined = format!(
-                    "{} {}",
-                    input
-                        .name
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase(),
-                    input.id.as_deref().unwrap_or_default().to_ascii_lowercase()
-                );
-                CSRF_TOKEN_HINTS.iter().any(|hint| combined.contains(hint))
-            });
-            if !has_csrf_hidden {
-                findings.push(
-                    Finding::new(
-                        "OWASP-FORM-POST-MISSING-CSRF-TOKEN",
-                        "`POST` form lacks a hidden CSRF token field",
-                        Severity::Medium,
-                        OwaspCategory::A01BrokenAccessControl,
-                        AuditorKind::Dom,
-                    )
-                    .cwe(cwe::CROSS_SITE_REQUEST_FORGERY)
-                    .wstg("WSTG-SESS-05")
-                    .location(page_url.to_owned())
-                    .evidence(format!("form={form_label}, method=POST"))
-                    .description("State-changing `POST` forms without an anti-CSRF token field may be vulnerable to Cross-Site Request Forgery if SameSite cookies are not strictly enforced.")
-                    .remediation("Include an unpredictable server-validated CSRF token in a hidden input or custom request header."),
-                );
-            }
-        }
-
-        for input in &form.inputs {
-            let name_id = format!(
-                "{} {}",
-                input
-                    .name
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase(),
-                input.id.as_deref().unwrap_or_default().to_ascii_lowercase()
-            );
-            let is_sensitive = input.input_type == "password"
-                || SENSITIVE_INPUT_HINTS
-                    .iter()
-                    .any(|hint| name_id.contains(hint));
-            if is_sensitive
-                && input
-                    .autocomplete
-                    .as_deref()
-                    .is_none_or(|autocomplete| autocomplete.trim().is_empty())
-            {
-                findings.push(
-                    Finding::new(
-                        "OWASP-FORM-SENSITIVE-MISSING-AUTOCOMPLETE",
-                        "Password or sensitive input missing explicit `autocomplete` attribute",
-                        Severity::Info,
-                        OwaspCategory::A05SecurityMisconfiguration,
-                        AuditorKind::Dom,
-                    )
-                    .cwe(cwe::INSUFFICIENTLY_PROTECTED_CREDENTIALS)
-                    .wstg("WSTG-ATHN-06")
-                    .location(page_url.to_owned())
-                    .evidence(format!(
-                        "form={form_label}, input_type={}, name={}",
-                        input.input_type,
-                        input.name.as_deref().unwrap_or("(unnamed)")
-                    ))
-                    .description("Sensitive inputs without an explicit `autocomplete` attribute may be cached or autofilled unexpectedly.")
-                    .remediation("Set `autocomplete=\"off\"`, `current-password`, or `new-password` explicitly on sensitive inputs."),
-                );
-            }
-        }
+        audit_single_form(page_url, page_scheme, idx, form, &mut findings);
     }
 
     findings
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageScheme {
+    Https,
+    Http,
+    Other,
+}
+
+fn audit_single_form(
+    page_url: &str,
+    page_scheme: PageScheme,
+    idx: usize,
+    form: &FormInfo,
+    findings: &mut Vec<Finding>,
+) {
+    let form_label = form
+        .id
+        .as_deref()
+        .or(form.name.as_deref())
+        .map_or_else(|| format!("form#{idx}"), str::to_owned);
+    let method = if form.method.is_empty() {
+        "GET"
+    } else {
+        form.method.as_str()
+    };
+    let is_post = method.eq_ignore_ascii_case("POST");
+    let is_get = method.eq_ignore_ascii_case("GET");
+    let action_is_http = form
+        .action
+        .as_deref()
+        .is_some_and(|action| action.trim().to_ascii_lowercase().starts_with("http://"));
+
+    if page_scheme == PageScheme::Https && action_is_http {
+        findings.push(
+            Finding::new(
+                "OWASP-FORM-INSECURE-ACTION",
+                "HTTPS page submits `<form>` to plaintext `http://` action URL",
+                Severity::High,
+                OwaspCategory::A02CryptographicFailures,
+                AuditorKind::Dom,
+            )
+            .cwe(cwe::CLEARTEXT_TRANSMISSION)
+            .wstg("WSTG-CRYP-03")
+            .location(page_url.to_owned())
+            .evidence(format!(
+                "form={form_label}, action={}",
+                form.action.as_deref().unwrap_or("")
+            ))
+            .description("Submitting form data from an HTTPS page to an `http://` endpoint exposes user inputs in cleartext.")
+            .remediation("Update the form `action` attribute to use `https://`."),
+        );
+    }
+
+    let has_password = form
+        .inputs
+        .iter()
+        .any(|input| input.input_type == "password");
+    if has_password && (page_scheme == PageScheme::Http || is_get) {
+        findings.push(
+            Finding::new(
+                "OWASP-FORM-PASSWORD-GET-OR-HTTP",
+                "Password input hosted on `http://` or submitted via `method=\"GET\"`",
+                Severity::High,
+                OwaspCategory::A07IdentificationAndAuthenticationFailures,
+                AuditorKind::Dom,
+            )
+            .cwe(cwe::SENSITIVE_INFO_IN_GET_QUERY)
+            .wstg("WSTG-ATHN-01")
+            .location(page_url.to_owned())
+            .evidence(format!("form={form_label}, method={method}"))
+            .description("Password fields on `http://` pages or `GET` forms leak credentials in transit, URLs, browser history, and server logs.")
+            .remediation("Serve authentication forms over HTTPS and use `method=\"POST\"`."),
+        );
+    }
+
+    if is_post && !has_hidden_csrf_token(&form.inputs) {
+        findings.push(
+            Finding::new(
+                "OWASP-FORM-POST-MISSING-CSRF-TOKEN",
+                "`POST` form lacks a hidden CSRF token field",
+                Severity::Medium,
+                OwaspCategory::A01BrokenAccessControl,
+                AuditorKind::Dom,
+            )
+            .cwe(cwe::CROSS_SITE_REQUEST_FORGERY)
+            .wstg("WSTG-SESS-05")
+            .location(page_url.to_owned())
+            .evidence(format!("form={form_label}, method=POST"))
+            .description("State-changing `POST` forms without an anti-CSRF token field may be vulnerable to Cross-Site Request Forgery if SameSite cookies are not strictly enforced.")
+            .remediation("Include an unpredictable server-validated CSRF token in a hidden input or custom request header."),
+        );
+    }
+
+    audit_sensitive_input_autocomplete(page_url, &form_label, &form.inputs, findings);
+}
+
+fn has_hidden_csrf_token(inputs: &[FormInputInfo]) -> bool {
+    inputs.iter().any(|input| {
+        if input.input_type != "hidden" {
+            return false;
+        }
+        let combined = format!(
+            "{} {}",
+            input
+                .name
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            input.id.as_deref().unwrap_or_default().to_ascii_lowercase()
+        );
+        CSRF_TOKEN_HINTS.iter().any(|hint| combined.contains(hint))
+    })
+}
+
+fn audit_sensitive_input_autocomplete(
+    page_url: &str,
+    form_label: &str,
+    inputs: &[FormInputInfo],
+    findings: &mut Vec<Finding>,
+) {
+    for input in inputs {
+        let name_id = format!(
+            "{} {}",
+            input
+                .name
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            input.id.as_deref().unwrap_or_default().to_ascii_lowercase()
+        );
+        let is_sensitive = input.input_type == "password"
+            || SENSITIVE_INPUT_HINTS
+                .iter()
+                .any(|hint| name_id.contains(hint));
+        if is_sensitive
+            && input
+                .autocomplete
+                .as_deref()
+                .is_none_or(|autocomplete| autocomplete.trim().is_empty())
+        {
+            findings.push(
+                Finding::new(
+                    "OWASP-FORM-SENSITIVE-MISSING-AUTOCOMPLETE",
+                    "Password or sensitive input missing explicit `autocomplete` attribute",
+                    Severity::Info,
+                    OwaspCategory::A05SecurityMisconfiguration,
+                    AuditorKind::Dom,
+                )
+                .cwe(cwe::INSUFFICIENTLY_PROTECTED_CREDENTIALS)
+                .wstg("WSTG-ATHN-06")
+                .location(page_url.to_owned())
+                .evidence(format!(
+                    "form={form_label}, input_type={}, name={}",
+                    input.input_type,
+                    input.name.as_deref().unwrap_or("(unnamed)")
+                ))
+                .description("Sensitive inputs without an explicit `autocomplete` attribute may be cached or autofilled unexpectedly.")
+                .remediation("Set `autocomplete=\"off\"`, `current-password`, or `new-password` explicitly on sensitive inputs."),
+            );
+        }
+    }
 }

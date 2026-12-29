@@ -81,7 +81,7 @@ fn validate_url(url: &str) -> Result<()> {
 pub(crate) async fn snapshot_page_storage(
     page: &dyn PageHandle,
 ) -> Result<Option<(String, OriginStorage)>> {
-    let js = r#"(() => {
+    let js = "(() => {
         try {
             const origin = window.location.origin;
             if (!origin || origin === 'null' || (!origin.startsWith('http://') && !origin.startsWith('https://'))) {
@@ -101,7 +101,7 @@ pub(crate) async fn snapshot_page_storage(
         } catch (_) {
             return null;
         }
-    })()"#;
+    })()";
     let value = match page.evaluate(js).await {
         Ok(value) => value,
         Err(PluginError::NotSupported(_) | PluginError::Capability { .. }) => return Ok(None),
@@ -203,6 +203,96 @@ async fn extract_one(
     page.evaluate(&expr).await
 }
 
+async fn run_flow_step<'a>(
+    browser: &'a dyn BrowserHandle,
+    page: &mut Box<dyn PageHandle + 'a>,
+    step: &FlowStep,
+    visited_urls: &mut Vec<String>,
+    captured_storage: &mut Vec<(String, OriginStorage)>,
+    extracted: &mut serde_json::Map<String, Value>,
+) -> Result<()> {
+    match step {
+        FlowStep::Goto { url } => {
+            validate_url(url)?;
+            page.navigate(url).await?;
+            visited_urls.push(url.clone());
+        }
+        FlowStep::NewTab { url } => {
+            if let Some(tab_url) = url {
+                validate_url(tab_url)?;
+            }
+            if let Some(pair) = snapshot_page_storage(&**page).await? {
+                captured_storage.push(pair);
+            }
+            *page = browser.new_page(url.as_deref()).await?;
+            if let Some(tab_url) = url {
+                visited_urls.push(tab_url.clone());
+            }
+        }
+        FlowStep::WaitFor {
+            selector,
+            timeout_ms,
+        } => {
+            wait_for_selector(
+                browser,
+                &**page,
+                selector,
+                timeout_ms.unwrap_or(DEFAULT_WAIT_MS),
+            )
+            .await?;
+        }
+        FlowStep::Click { selector } => {
+            let sel = serde_json::to_string(selector)
+                .map_err(|_| PluginError::other("browser: invalid selector"))?;
+            let res = page
+                .evaluate(&format!(
+                    "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.click(); return true; }})()"
+                ))
+                .await?;
+            if res != Value::Bool(true) {
+                return Err(PluginError::other(format!(
+                    "browser: click target `{selector}` not found"
+                )));
+            }
+        }
+        FlowStep::Type { selector, text } => {
+            let sel = serde_json::to_string(selector)
+                .map_err(|_| PluginError::other("browser: invalid selector"))?;
+            let txt = serde_json::to_string(text)
+                .map_err(|_| PluginError::other("browser: invalid text"))?;
+            let res = page
+                .evaluate(&format!(
+                    "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.focus(); el.value = {txt}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+                ))
+                .await?;
+            if res != Value::Bool(true) {
+                return Err(PluginError::other(format!(
+                    "browser: type target `{selector}` not found"
+                )));
+            }
+        }
+        FlowStep::Scroll { dx, dy } => {
+            page.evaluate(&format!("window.scrollBy({dx}, {dy}); true"))
+                .await?;
+        }
+        FlowStep::Extract {
+            name,
+            selector,
+            attr,
+            html,
+        } => {
+            let mode = if *html {
+                ExtractMode::Html
+            } else {
+                ExtractMode::Text
+            };
+            let val = extract_one(&**page, selector, attr.as_deref(), mode).await?;
+            extracted.insert(name.clone(), val);
+        }
+    }
+    Ok(())
+}
+
 /// Executes a multi-step SPA workflow across pages/tabs inside the running browser.
 pub(crate) async fn execute(
     browser: &dyn BrowserHandle,
@@ -238,85 +328,15 @@ pub(crate) async fn execute(
     }
 
     for step in &flow.steps {
-        match step {
-            FlowStep::Goto { url } => {
-                validate_url(url)?;
-                page.navigate(url).await?;
-                visited_urls.push(url.clone());
-            }
-            FlowStep::NewTab { url } => {
-                if let Some(tab_url) = url {
-                    validate_url(tab_url)?;
-                }
-                if let Some(pair) = snapshot_page_storage(&*page).await? {
-                    captured_storage.push(pair);
-                }
-                page = browser.new_page(url.as_deref()).await?;
-                if let Some(tab_url) = url {
-                    visited_urls.push(tab_url.clone());
-                }
-            }
-            FlowStep::WaitFor {
-                selector,
-                timeout_ms,
-            } => {
-                wait_for_selector(
-                    browser,
-                    &*page,
-                    selector,
-                    timeout_ms.unwrap_or(DEFAULT_WAIT_MS),
-                )
-                .await?;
-            }
-            FlowStep::Click { selector } => {
-                let sel = serde_json::to_string(selector)
-                    .map_err(|_| PluginError::other("browser: invalid selector"))?;
-                let res = page
-                    .evaluate(&format!(
-                        "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.click(); return true; }})()"
-                    ))
-                    .await?;
-                if res != Value::Bool(true) {
-                    return Err(PluginError::other(format!(
-                        "browser: click target `{selector}` not found"
-                    )));
-                }
-            }
-            FlowStep::Type { selector, text } => {
-                let sel = serde_json::to_string(selector)
-                    .map_err(|_| PluginError::other("browser: invalid selector"))?;
-                let txt = serde_json::to_string(text)
-                    .map_err(|_| PluginError::other("browser: invalid text"))?;
-                let res = page
-                    .evaluate(&format!(
-                        "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.focus(); el.value = {txt}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
-                    ))
-                    .await?;
-                if res != Value::Bool(true) {
-                    return Err(PluginError::other(format!(
-                        "browser: type target `{selector}` not found"
-                    )));
-                }
-            }
-            FlowStep::Scroll { dx, dy } => {
-                page.evaluate(&format!("window.scrollBy({dx}, {dy}); true"))
-                    .await?;
-            }
-            FlowStep::Extract {
-                name,
-                selector,
-                attr,
-                html,
-            } => {
-                let mode = if *html {
-                    ExtractMode::Html
-                } else {
-                    ExtractMode::Text
-                };
-                let val = extract_one(&*page, selector, attr.as_deref(), mode).await?;
-                extracted.insert(name.clone(), val);
-            }
-        }
+        run_flow_step(
+            browser,
+            &mut page,
+            step,
+            &mut visited_urls,
+            &mut captured_storage,
+            &mut extracted,
+        )
+        .await?;
     }
 
     for (name, selector) in &flow.extract {

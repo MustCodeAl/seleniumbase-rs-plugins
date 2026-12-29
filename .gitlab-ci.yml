@@ -46,10 +46,10 @@ variables:
   CARGO_TERM_COLOR: always
   # A GitLab cache can only hold paths inside the project folder, so cargo keeps its registry there.
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
-  MISE_VERSION: "v2026.12.0"
+  MISE_VERSION: "v2026.12.21"
   MISE_INSTALL_PATH: /usr/local/bin/mise
-  MBX_VERSION: "v2.5.1"
-  UNSLOPPY_VERSION: "v0.8.0"
+  MBX_VERSION: "v2.6.1"
+  UNSLOPPY_VERSION: "v0.10.1"
 
 .rules_automatic:
   - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -65,7 +65,7 @@ variables:
   - mise install
 
 .rust:
-  image: rust:${RUST_VERSION}-bookworm
+  image: rust:bookworm
   variables:
     MISE_ENABLE_TOOLS: rust,cargo-nextest
   before_script:
@@ -94,6 +94,19 @@ variables:
   - export PATH="$HOME/.local/share/mbx/bin:$PATH"
   - mise exec -- which cargo
 
+# Installs the `mold` linker (`aqua:rui314/mold`) via mise and symlinks `mold` + `ld.mold` into `$HOME/.local/bin`.
+.mold_install:
+  - |
+    if ! command -v mold >/dev/null || ! command -v ld.mold >/dev/null; then
+      mkdir -p "$HOME/.local/bin"
+      env -u MISE_ENABLE_TOOLS mise use -g aqua:rui314/mold@latest
+      mold_bin="$(env -u MISE_ENABLE_TOOLS mise which mold)"
+      ln -sf "$mold_bin" "$HOME/.local/bin/mold"
+      ln -sf "$mold_bin" "$HOME/.local/bin/ld.mold"
+    fi
+  - export PATH="$HOME/.local/bin:$PATH"
+  - mold --version
+
 .mbx_cache:
   variables:
     MBX_CACHE_DIR: $CI_PROJECT_DIR/.mbx
@@ -105,9 +118,12 @@ variables:
     MBX_GC_STORE_RESERVE_SIZE: "4GiB"
     MBX_GC_AUTO: "0"
     MBX_SUMMARY: "ci"
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
   before_script:
     - !reference [.rust, before_script]
     - !reference [.mbx_install]
+    - !reference [.mold_install]
   cache:
     key: "mbx-rust-${RUST_VERSION}"
     paths:
@@ -180,7 +196,7 @@ supply-chain:
 # Fast static Rust & workflow verification via `unsloppy` (built once per UNSLOPPY_VERSION and cached).
 unsloppy:
   stage: test
-  image: rust:${RUST_VERSION}-bookworm
+  image: rust:bookworm
   rules:
     - !reference [.rules_automatic]
   cache:

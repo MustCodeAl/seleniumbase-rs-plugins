@@ -59,6 +59,7 @@ pub async fn wait_for(
     poll: Duration,
     timeout: Duration,
 ) -> Result<Found> {
+    const MILLIS_PER_SEC: u64 = 1_000;
     let deadline = clock.now_ms().saturating_add(millis(timeout));
     let mut seen = HashSet::new();
     loop {
@@ -67,7 +68,6 @@ pub async fn wait_for(
         if left == 0 {
             return Err(not_found(query, timeout));
         }
-        const MILLIS_PER_SEC: u64 = 1_000;
         let now_secs = now_ms / MILLIS_PER_SEC;
         let since = now_secs.saturating_sub(query.since_secs);
         let batch = clock

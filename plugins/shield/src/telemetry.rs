@@ -85,8 +85,90 @@ pub const BROWSER_HOSTS: &[&str] = &[
 ///
 /// `^NOTFOUND` is the target `net/dns/mapped_host_resolver.h` documents: "then
 /// all matched hostnames will fail to be resolved with
-/// ERR_NAME_NOT_RESOLVED". (Many web pages spell it `~NOTFOUND`; the source on
+/// `ERR_NAME_NOT_RESOLVED`". (Many web pages spell it `~NOTFOUND`; the source on
 /// `main` says `^`, so this plugin uses `^`.)
 pub(crate) fn resolver_rule(host: &str) -> String {
     format!("MAP {host} ^NOTFOUND")
+}
+
+/// Applies Chromium telemetry switches, feature flags, privacy prefs, WebRTC policy,
+/// and strict host-resolver rules to `launch`.
+pub(crate) fn apply_chromium_launch(
+    config: &crate::ShieldConfig,
+    launch: &mut seleniumbase_rs_plugin::LaunchSettings,
+) {
+    extend_unique(&mut launch.args, SWITCHES.iter().map(|s| (*s).to_owned()));
+    extend_unique(
+        &mut launch.disable_features,
+        FEATURES.iter().map(|s| (*s).to_owned()),
+    );
+    for (key, value) in chromium_prefs(config) {
+        launch.prefs.insert(key.to_owned(), value);
+    }
+    if config.webrtc != crate::WebRtcMode::Off {
+        launch.webrtc_policy = Some(seleniumbase_rs_plugin::WebRtcPolicy::DisableNonProxiedUdp);
+    }
+    if config.level == crate::Level::Strict {
+        extend_unique(
+            &mut launch.host_resolver_rules,
+            BROWSER_HOSTS.iter().map(|host| resolver_rule(host)),
+        );
+    }
+}
+
+/// Applies native Firefox privacy preferences (telemetry, prefetch, cookie/tracking
+/// protection, Safe Browsing, and WebRTC ICE restrictions) to `launch` without
+/// touching Chromium-only switches.
+pub(crate) fn apply_firefox_launch(
+    config: &crate::ShieldConfig,
+    launch: &mut seleniumbase_rs_plugin::LaunchSettings,
+) {
+    launch.firefox_pref("network.prefetch-next", false);
+    launch.firefox_pref("network.dns.disablePrefetch", true);
+    launch.firefox_pref("network.predictor.enabled", false);
+    launch.firefox_pref("browser.search.suggest.enabled", false);
+    launch.firefox_pref("toolkit.telemetry.enabled", false);
+    launch.firefox_pref("datareporting.healthreport.uploadEnabled", false);
+    if config.block_third_party_cookies {
+        launch.firefox_pref("network.cookie.cookieBehavior", 1);
+        launch.firefox_pref("privacy.trackingprotection.enabled", true);
+        launch.firefox_pref("privacy.trackingprotection.socialtracking.enabled", true);
+    }
+    if !config.safe_browsing {
+        launch.firefox_pref("browser.safebrowsing.malware.enabled", false);
+        launch.firefox_pref("browser.safebrowsing.phishing.enabled", false);
+        launch.firefox_pref("browser.safebrowsing.downloads.enabled", false);
+    }
+    if config.webrtc != crate::WebRtcMode::Off {
+        launch.firefox_pref("media.peerconnection.ice.default_address_only", true);
+        launch.firefox_pref("media.peerconnection.ice.proxy_only_if_behind_proxy", true);
+    }
+}
+
+fn chromium_prefs(config: &crate::ShieldConfig) -> Vec<(&'static str, serde_json::Value)> {
+    use serde_json::json;
+    let mut prefs = vec![
+        ("net.network_prediction_options", json!(2)),
+        ("search.suggest_enabled", json!(false)),
+        ("alternate_error_pages.enabled", json!(false)),
+        ("spellcheck.use_spelling_service", json!(false)),
+        ("privacy_sandbox.m1.topics_enabled", json!(false)),
+        ("privacy_sandbox.m1.fledge_enabled", json!(false)),
+        ("privacy_sandbox.m1.ad_measurement_enabled", json!(false)),
+    ];
+    if config.block_third_party_cookies {
+        prefs.push(("profile.cookie_controls_mode", json!(1)));
+    }
+    if !config.safe_browsing {
+        prefs.push(("safebrowsing.enabled", json!(false)));
+    }
+    prefs
+}
+
+fn extend_unique(list: &mut Vec<String>, new: impl IntoIterator<Item = String>) {
+    for item in new {
+        if !list.contains(&item) {
+            list.push(item);
+        }
+    }
 }

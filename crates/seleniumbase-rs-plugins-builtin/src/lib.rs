@@ -11,6 +11,7 @@
 //! | `crawler` | `crawler`, crawls a site you own or may test and reports broken pages | `seleniumbase-rs-plugin-crawler` |
 //! | `json-capture` | `json-capture`, captures, diffs, and replays JSON network payloads | `seleniumbase-rs-plugin-json-capture` |
 //! | `proxy-health` | `proxy-health`, tracks proxy health, degrades or bans failing proxies, and swaps proxies per profile | `seleniumbase-rs-plugin-proxy-health` |
+//! | `renderer` | `renderer`, unified HTTP rendering and Prerender.io service and task for HTML, screenshot, PDF, bot detection, `<meta name="prerender-*">` directives, and TTL caching | `seleniumbase-rs-plugin-renderer` |
 //! | `response-cache` | `response-cache`, caches HTTP responses on disk and replays cache hits offline | `seleniumbase-rs-plugin-response-cache` |
 //!
 //! Community plugins (`block-resources`, `burp`, `checkout`, `imap`,
@@ -42,6 +43,8 @@ pub use seleniumbase_rs_plugin_fetcher as fetcher;
 pub use seleniumbase_rs_plugin_json_capture as json_capture;
 #[cfg(feature = "proxy-health")]
 pub use seleniumbase_rs_plugin_proxy_health as proxy_health;
+#[cfg(feature = "renderer")]
+pub use seleniumbase_rs_plugin_renderer as renderer;
 #[cfg(feature = "response-cache")]
 pub use seleniumbase_rs_plugin_response_cache as response_cache;
 #[cfg(feature = "shield")]
@@ -49,7 +52,7 @@ pub use seleniumbase_rs_plugin_shield as shield;
 
 /// A registry of every built-in plugin whose feature is on, in the order
 /// `shield`, `fetcher`, `extractor`, `batcher`, `crawler`, `browser`,
-/// `json-capture`, `proxy-health`, `response-cache`.
+/// `json-capture`, `proxy-health`, `response-cache`, `renderer`.
 /// Empty when no feature is on.
 #[must_use]
 pub fn registry() -> Registry {
@@ -72,5 +75,7 @@ pub fn registry() -> Registry {
     let registry = registry.with(Descriptor::of::<proxy_health::ProxyHealth>());
     #[cfg(feature = "response-cache")]
     let registry = registry.with(Descriptor::of::<response_cache::ResponseCache>());
+    #[cfg(feature = "renderer")]
+    let registry = registry.with(Descriptor::of::<renderer::RendererPlugin>());
     registry
 }

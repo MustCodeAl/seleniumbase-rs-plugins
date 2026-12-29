@@ -47,6 +47,7 @@ const DEFAULT_MAX_LINKS: usize = 1_000;
 /// `{ hosts = ["example.com"] }`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Scope {
     /// The scheme, host and port of one of the start addresses.
     #[default]

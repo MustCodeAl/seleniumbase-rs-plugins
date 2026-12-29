@@ -98,6 +98,8 @@ impl LinkGraphStore {
         statuses: &BTreeMap<String, u16>,
         now_epoch_s: u64,
     ) {
+        const HTTP_STATUS_OK: u16 = 200;
+
         self.runs = self.runs.saturating_add(1);
         let mut run_urls = BTreeSet::new();
         for (from, to) in &report.edges {
@@ -122,7 +124,6 @@ impl LinkGraphStore {
                 self.edges.insert((from.clone(), broken.url.clone()));
             }
         }
-        const HTTP_STATUS_OK: u16 = 200;
         for url in run_urls {
             let status = statuses.get(url).copied().unwrap_or(HTTP_STATUS_OK);
             let entry = self
@@ -245,7 +246,8 @@ impl LinkGraphStore {
                     srcs.iter()
                         .map(|src| {
                             let out = outbound_counts.get(src).copied().unwrap_or(1).max(1);
-                            1.0 / (out as f64)
+                            let denom = f64::from(u32::try_from(out).unwrap_or(u32::MAX));
+                            1.0 / denom
                         })
                         .sum()
                 });

@@ -4,7 +4,7 @@
 //! greeting is always `05 01 00`) and ignores a proxy URL that carries a user
 //! name, so it cannot tell Tor which circuits it wants. The forwarder sits in
 //! between: it accepts the browser's connections on a loopback port and passes
-//! each CONNECT to Tor's SocksPort with the user name and password of its own
+//! each CONNECT to Tor's `SocksPort` with the user name and password of its own
 //! [`IsolationToken`]. Tor's `IsolateSOCKSAuth` puts streams with different
 //! credentials on different circuits, so one forwarder per browser context
 //! gives each context circuits of its own.
@@ -143,7 +143,7 @@ impl Drop for Forwarder {
 
 /// What every connection of one forwarder needs.
 struct Shared {
-    /// Tor's SocksPort.
+    /// Tor's `SocksPort`.
     upstream: SocketAddr,
     /// The user name and password for every stream to Tor.
     credentials: Credentials,
@@ -153,16 +153,14 @@ struct Shared {
 /// Accepts connections until the task is aborted. A connection over the limit
 /// is closed at once.
 async fn accept_loop(listener: TcpListener, permits: Arc<Semaphore>, shared: Arc<Shared>) {
+    const ACCEPT_BACKOFF_MS: u64 = 50;
+
     let mut connections = JoinSet::new();
     loop {
-        let client = match listener.accept().await {
-            Ok((client, _)) => client,
-            Err(_) => {
-                // Back off briefly on transient accept errors (such as EMFILE or aborted queue entries) so the loop does not spin.
-                const ACCEPT_BACKOFF_MS: u64 = 50;
-                tokio::time::sleep(Duration::from_millis(ACCEPT_BACKOFF_MS)).await;
-                continue;
-            }
+        let Ok((client, _)) = listener.accept().await else {
+            // Back off briefly on transient accept errors (such as EMFILE or aborted queue entries) so the loop does not spin.
+            tokio::time::sleep(Duration::from_millis(ACCEPT_BACKOFF_MS)).await;
+            continue;
         };
         // Finished connections leave the set, so it does not grow.
         while connections.try_join_next().is_some() {}
@@ -183,9 +181,9 @@ async fn accept_loop(listener: TcpListener, permits: Arc<Semaphore>, shared: Arc
 async fn serve(mut client: TcpStream, shared: &Shared) {
     let _ = client.set_nodelay(true);
     let made = tokio::time::timeout(shared.handshake_timeout, negotiate(&mut client, shared)).await;
-    let mut upstream = match made {
-        Ok(Ok(upstream)) => upstream,
-        Ok(Err(_)) | Err(_) => return,
+    let Ok(Ok(mut upstream)) = made else {
+        tracing::debug!("tor forwarder handshake aborted or timed out");
+        return;
     };
     if copy_bidirectional(&mut client, &mut upstream)
         .await
@@ -233,14 +231,11 @@ async fn negotiate(client: &mut TcpStream, shared: &Shared) -> Result<TcpStream,
         }
         Err(Error::Io(_) | Error::Protocol(_)) => return Err(HandshakeAbort::Socks),
     };
-    let mut upstream = match TcpStream::connect(shared.upstream).await {
-        Ok(stream) => stream,
-        Err(_) => {
-            client
-                .write_all(&socks::reply(rep::GENERAL_FAILURE))
-                .await?;
-            return Err(HandshakeAbort::Io);
-        }
+    let Ok(mut upstream) = TcpStream::connect(shared.upstream).await else {
+        client
+            .write_all(&socks::reply(rep::GENERAL_FAILURE))
+            .await?;
+        return Err(HandshakeAbort::Io);
     };
     let _ = upstream.set_nodelay(true);
     match socks::client_connect(&mut upstream, &shared.credentials, &target).await {
@@ -262,7 +257,7 @@ async fn negotiate(client: &mut TcpStream, shared: &Shared) -> Result<TcpStream,
 
 impl Forwarder {
     /// Starts a forwarder on a free loopback port. Its connections go to the
-    /// SOCKS5 server at `upstream`, which is Tor's SocksPort.
+    /// SOCKS5 server at `upstream`, which is Tor's `SocksPort`.
     ///
     /// # Errors
     ///

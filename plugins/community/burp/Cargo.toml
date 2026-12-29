@@ -10,17 +10,19 @@ keywords = ["seleniumbase-rs", "plugin", "burp", "proxy", "security"]
 
 [dependencies]
 seleniumbase-rs-plugin.workspace = true
-async-trait.workspace = true
-base64 = "0.23"
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+seleniumbase-rs-security-common = { workspace = true, features = ["proxy"] }
+base64.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs"] }
-url = "2.5"
+url.workspace = true
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
-tempfile = "3.27"
-tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

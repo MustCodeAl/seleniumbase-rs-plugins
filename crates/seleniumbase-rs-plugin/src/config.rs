@@ -54,6 +54,11 @@ fn decode_options_error(plugin: &str, error: serde_json::Error) -> PluginError {
     PluginError::config_exact_source(message, error)
 }
 
+/// Deserializes plugin configuration `options` into `T`, defaulting when `options` is `null`.
+///
+/// # Errors
+///
+/// Returns [`PluginError::Config`] when `options` cannot be decoded into `T`.
 pub fn options<T: DeserializeOwned + Default>(plugin: &str, options: &Value) -> Result<T> {
     if options.is_null() {
         return Ok(T::default());

@@ -87,6 +87,10 @@ impl RequestView {
 
     /// Marks the request as a navigation.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter mirrors the boolean `navigation` field"
+    )]
     pub fn navigation(mut self, navigation: bool) -> Self {
         self.navigation = navigation;
         self
@@ -223,6 +227,10 @@ impl<'a> ResponseView<'a> {
 
     /// Marks the body as already cut by the host.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter mirrors the boolean `truncated` field"
+    )]
     pub fn truncated(mut self, truncated: bool) -> Self {
         self.truncated = truncated;
         self

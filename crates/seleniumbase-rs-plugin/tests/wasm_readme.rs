@@ -1,5 +1,5 @@
-#![cfg(feature = "wasm")]
 //! The README is the ABI's documentation: keep what it says true.
+#![cfg(feature = "wasm")]
 
 use seleniumbase_rs_plugin::wasm::{ABI_VERSION, FORBIDDEN_FLAGS, Limits, WasmPlugin};
 use seleniumbase_rs_plugin::{Package, Plugin};
@@ -24,8 +24,8 @@ fn the_example_module_is_a_working_plugin() {
         plugin.packages(),
         [Package::script("console.log('hello from wasm')").only_on(["example.com"])]
     );
-    assert!(plugin.launch_args().is_empty());
-    assert!(plugin.blocked_urls().is_empty());
+    assert!(plugin.launch_args().is_empty(), "expected no launch args");
+    assert!(plugin.blocked_urls().is_empty(), "expected no blocked URLs");
 }
 
 #[test]

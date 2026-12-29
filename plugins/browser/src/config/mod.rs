@@ -1,30 +1,27 @@
-//! Configuration for the containerized persistent `browser` plugin.
+//! Configuration and fluent builder for the containerized persistent `browser` plugin.
 
-mod builder;
 mod raw;
 mod types;
+mod validate;
 
 use std::fmt;
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
 
 use seleniumbase_rs_plugin::Result;
 use serde::Deserialize;
 
 #[cfg(feature = "crx")]
-use crate::crx::CrxConfig;
+use crate::crx::{CrxConfig, IntoManifestPolicy, IntoWorkerWait};
 use crate::geo;
 
-pub use builder::SessionConfigBuilder;
-pub(crate) use types::{DEFAULT_SESSION_DIR, MAX_TTL_SECS, check_name};
 pub use types::{
-    InteractiveMode, IntoInteractiveMode, IntoRestoreTabs, IntoSaveOnClose, ProfileReferrerRule,
-    RestoreTabs, RotationMode, SaveOnClose, TargetBrowser,
+    InteractiveMode, IntoInteractiveMode, IntoRestoreTabs, IntoSaveOnClose, RestoreTabs,
+    RotationMode, SaveOnClose, TargetBrowser,
 };
+pub use validate::ProfileReferrerRule;
+pub(crate) use validate::{DEFAULT_SESSION_DIR, check_name};
 
-use types::{
-    DEFAULT_PAUSE_MESSAGE, MAX_LATITUDE_DEG, MAX_LONGITUDE_DEG, MAX_PAUSE_MESSAGE_CHARS, bad,
-    check_referrer_policy,
-};
+use validate::{DEFAULT_PAUSE_MESSAGE, ValidationInput, redact_proxies, validate_fields};
 
 /// Options for [`BrowserSession`](crate::BrowserSession): `[plugins.browser]` in
 /// a settings file or `--plugin-opt 'browser.session="account-a"'`.
@@ -38,7 +35,6 @@ use types::{
 #[non_exhaustive]
 pub struct SessionConfig {
     /// Name of the persistent container (`1..=64` ASCII letters, digits, `.`, `_`, `-`).
-    /// Also accepts `"container"` in JSON/TOML.
     pub session: Option<String>,
     /// Target browser family (`chromium`, `firefox`, `safari`; aliases `chrome`, `edge`, `brave`, `opera`, `vivaldi`).
     pub browser: TargetBrowser,
@@ -71,7 +67,6 @@ pub struct SessionConfig {
     /// Optional 256-bit AES-GCM encryption key for atomic profile persistence (never serialized or logged).
     pub encryption_key: Option<[u8; 32]>,
     /// Proxy URLs (`http://`, `https://`, `socks5://`, `socks5h://`) for IP auto-rotation.
-    /// Accepts a list or a comma-separated string. Credentials are never printed in `Debug`.
     pub proxies: Vec<String>,
     /// Proxy rotation policy across launches and contexts (default `sticky`).
     pub rotation: RotationMode,
@@ -117,11 +112,7 @@ impl From<raw::RawSessionConfig> for SessionConfig {
 
 impl fmt::Debug for SessionConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let redacted_proxies: Vec<String> = self
-            .proxies
-            .iter()
-            .map(|p| geo::redact_proxy_url(p))
-            .collect();
+        let redacted_proxies = redact_proxies(&self.proxies);
         let mut s = f.debug_struct("SessionConfig");
         s.field("session", &self.session)
             .field("browser", &self.browser)
@@ -159,6 +150,18 @@ impl SessionConfig {
         }
     }
 
+    /// Starts a [`SessionConfigBuilder`].
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn builder() -> SessionConfigBuilder {
+        SessionConfigBuilder::default()
+    }
+
+    /// Converts this config into a builder.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn into_builder(self) -> SessionConfigBuilder {
+        SessionConfigBuilder { config: self }
+    }
+
     /// Whether this config persists container state to disk.
     #[must_use]
     pub const fn saves(&self) -> bool {
@@ -180,143 +183,313 @@ impl SessionConfig {
             .unwrap_or(DEFAULT_PAUSE_MESSAGE)
     }
 
+    fn country_geo(&self) -> Option<geo::GeoProfile> {
+        self.country.as_deref().and_then(geo::lookup)
+    }
+
     /// Effective locale (explicit override or derived from `country`).
     #[must_use]
     pub fn effective_locale(&self) -> Option<&str> {
-        self.locale.as_deref().or_else(|| {
-            self.country
-                .as_deref()
-                .and_then(geo::lookup)
-                .map(|g| g.locale)
-        })
+        self.locale
+            .as_deref()
+            .or_else(|| self.country_geo().map(|g| g.locale))
     }
 
     /// Effective timezone (explicit override or derived from `country`).
     #[must_use]
     pub fn effective_timezone(&self) -> Option<&str> {
-        self.timezone.as_deref().or_else(|| {
-            self.country
-                .as_deref()
-                .and_then(geo::lookup)
-                .map(|g| g.timezone)
-        })
+        self.timezone
+            .as_deref()
+            .or_else(|| self.country_geo().map(|g| g.timezone))
     }
 
     /// Effective geolocation `(latitude, longitude)` (explicit override or derived from `country`).
     #[must_use]
     pub fn effective_geolocation(&self) -> Option<(f64, f64)> {
-        self.geolocation.map(|[lat, lon]| (lat, lon)).or_else(|| {
-            self.country
-                .as_deref()
-                .and_then(geo::lookup)
-                .map(|g| (g.latitude, g.longitude))
-        })
+        self.geolocation
+            .map(|[lat, lon]| (lat, lon))
+            .or_else(|| self.country_geo().map(|g| (g.latitude, g.longitude)))
     }
 
     /// Normalizes country codes and validates all options.
+    pub(crate) fn normalize_and_check(&mut self) -> Result<()> {
+        validate_fields(&mut ValidationInput {
+            session: self.session.as_deref(),
+            browser: self.browser,
+            save_on_close: self.save_on_close.into_save_on_close(),
+            session_dir: self.session_dir.as_ref(),
+            user_data_dir: self.user_data_dir.as_ref(),
+            referrer_policy: &mut self.referrer_policy,
+            referrer_rules: &self.referrer_rules,
+            ttl_secs: self.ttl_secs,
+            country: &mut self.country,
+            geolocation: self.geolocation,
+            proxies: &self.proxies,
+            interactive: self.interactive.into_interactive_mode(),
+            pause_message: self.pause_message.as_deref(),
+            #[cfg(feature = "crx")]
+            crx: self.crx.as_ref(),
+        })
+    }
+}
+
+/// Fluent builder for [`SessionConfig`].
+#[must_use = "a builder does nothing until `build` is called"]
+#[derive(Clone, Debug)]
+pub struct SessionConfigBuilder {
+    config: SessionConfig,
+}
+
+impl Default for SessionConfigBuilder {
+    fn default() -> Self {
+        Self {
+            config: SessionConfig::new(),
+        }
+    }
+}
+
+impl SessionConfigBuilder {
+    #[cfg(feature = "crx")]
+    fn crx_mut(&mut self) -> &mut CrxConfig {
+        self.config.crx.get_or_insert_with(CrxConfig::new)
+    }
+
+    /// Names the persistent container (`session`).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn session(mut self, name: impl Into<String>) -> Self {
+        self.config.session = Some(name.into());
+        self
+    }
+
+    /// Sets the target browser family (`Chromium`, `Firefox`, or `Safari`).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn browser(mut self, browser: TargetBrowser) -> Self {
+        self.config.browser = browser;
+        self
+    }
+
+    /// Alias for [`session`](Self::session).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn container(self, name: impl Into<String>) -> Self {
+        self.session(name)
+    }
+
+    /// Enables or disables persisting full state before close.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn save_on_close(mut self, save: impl IntoSaveOnClose) -> Self {
+        self.config.save_on_close = save.into_save_on_close().is_enabled();
+        self
+    }
+
+    /// Sets the folder storing container state files.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn session_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config.session_dir = Some(dir.into());
+        self
+    }
+
+    /// Enables or disables re-opening persisted tabs on container restore.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn restore_tabs(mut self, restore: impl IntoRestoreTabs) -> Self {
+        self.config.restore_tabs = restore.into_restore_tabs().is_enabled();
+        self
+    }
+
+    /// Sets container Time-To-Live in seconds (`1..=2_592_000`).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn ttl_secs(mut self, secs: u64) -> Self {
+        self.config.ttl_secs = Some(secs);
+        self
+    }
+
+    /// Sets two-letter ISO country code for geolocation targeting.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn country(mut self, code: impl Into<String>) -> Self {
+        self.config.country = Some(code.into());
+        self
+    }
+
+    /// Sets an explicit BCP 47 locale override.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        self.config.locale = Some(locale.into());
+        self
+    }
+
+    /// Sets an explicit IANA timezone override.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn timezone(mut self, tz: impl Into<String>) -> Self {
+        self.config.timezone = Some(tz.into());
+        self
+    }
+
+    /// Sets explicit geolocation coordinates `(latitude, longitude)`.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn geolocation(mut self, latitude: f64, longitude: f64) -> Self {
+        self.config.geolocation = Some([latitude, longitude]);
+        self
+    }
+
+    /// Sets an explicit `User-Agent` override for this container.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn user_agent(mut self, ua: impl Into<String>) -> Self {
+        self.config.user_agent = Some(ua.into());
+        self
+    }
+
+    /// Binds a serialized `Fingerprint` JSON payload to this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn fingerprint(mut self, fp: serde_json::Value) -> Self {
+        self.config.fingerprint = Some(fp);
+        self
+    }
+
+    /// Associates a persistent Chrome `user-data-dir` path with this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn user_data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config.user_data_dir = Some(dir.into());
+        self
+    }
+
+    /// Enables AES-256-GCM at-rest encryption for saved profile state.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn encryption_key(mut self, key: [u8; 32]) -> Self {
+        self.config.encryption_key = Some(key);
+        self
+    }
+
+    /// Sets the profile's default `Referrer-Policy` header.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_policy(mut self, policy: impl Into<String>) -> Self {
+        self.config.referrer_policy = Some(policy.into());
+        self
+    }
+
+    /// Appends a per-URL referrer rule saved with this profile.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_rule(mut self, rule: ProfileReferrerRule) -> Self {
+        self.config.referrer_rules.push(rule);
+        self
+    }
+
+    /// Replaces the profile's URL referrer rules.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn referrer_rules<I>(mut self, rules: I) -> Self
+    where
+        I: IntoIterator<Item = ProfileReferrerRule>,
+    {
+        self.config.referrer_rules = rules.into_iter().collect();
+        self
+    }
+
+    /// Adds a proxy URL to the rotation pool.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn proxy(mut self, url: impl Into<String>) -> Self {
+        self.config.proxies.push(url.into());
+        self
+    }
+
+    /// Adds multiple proxy URLs to the rotation pool.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn proxies<I, S>(mut self, urls: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.config.proxies.extend(urls.into_iter().map(Into::into));
+        self
+    }
+
+    /// Sets the IP rotation mode (`sticky`, `round-robin`, `per-context`).
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn rotation(mut self, mode: RotationMode) -> Self {
+        self.config.rotation = mode;
+        self
+    }
+
+    /// Enables or disables interactive manual sign-in capture.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn interactive(mut self, interactive: impl IntoInteractiveMode) -> Self {
+        self.config.interactive = interactive.into_interactive_mode().is_enabled();
+        self
+    }
+
+    /// Sets the prompt message displayed during interactive sign-in.
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn pause_message(mut self, message: impl Into<String>) -> Self {
+        self.config.pause_message = Some(message.into());
+        self
+    }
+
+    /// Sets a full [`CrxConfig`] for loading Chromium extensions in this session.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn crx_config(mut self, crx: CrxConfig) -> Self {
+        self.config.crx = Some(crx);
+        self
+    }
+
+    /// Appends a packed `.crx` or `.zip` Chromium extension archive.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn extension_zip(mut self, path: impl Into<PathBuf>) -> Self {
+        self.crx_mut().extension_zip.push(path.into());
+        self
+    }
+
+    /// Alias for [`extension_zip`](Self::extension_zip).
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn crx_zip(self, path: impl Into<PathBuf>) -> Self {
+        self.extension_zip(path)
+    }
+
+    /// Appends an unpacked Manifest V3 Chromium extension directory.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn extension_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.crx_mut().extension_dir.push(path.into());
+        self
+    }
+
+    /// Alias for [`extension_dir`](Self::extension_dir).
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn crx_dir(self, path: impl Into<PathBuf>) -> Self {
+        self.extension_dir(path)
+    }
+
+    /// Configures waiting in `on_browser` until extension service workers are running.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn wait_for_extension_workers(mut self, wait: impl IntoWorkerWait) -> Self {
+        self.crx_mut().wait_for_workers = wait.into_worker_wait().is_wait();
+        self
+    }
+
+    /// Sets the timeout in seconds (`1..=30`) for waiting on extension service workers.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn extension_worker_timeout_secs(mut self, seconds: u64) -> Self {
+        self.crx_mut().worker_timeout_secs = Some(seconds);
+        self
+    }
+
+    /// Sets the Manifest V3 enforcement policy for loaded Chromium extensions.
+    #[cfg(feature = "crx")]
+    #[must_use = "a builder does nothing until `build` is called"]
+    pub fn require_manifest_v3(mut self, policy: impl IntoManifestPolicy) -> Self {
+        self.crx_mut().require_manifest_v3 = policy.into_manifest_policy().requires_v3();
+        self
+    }
+
+    /// Validates all options and builds the [`SessionConfig`].
     ///
     /// # Errors
     ///
     /// [`PluginError::Config`](seleniumbase_rs_plugin::PluginError::Config) naming the invalid option.
-    pub(crate) fn normalize_and_check(&mut self) -> Result<()> {
-        if let Some(ref name) = self.session {
-            check_name(name).map_err(bad)?;
-        }
-        if self.save_on_close && self.session.is_none() {
-            return Err(bad("`save_on_close` requires `session` (or `container`)"));
-        }
-        if self.session_dir.is_some() && self.session.is_none() {
-            return Err(bad("`session_dir` requires `session` (or `container`)"));
-        }
-        if self.interactive && self.session.is_none() {
-            return Err(bad("`interactive` requires `session` (or `container`)"));
-        }
-        if self.interactive && !self.browser.is_chromium() {
-            return Err(bad(
-                "`interactive` requires `browser = \"chromium\"` (pure CDP task runner)",
-            ));
-        }
-        if let Some(ref dir) = self.session_dir {
-            let text = dir.to_string_lossy();
-            if text.trim().is_empty() || text.contains('\0') {
-                return Err(bad("`session_dir` must be a non-empty path without NUL"));
-            }
-        }
-        if let Some(ref dir) = self.user_data_dir {
-            let text = dir.to_string_lossy();
-            if text.trim().is_empty()
-                || text.contains('\0')
-                || dir.components().any(|c| matches!(c, Component::ParentDir))
-            {
-                return Err(bad(
-                    "`user_data_dir` must be a non-empty path without NUL or `..` segments",
-                ));
-            }
-        }
-        if let Some(ref policy) = self.referrer_policy {
-            self.referrer_policy = Some(check_referrer_policy(policy)?);
-        }
-        for rule in &self.referrer_rules {
-            rule.check()?;
-        }
-        if let Some(ttl) = self.ttl_secs {
-            if self.session.is_none() {
-                return Err(bad("`ttl_secs` requires `session` (or `container`)"));
-            }
-            if !(1..=MAX_TTL_SECS).contains(&ttl) {
-                return Err(bad(format!(
-                    "`ttl_secs` must be between 1 and {MAX_TTL_SECS}, got {ttl}"
-                )));
-            }
-        }
-        if let Some(ref country) = self.country {
-            self.country = Some(geo::normalize_country(country)?);
-        }
-        if let Some([lat, lon]) = self.geolocation
-            && (!lat.is_finite()
-                || !lon.is_finite()
-                || !(-MAX_LATITUDE_DEG..=MAX_LATITUDE_DEG).contains(&lat)
-                || !(-MAX_LONGITUDE_DEG..=MAX_LONGITUDE_DEG).contains(&lon))
-        {
-            return Err(bad(
-                "`geolocation` must be finite [latitude, longitude] within [-90, 90] and [-180, 180]",
-            ));
-        }
-        for proxy in &self.proxies {
-            geo::validate_proxy_url(proxy)?;
-        }
-        if let Some(ref msg) = self.pause_message {
-            if !self.interactive {
-                return Err(bad("`pause_message` requires `interactive = true`"));
-            }
-            if msg.trim().is_empty() {
-                return Err(bad("`pause_message` cannot be empty"));
-            }
-            if msg.chars().count() > MAX_PAUSE_MESSAGE_CHARS {
-                return Err(bad(format!(
-                    "`pause_message` cannot exceed {MAX_PAUSE_MESSAGE_CHARS} characters"
-                )));
-            }
-            if msg.chars().any(|c| c.is_control() && c != '\n') {
-                return Err(bad(
-                    "`pause_message` may not contain control characters other than newline",
-                ));
-            }
-        }
-        #[cfg(feature = "crx")]
-        if let Some(ref crx) = self.crx {
-            crx.check()?;
-            if !crx.is_empty() && !self.browser.is_chromium() {
-                return Err(bad(
-                    "CRX extensions require `browser = \"chromium\"` (Chromium-only)",
-                ));
-            }
-        }
-        if self.saves() && !cfg!(unix) {
-            return Err(bad(
-                "saving a session requires Unix owner-only file permissions",
-            ));
-        }
-        Ok(())
+    pub fn build(mut self) -> Result<SessionConfig> {
+        self.config.normalize_and_check()?;
+        Ok(self.config)
     }
 }

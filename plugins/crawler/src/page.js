@@ -40,15 +40,16 @@
   if (request.markdown) {
     try {
       const container = document.querySelector("article, main, #content, [role='main']") || document.body;
-      const clone = container.cloneNode(true);
-      const drop = clone.querySelectorAll("script, style, noscript, nav, footer, header, aside, [aria-hidden='true']");
-      drop.forEach((node) => node.remove());
+      const skipTags = new Set(["script", "style", "noscript", "nav", "footer", "header", "aside"]);
 
       function nodeToMd(node) {
         if (!node) return "";
         if (node.nodeType === 3) return node.textContent.replace(/\s+/g, " ");
         if (node.nodeType !== 1) return "";
         const tag = node.tagName.toLowerCase();
+        if (node !== container && (skipTags.has(tag) || node.getAttribute("aria-hidden") === "true")) {
+          return "";
+        }
         let kids = "";
         for (const child of node.childNodes) kids += nodeToMd(child);
         kids = kids.trim();
@@ -68,7 +69,7 @@
         return kids;
       }
 
-      out.markdown = nodeToMd(clone).replace(/\n{3,}/g, "\n\n").trim();
+      out.markdown = nodeToMd(container).replace(/\n{3,}/g, "\n\n").trim();
     } catch (_) {}
   }
 

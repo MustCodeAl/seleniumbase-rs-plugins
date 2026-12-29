@@ -11,6 +11,7 @@ use seleniumbase_rs_plugin::PageHandle;
 /// Actions supported by the [`SeleniumBaseTool`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ToolAction {
     /// Navigates the browser to the specified URL.
     Navigate {
@@ -175,7 +176,7 @@ impl ToolOutput {
 
 /// LangChain agent tool for browser automation and content extraction.
 ///
-/// Implements standard OpenAI / LangChain function-calling JSON schema
+/// Implements standard `OpenAI` / LangChain function-calling JSON schema
 /// and executes `navigate`, `click`, `type_text`, and `extract_markdown` commands.
 ///
 /// # Examples
@@ -190,8 +191,7 @@ impl ToolOutput {
 /// assert_eq!(schema["type"], "object");
 /// assert!(schema["properties"]["action"]["enum"]
 ///     .as_array()
-///     .unwrap()
-///     .contains(&serde_json::json!("navigate")));
+///     .is_some_and(|arr| arr.contains(&serde_json::json!("navigate"))));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeleniumBaseTool {
@@ -272,7 +272,7 @@ impl SeleniumBaseTool {
         })
     }
 
-    /// Returns the full OpenAI / LangChain function-calling tool definition object.
+    /// Returns the full `OpenAI` / LangChain function-calling tool definition object.
     #[must_use]
     pub fn tool_definition(&self) -> Value {
         json!({
@@ -302,139 +302,152 @@ impl SeleniumBaseTool {
                     })?;
                 Ok(ToolOutput::success(format!("Navigated to {url}")))
             }
-            ToolAction::Click { selector } => {
-                let sel_escaped = serde_json::to_string(&selector)?;
-                let script = format!(
-                    r#"(() => {{
-                        const el = document.querySelector({sel_escaped});
-                        if (!el) {{
-                            return {{ success: false, error: "Element not found" }};
-                        }}
-                        el.scrollIntoView({{ block: 'center', inline: 'center' }});
-                        el.click();
-                        return {{ success: true }};
-                    }})()"#
-                );
-
-                let reply =
-                    page.evaluate(&script)
-                        .await
-                        .map_err(|source| LangChainError::PageAction {
-                            context: "click evaluation failed".to_owned(),
-                            source,
-                        })?;
-
-                if reply
-                    .get("success")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    Ok(ToolOutput::success(format!(
-                        "Successfully clicked element '{selector}'"
-                    )))
-                } else {
-                    let err = reply
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Element not found");
-                    Ok(ToolOutput::failure(format!(
-                        "Failed to click '{selector}': {err}"
-                    )))
-                }
-            }
+            ToolAction::Click { selector } => Self::execute_click(&selector, page).await,
             ToolAction::TypeText { selector, text } => {
-                let sel_escaped = serde_json::to_string(&selector)?;
-                let text_escaped = serde_json::to_string(&text)?;
-                let script = format!(
-                    r#"(() => {{
-                        const el = document.querySelector({sel_escaped});
-                        if (!el) {{
-                            return {{ success: false, error: "Element not found" }};
-                        }}
-                        el.scrollIntoView({{ block: 'center', inline: 'center' }});
-                        el.focus();
-                        el.value = {text_escaped};
-                        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                        return {{ success: true }};
-                    }})()"#
-                );
-
-                let reply =
-                    page.evaluate(&script)
-                        .await
-                        .map_err(|source| LangChainError::PageAction {
-                            context: "type_text evaluation failed".to_owned(),
-                            source,
-                        })?;
-
-                if reply
-                    .get("success")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    Ok(ToolOutput::success(format!(
-                        "Successfully typed text into element '{selector}'"
-                    )))
-                } else {
-                    let err = reply
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Element not found");
-                    Ok(ToolOutput::failure(format!(
-                        "Failed to type into '{selector}': {err}"
-                    )))
-                }
+                Self::execute_type_text(&selector, &text, page).await
             }
             ToolAction::ExtractMarkdown { selector } => {
-                let script = if let Some(sel) = &selector {
-                    let sel_escaped = serde_json::to_string(sel)?;
-                    format!(
-                        r#"(() => {{
-                            const el = document.querySelector({sel_escaped});
-                            if (!el) {{
-                                return {{ success: false, error: "Element not found" }};
-                            }}
-                            return {{ success: true, html: el.outerHTML }};
-                        }})()"#
-                    )
-                } else {
-                    r#"(() => {
-                        return { success: true, html: document.documentElement.outerHTML };
-                    })()"#
-                        .to_string()
-                };
-
-                let reply =
-                    page.evaluate(&script)
-                        .await
-                        .map_err(|source| LangChainError::PageAction {
-                            context: "extract_markdown evaluation failed".to_owned(),
-                            source,
-                        })?;
-
-                if reply
-                    .get("success")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
-                    let html = reply
-                        .get("html")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let md = html_to_markdown(html);
-                    Ok(ToolOutput::success(md))
-                } else {
-                    let err = reply
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Element not found");
-                    let sel_name = selector.as_deref().unwrap_or("page");
-                    Ok(ToolOutput::failure(format!(
-                        "Failed to extract markdown from '{sel_name}': {err}"
-                    )))
-                }
+                Self::execute_extract_markdown(selector.as_deref(), page).await
             }
+        }
+    }
+
+    #[cfg(feature = "plugin")]
+    async fn execute_click(selector: &str, page: &dyn PageHandle) -> Result<ToolOutput> {
+        let sel_escaped = serde_json::to_string(selector)?;
+        let script = format!(
+            r#"(() => {{
+                const el = document.querySelector({sel_escaped});
+                if (!el) {{
+                    return {{ success: false, error: "Element not found" }};
+                }}
+                el.scrollIntoView({{ block: 'center', inline: 'center' }});
+                el.click();
+                return {{ success: true }};
+            }})()"#
+        );
+        let reply = page
+            .evaluate(&script)
+            .await
+            .map_err(|source| LangChainError::PageAction {
+                context: "click evaluation failed".to_owned(),
+                source,
+            })?;
+        if reply
+            .get("success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Ok(ToolOutput::success(format!(
+                "Successfully clicked element '{selector}'"
+            )))
+        } else {
+            let err = reply
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Element not found");
+            Ok(ToolOutput::failure(format!(
+                "Failed to click '{selector}': {err}"
+            )))
+        }
+    }
+
+    #[cfg(feature = "plugin")]
+    async fn execute_type_text(
+        selector: &str,
+        text: &str,
+        page: &dyn PageHandle,
+    ) -> Result<ToolOutput> {
+        let sel_escaped = serde_json::to_string(selector)?;
+        let text_escaped = serde_json::to_string(text)?;
+        let script = format!(
+            r#"(() => {{
+                const el = document.querySelector({sel_escaped});
+                if (!el) {{
+                    return {{ success: false, error: "Element not found" }};
+                }}
+                el.scrollIntoView({{ block: 'center', inline: 'center' }});
+                el.focus();
+                el.value = {text_escaped};
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                return {{ success: true }};
+            }})()"#
+        );
+        let reply = page
+            .evaluate(&script)
+            .await
+            .map_err(|source| LangChainError::PageAction {
+                context: "type_text evaluation failed".to_owned(),
+                source,
+            })?;
+        if reply
+            .get("success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            Ok(ToolOutput::success(format!(
+                "Successfully typed text into element '{selector}'"
+            )))
+        } else {
+            let err = reply
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Element not found");
+            Ok(ToolOutput::failure(format!(
+                "Failed to type into '{selector}': {err}"
+            )))
+        }
+    }
+
+    #[cfg(feature = "plugin")]
+    async fn execute_extract_markdown(
+        selector: Option<&str>,
+        page: &dyn PageHandle,
+    ) -> Result<ToolOutput> {
+        let script = if let Some(sel) = selector {
+            let sel_escaped = serde_json::to_string(sel)?;
+            format!(
+                r#"(() => {{
+                    const el = document.querySelector({sel_escaped});
+                    if (!el) {{
+                        return {{ success: false, error: "Element not found" }};
+                    }}
+                    return {{ success: true, html: el.outerHTML }};
+                }})()"#
+            )
+        } else {
+            r"(() => {
+                return { success: true, html: document.documentElement.outerHTML };
+            })()"
+                .to_string()
+        };
+        let reply = page
+            .evaluate(&script)
+            .await
+            .map_err(|source| LangChainError::PageAction {
+                context: "extract_markdown evaluation failed".to_owned(),
+                source,
+            })?;
+        if reply
+            .get("success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            let html = reply
+                .get("html")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Ok(ToolOutput::success(html_to_markdown(html)))
+        } else {
+            let err = reply
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("Element not found");
+            let sel_name = selector.unwrap_or("page");
+            Ok(ToolOutput::failure(format!(
+                "Failed to extract markdown from '{sel_name}': {err}"
+            )))
         }
     }
 

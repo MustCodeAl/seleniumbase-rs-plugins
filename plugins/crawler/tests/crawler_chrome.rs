@@ -76,7 +76,7 @@ impl Server {
         router: impl Fn(&str) -> Option<(u16, String)> + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
-        let port = listener.local_addr().unwrap().port();
+        let port = listener.local_addr().expect("listener local addr").port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&requests);
         thread::spawn(move || {
@@ -105,7 +105,7 @@ impl Server {
     }
 
     fn requests(&self) -> Vec<String> {
-        self.requests.lock().unwrap().clone()
+        self.requests.lock().expect("lock request log").clone()
     }
 }
 
@@ -135,14 +135,13 @@ fn handle(
     let (status, body) = if path == "/favicon.ico" {
         (404, String::new())
     } else {
-        log.lock().unwrap().push(path.clone());
+        log.lock().expect("lock request log").push(path.clone());
         let (status, inner) = router(&path).unwrap_or((404, "<h1>Not found</h1>".to_owned()));
         let injected = expression
             .lock()
-            .unwrap()
+            .expect("lock injected expression")
             .as_deref()
-            .map(inject)
-            .unwrap_or_default();
+            .map_or_else(String::new, inject);
         (
             status,
             format!(
@@ -201,7 +200,7 @@ fn run_in_chrome(
     script: &str,
 ) -> std::result::Result<Value, ChromeError> {
     let dir = tempfile::tempdir().map_err(ChromeError::TempDir)?;
-    *expression.lock().unwrap() = Some(script.to_owned());
+    *expression.lock().expect("lock injected expression") = Some(script.to_owned());
     let output = Command::new(chrome())
         .args([
             "--headless=new",
@@ -218,7 +217,7 @@ fn run_in_chrome(
         .arg("--dump-dom")
         .arg(url)
         .output();
-    *expression.lock().unwrap() = None;
+    *expression.lock().expect("lock injected expression") = None;
     let output = output.map_err(ChromeError::StartChrome)?;
     let dumped = String::from_utf8_lossy(&output.stdout).into_owned();
     let open = "<pre id=\"sbrs-out\">";
@@ -270,7 +269,7 @@ impl PageHandle for ChromeTab {
         let url = self
             .current
             .lock()
-            .unwrap()
+            .expect("lock current URL")
             .clone()
             .ok_or_else(|| PluginError::other("evaluate before navigate"))?;
         run_in_chrome(&url, &self.expression, expression)
@@ -278,7 +277,7 @@ impl PageHandle for ChromeTab {
     }
 
     async fn navigate(&self, url: &str) -> Result<()> {
-        *self.current.lock().unwrap() = Some(url.to_owned());
+        *self.current.lock().expect("lock current URL") = Some(url.to_owned());
         Ok(())
     }
 

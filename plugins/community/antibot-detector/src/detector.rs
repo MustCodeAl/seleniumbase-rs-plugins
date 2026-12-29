@@ -11,6 +11,7 @@ use crate::types::{BotProtectionResult, Cookie, DetectionError, Page, Result};
 /// # Examples
 ///
 /// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use antibot_detector::{AntibotDetector, BotProtectionKind, Cookie, Page};
 ///
 /// let detector = AntibotDetector::new();
@@ -18,10 +19,12 @@ use crate::types::{BotProtectionResult, Cookie, DetectionError, Page, Result};
 /// let cookies = vec![Cookie::new("cf_clearance", "token123")];
 ///
 /// let page = Page::new(html).with_cookies(cookies);
-/// let detections = detector.detect(&page).unwrap();
+/// let detections = detector.detect(&page)?;
 ///
 /// assert_eq!(detections.len(), 1);
 /// assert_eq!(detections[0].provider, BotProtectionKind::Cloudflare);
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AntibotDetector {
@@ -44,14 +47,17 @@ impl AntibotDetector {
     /// # Examples
     ///
     /// ```
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use antibot_detector::{AntibotDetector, BotProtectionKind, Cookie, Page};
     ///
     /// let detector = AntibotDetector::new();
     /// let page = Page::new("<html><body><h1>Welcome</h1></body></html>")
     ///     .with_cookies(vec![Cookie::new("datadome", "secret_value")]);
     ///
-    /// let results = detector.detect(&page).unwrap();
+    /// let results = detector.detect(&page)?;
     /// assert_eq!(results[0].provider, BotProtectionKind::DataDome);
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn detect(&self, page: &Page) -> Result<Vec<BotProtectionResult>, DetectionError> {
         let ctx = DetectionContext::new(&page.html, &page.cookies, &page.headers, page.status_code);

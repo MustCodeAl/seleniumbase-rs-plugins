@@ -7,17 +7,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use seleniumbase_rs_plugin::{
     BrowserFamily, BrowserHandle, Capability, CapabilitySet, Clock, Configurable, Engine,
-    JobRunner, MemoryArtifactWriter, NoPrompt, PageHandle, Plugin, PluginError, PluginSet,
-    TaskContext, async_trait,
+    JobRunner, LaunchContext, MemoryArtifactWriter, NoPrompt, PageHandle, Plugin, PluginError,
+    PluginSet, Requirements, TaskContext, async_trait,
 };
 use seleniumbase_rs_plugin_extractor::{Extractor, ExtractorConfig, FieldType, Schema, Source};
 use seleniumbase_rs_plugin_testing::{Call, ManualTimer, RecordingPage, VecSink, block_on};
 use serde_json::{Value, json};
 
 fn extractor() -> Extractor {
-    Extractor::new(ExtractorConfig::default()).unwrap()
+    Extractor::new(ExtractorConfig::default()).expect("build default extractor")
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn config_error(config: Value) -> String {
     match Extractor::configure(&config) {
         Err(ref error) if error.is_config() => {
@@ -54,6 +58,10 @@ fn discovered(candidates: &[Value]) -> Value {
     json!({ "candidates": candidates, "truncated": false, "nodes": 10 })
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn read(records: Value, page: Value) -> Value {
     json!({ "records": records, "errors": [], "page": page, "truncated": false, "nodes": 4 })
 }
@@ -129,9 +137,17 @@ fn it_declares_what_it_needs_and_optional_artifacts_write() {
             .capabilities
             .covers(&Capability::ArtifactsWrite)
     );
+    assert_eq!(extractor().requirements(), Requirements::empty());
     let set = PluginSet::strict().with(extractor()).unwrap();
     assert_eq!(set.task_names(), ["extractor"]);
     assert!(set.job_runner("extractor").is_ok());
+    set.check(&LaunchContext {
+        engine: Engine::WebDriver,
+        family: BrowserFamily::Firefox,
+        headless: true,
+        connecting: false,
+    })
+    .expect("extractor requirements allow Firefox");
 }
 
 #[test]
@@ -219,7 +235,9 @@ fn an_odd_reply_to_discovery_is_an_error() {
 
 fn cards_schema() -> Schema {
     let page = RecordingPage::new().evaluating(DISCOVER, discovered(&[cards_candidate()]));
-    block_on(extractor().discover(&page)).unwrap().remove(0)
+    block_on(extractor().discover(&page))
+        .expect("discover cards schema")
+        .remove(0)
 }
 
 #[test]
@@ -262,9 +280,16 @@ fn a_schema_is_checked_before_the_page_is_touched() {
     .unwrap();
     let error = block_on(extractor().extract(&page, &schema)).unwrap_err();
     assert!(error.is_config(), "{error}");
-    assert!(page.calls().is_empty());
+    assert!(
+        page.calls().is_empty(),
+        "expected no page calls when schema validation fails"
+    );
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn run(page: &RecordingPage, job: Value) -> Result<Value, PluginError> {
     block_on(extractor().run_job(page, &job))
 }
@@ -511,7 +536,11 @@ fn run_task(
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let cx = TaskContext::new(browser, input, &sink, set, &clock, &NoPrompt);
-    let summary = block_on(set.task("extractor").unwrap().run(&cx));
+    let summary = block_on(
+        set.task("extractor")
+            .expect("extractor task registered")
+            .run(&cx),
+    );
     (summary, sink.lines())
 }
 
@@ -612,7 +641,10 @@ fn the_task_input_is_checked_before_a_tab_is_opened() {
             "{}: {summary:?}",
             input.to_string().chars().take(60).collect::<String>()
         );
-        assert!(lines.is_empty());
+        assert!(
+            lines.is_empty(),
+            "expected no sink lines when task input validation fails"
+        );
         assert_eq!(browser.opened.load(Ordering::SeqCst), 0);
     }
 }
@@ -634,7 +666,10 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
             && error.to_string().contains("page.navigate"),
         "{error}"
     );
-    assert!(lines.is_empty());
+    assert!(
+        lines.is_empty(),
+        "expected no sink lines when capability is missing"
+    );
     assert!(browser.page.calls().contains(&Call::Close));
 }
 
@@ -678,8 +713,9 @@ fn auto_save_writes_artifacts_when_granted_and_fails_without_capability() {
         "urls": ["https://shop.test/1"],
         "extract": { "select": { "title": "h3" }, "item": ".card" },
     });
+    let artifacts_clone = Arc::clone(&artifacts);
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
-        .with_artifacts(artifacts.clone());
+        .with_artifacts(artifacts_clone);
     let summary = block_on(set.task("extractor").unwrap().run(&cx)).unwrap();
     assert_eq!(summary["ok"], 1);
     let saved_bytes = artifacts.get("extractor/page-0000.json").unwrap();

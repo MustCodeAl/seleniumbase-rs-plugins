@@ -26,6 +26,10 @@ enum RawTorOption {
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors public ShieldConfig flat TOML/JSON boolean policy toggles"
+)]
 pub(super) struct RawShieldConfig {
     level: Level,
     webrtc: WebRtcMode,

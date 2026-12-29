@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 
 use scraper::{Html, Selector as ScraperSelector};
 
+use super::element_text;
+
 static TITLE_SEL: LazyLock<ScraperSelector> =
     LazyLock::new(|| ScraperSelector::parse("title").expect("valid title selector"));
 static HTML_LANG_SEL: LazyLock<ScraperSelector> =
@@ -16,15 +18,6 @@ static FAVICON_SEL: LazyLock<ScraperSelector> =
     LazyLock::new(|| ScraperSelector::parse("link[rel~='icon']").expect("valid favicon selector"));
 static META_SEL: LazyLock<ScraperSelector> =
     LazyLock::new(|| ScraperSelector::parse("meta").expect("valid meta selector"));
-
-#[inline]
-fn element_text(element: &scraper::ElementRef) -> String {
-    let mut text = String::new();
-    for chunk in element.text() {
-        text.push_str(chunk);
-    }
-    text.trim().to_string()
-}
 
 /// Structured metadata extracted from HTML `<head>` tags.
 ///
@@ -76,17 +69,17 @@ pub struct PageMetadata {
     pub language: Option<String>,
     /// Charset declaration (`<meta charset="...">`).
     pub charset: Option<String>,
-    /// OpenGraph title (`og:title`).
+    /// `OpenGraph` title (`og:title`).
     pub og_title: Option<String>,
-    /// OpenGraph description (`og:description`).
+    /// `OpenGraph` description (`og:description`).
     pub og_description: Option<String>,
-    /// OpenGraph image URL (`og:image`).
+    /// `OpenGraph` image URL (`og:image`).
     pub og_image: Option<String>,
-    /// OpenGraph URL (`og:url`).
+    /// `OpenGraph` URL (`og:url`).
     pub og_url: Option<String>,
-    /// OpenGraph type (`og:type`, e.g. "website", "article").
+    /// `OpenGraph` type (`og:type`, e.g. "website", "article").
     pub og_type: Option<String>,
-    /// OpenGraph site name (`og:site_name`).
+    /// `OpenGraph` site name (`og:site_name`).
     pub og_site_name: Option<String>,
     /// Card layout variant from `<meta name="twitter:card">` (e.g. `"summary"`).
     pub twitter_card: Option<String>,
@@ -147,38 +140,36 @@ impl PageMetadata {
 
             if let (Some(raw_key), Some(raw_content)) = (key, content) {
                 let k_lower = raw_key.trim().to_ascii_lowercase();
-                let content_trimmed = raw_content.trim().to_string();
+                let trimmed = raw_content.trim();
 
                 match k_lower.as_str() {
-                    "description" => meta.description = Some(content_trimmed.clone()),
+                    "description" => meta.description = Some(trimmed.to_owned()),
                     "keywords" => {
-                        meta.keywords = content_trimmed
+                        meta.keywords = trimmed
                             .split(',')
-                            .map(|s| s.trim().to_string())
+                            .map(|s| s.trim().to_owned())
                             .filter(|s| !s.is_empty())
                             .collect();
                     }
-                    "author" => meta.author = Some(content_trimmed.clone()),
+                    "author" => meta.author = Some(trimmed.to_owned()),
                     "content-language" if meta.language.is_none() => {
-                        meta.language = Some(content_trimmed.clone());
+                        meta.language = Some(trimmed.to_owned());
                     }
-                    "og:title" => meta.og_title = Some(content_trimmed.clone()),
-                    "og:description" => meta.og_description = Some(content_trimmed.clone()),
-                    "og:image" => meta.og_image = Some(content_trimmed.clone()),
-                    "og:url" => meta.og_url = Some(content_trimmed.clone()),
-                    "og:type" => meta.og_type = Some(content_trimmed.clone()),
-                    "og:site_name" => meta.og_site_name = Some(content_trimmed.clone()),
-                    "twitter:card" => meta.twitter_card = Some(content_trimmed.clone()),
-                    "twitter:title" => meta.twitter_title = Some(content_trimmed.clone()),
-                    "twitter:description" => {
-                        meta.twitter_description = Some(content_trimmed.clone())
-                    }
-                    "twitter:image" => meta.twitter_image = Some(content_trimmed.clone()),
+                    "og:title" => meta.og_title = Some(trimmed.to_owned()),
+                    "og:description" => meta.og_description = Some(trimmed.to_owned()),
+                    "og:image" => meta.og_image = Some(trimmed.to_owned()),
+                    "og:url" => meta.og_url = Some(trimmed.to_owned()),
+                    "og:type" => meta.og_type = Some(trimmed.to_owned()),
+                    "og:site_name" => meta.og_site_name = Some(trimmed.to_owned()),
+                    "twitter:card" => meta.twitter_card = Some(trimmed.to_owned()),
+                    "twitter:title" => meta.twitter_title = Some(trimmed.to_owned()),
+                    "twitter:description" => meta.twitter_description = Some(trimmed.to_owned()),
+                    "twitter:image" => meta.twitter_image = Some(trimmed.to_owned()),
                     _ => {}
                 }
 
                 meta.custom
-                    .insert(raw_key.trim().to_string(), content_trimmed);
+                    .insert(raw_key.trim().to_owned(), trimmed.to_owned());
             }
         }
 

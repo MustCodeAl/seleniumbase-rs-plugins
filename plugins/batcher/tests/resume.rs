@@ -26,7 +26,10 @@ fn options(path: &Path, runner: &str) -> Value {
 }
 
 fn entries(path: &Path) -> usize {
-    std::fs::read_to_string(path).unwrap().lines().count()
+    std::fs::read_to_string(path)
+        .expect("read resume log file")
+        .lines()
+        .count()
 }
 
 #[test]
@@ -190,7 +193,10 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
         "{error:?}"
     );
     assert_eq!(rig.browser.contexts_made(), 0);
-    assert!(rig.sink.lines().is_empty());
+    assert!(
+        rig.sink.lines().is_empty(),
+        "expected no sink records when resume file is invalid"
+    );
     assert_eq!(worker.total(), 0);
 
     let rig = Rig::new();

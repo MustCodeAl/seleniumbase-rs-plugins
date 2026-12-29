@@ -186,7 +186,10 @@ fn json_and_jsonl_exports_parse_cleanly_line_by_line() {
 }
 
 fn assert_approx(actual: f64, expected: f64) {
-    assert!(actual.is_finite() && expected.is_finite());
+    assert!(
+        actual.is_finite() && expected.is_finite(),
+        "expected finite values: actual={actual}, expected={expected}"
+    );
     let tol = 1e-11 * actual.abs().max(expected.abs()).max(1.0);
     assert!(
         (actual - expected).abs() <= tol,
@@ -202,53 +205,94 @@ fn assert_opt_approx(actual: Option<f64>, expected: Option<f64>) {
     }
 }
 
-fn assert_sample_approx_eq(actual: &DatasetSample, expected: &DatasetSample) {
-    assert_eq!(actual.id, expected.id);
-    assert_eq!(actual.summary.sample_id, expected.summary.sample_id);
-    assert_eq!(actual.summary.is_human, expected.summary.is_human);
-    assert_eq!(actual.summary.label, expected.summary.label);
-    assert_eq!(actual.summary.persona, expected.summary.persona);
-    assert_eq!(actual.summary.scenario, expected.summary.scenario);
-    assert_eq!(actual.summary.seed, expected.summary.seed);
-    assert_eq!(actual.summary.event_count, expected.summary.event_count);
+fn assert_summary_eq(actual: &DatasetSample, expected: &DatasetSample) {
+    assert_eq!(actual.id, expected.id, "sample id mismatch");
     assert_eq!(
-        actual.summary.pointer_event_count,
-        expected.summary.pointer_event_count
+        actual.summary.sample_id, expected.summary.sample_id,
+        "summary.sample_id mismatch"
     );
     assert_eq!(
-        actual.summary.key_event_count,
-        expected.summary.key_event_count
+        actual.summary.is_human, expected.summary.is_human,
+        "summary.is_human mismatch"
     );
     assert_eq!(
-        actual.summary.scroll_event_count,
-        expected.summary.scroll_event_count
+        actual.summary.label, expected.summary.label,
+        "summary.label mismatch"
     );
     assert_eq!(
-        actual.summary.reconstructed_texts,
-        expected.summary.reconstructed_texts
+        actual.summary.persona, expected.summary.persona,
+        "summary.persona mismatch"
     );
     assert_eq!(
-        actual.summary.expected_texts,
-        expected.summary.expected_texts
+        actual.summary.scenario, expected.summary.scenario,
+        "summary.scenario mismatch"
+    );
+    assert_eq!(
+        actual.summary.seed, expected.summary.seed,
+        "summary.seed mismatch"
+    );
+    assert_eq!(
+        actual.summary.event_count, expected.summary.event_count,
+        "summary.event_count mismatch"
+    );
+    assert_eq!(
+        actual.summary.pointer_event_count, expected.summary.pointer_event_count,
+        "summary.pointer_event_count mismatch"
+    );
+    assert_eq!(
+        actual.summary.key_event_count, expected.summary.key_event_count,
+        "summary.key_event_count mismatch"
+    );
+    assert_eq!(
+        actual.summary.scroll_event_count, expected.summary.scroll_event_count,
+        "summary.scroll_event_count mismatch"
+    );
+    assert_eq!(
+        actual.summary.reconstructed_texts, expected.summary.reconstructed_texts,
+        "summary.reconstructed_texts mismatch"
+    );
+    assert_eq!(
+        actual.summary.expected_texts, expected.summary.expected_texts,
+        "summary.expected_texts mismatch"
     );
     assert_approx(
         actual.summary.total_duration_ms,
         expected.summary.total_duration_ms,
     );
+}
 
-    assert_eq!(actual.features.is_human, expected.features.is_human);
-    assert_eq!(actual.features.label, expected.features.label);
-    assert_eq!(actual.features.persona, expected.features.persona);
-    assert_eq!(actual.features.scenario, expected.features.scenario);
-    assert_eq!(actual.features.seed, expected.features.seed);
-    assert_eq!(actual.features.stroke_count, expected.features.stroke_count);
+fn assert_features_approx_eq(actual: &DatasetSample, expected: &DatasetSample) {
     assert_eq!(
-        actual.features.overshoot_count,
-        expected.features.overshoot_count
+        actual.features.is_human, expected.features.is_human,
+        "features.is_human mismatch"
     );
     assert_eq!(
-        actual.features.backspace_count,
-        expected.features.backspace_count
+        actual.features.label, expected.features.label,
+        "features.label mismatch"
+    );
+    assert_eq!(
+        actual.features.persona, expected.features.persona,
+        "features.persona mismatch"
+    );
+    assert_eq!(
+        actual.features.scenario, expected.features.scenario,
+        "features.scenario mismatch"
+    );
+    assert_eq!(
+        actual.features.seed, expected.features.seed,
+        "features.seed mismatch"
+    );
+    assert_eq!(
+        actual.features.stroke_count, expected.features.stroke_count,
+        "features.stroke_count mismatch"
+    );
+    assert_eq!(
+        actual.features.overshoot_count, expected.features.overshoot_count,
+        "features.overshoot_count mismatch"
+    );
+    assert_eq!(
+        actual.features.backspace_count, expected.features.backspace_count,
+        "features.backspace_count mismatch"
     );
     assert_approx(
         actual.features.euclidean_distance_px,
@@ -302,11 +346,19 @@ fn assert_sample_approx_eq(actual: &DatasetSample, expected: &DatasetSample) {
         actual.features.total_scroll_dy,
         expected.features.total_scroll_dy,
     );
+}
 
-    assert_eq!(actual.events.len(), expected.events.len());
+fn assert_sample_approx_eq(actual: &DatasetSample, expected: &DatasetSample) {
+    assert_summary_eq(actual, expected);
+    assert_features_approx_eq(actual, expected);
+    assert_eq!(
+        actual.events.len(),
+        expected.events.len(),
+        "event count mismatch"
+    );
     for (a_ev, e_ev) in actual.events.iter().zip(&expected.events) {
-        assert_eq!(a_ev.kind, e_ev.kind);
-        assert_eq!(a_ev.key, e_ev.key);
+        assert_eq!(a_ev.kind, e_ev.kind, "event kind mismatch");
+        assert_eq!(a_ev.key, e_ev.key, "event key mismatch");
         assert_approx(a_ev.timestamp_ms, e_ev.timestamp_ms);
         assert_approx(a_ev.dt_ms, e_ev.dt_ms);
         assert_opt_approx(a_ev.x, e_ev.x);
@@ -347,7 +399,10 @@ fn human_and_synthetic_linear_batches_are_cleanly_separable_for_ml() {
 
     let avg = |slice: &[&_],
                f: fn(&seleniumbase_rs_plugin_behavior_dataset::TrajectoryFeatures) -> f64|
-     -> f64 { slice.iter().map(|x| f(x)).sum::<f64>() / slice.len() as f64 };
+     -> f64 {
+        let count = f64::from(u32::try_from(slice.len()).expect("sample slice fits in u32"));
+        slice.iter().map(|x| f(x)).sum::<f64>() / count
+    };
 
     let h_straight = avg(&humans, |f| f.straightness_index);
     let b_straight = avg(&bots, |f| f.straightness_index);

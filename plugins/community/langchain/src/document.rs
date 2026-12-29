@@ -1,4 +1,4 @@
-//! LangChain-compatible Document and DocumentMetadata structures.
+//! LangChain-compatible `Document` and `DocumentMetadata` structures.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,7 +58,7 @@ impl Document {
 /// Metadata associated with a [`Document`].
 ///
 /// Contains standard metadata keys recognized by LangChain loaders (`url`,
-/// `source`, `title`, `description`) as well as optional SEO and OpenGraph attributes.
+/// `source`, `title`, `description`) as well as optional SEO and `OpenGraph` attributes.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DocumentMetadata {
     /// The page address / URL.
@@ -81,7 +81,7 @@ pub struct DocumentMetadata {
     /// Canonical URL (`<link rel="canonical">`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canonical_url: Option<String>,
-    /// Additional custom or OpenGraph metadata attributes.
+    /// Additional custom or `OpenGraph` metadata attributes.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

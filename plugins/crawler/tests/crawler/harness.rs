@@ -14,30 +14,30 @@ use seleniumbase_rs_plugin_testing::{ManualTimer, VecSink, block_on};
 use serde_json::{Value, json};
 
 #[derive(Clone, Default)]
-pub struct SitePage {
-    pub status: Option<u16>,
-    pub title: String,
-    pub links: Vec<String>,
-    pub nofollow: bool,
+pub(crate) struct SitePage {
+    pub(crate) status: Option<u16>,
+    pub(crate) title: String,
+    pub(crate) links: Vec<String>,
+    pub(crate) nofollow: bool,
     /// Where the page ends up, when it redirects.
-    pub landing: Option<String>,
+    pub(crate) landing: Option<String>,
 }
 
 #[derive(Default)]
-pub struct SiteState {
-    pub pages: HashMap<String, SitePage>,
+pub(crate) struct SiteState {
+    pub(crate) pages: HashMap<String, SitePage>,
     robots: HashMap<String, (u16, String)>,
     sitemaps: HashMap<String, String>,
     failing: HashSet<String>,
-    pub navigated: Vec<String>,
+    pub(crate) navigated: Vec<String>,
     current: Option<String>,
-    pub closed: bool,
-    pub opened: usize,
+    pub(crate) closed: bool,
+    pub(crate) opened: usize,
 }
 
 #[derive(Clone, Default)]
-pub struct Site {
-    pub state: Arc<Mutex<SiteState>>,
+pub(crate) struct Site {
+    pub(crate) state: Arc<Mutex<SiteState>>,
 }
 
 fn origin_of(url: &str) -> String {
@@ -45,11 +45,11 @@ fn origin_of(url: &str) -> String {
 }
 
 impl Site {
-    pub fn lock(&self) -> MutexGuard<'_, SiteState> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, SiteState> {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.state)
     }
 
-    pub fn page(self, url: &str, status: u16, title: &str, links: &[&str]) -> Self {
+    pub(crate) fn page(self, url: &str, status: u16, title: &str, links: &[&str]) -> Self {
         self.page_with(
             url,
             SitePage {
@@ -61,31 +61,31 @@ impl Site {
         )
     }
 
-    pub fn page_with(self, url: &str, page: SitePage) -> Self {
+    pub(crate) fn page_with(self, url: &str, page: SitePage) -> Self {
         self.lock().pages.insert(url.to_owned(), page);
         self
     }
 
-    pub fn robots(self, origin: &str, status: u16, text: &str) -> Self {
+    pub(crate) fn robots(self, origin: &str, status: u16, text: &str) -> Self {
         self.lock()
             .robots
             .insert(origin.to_owned(), (status, text.to_owned()));
         self
     }
 
-    pub fn sitemap(self, origin: &str, xml: &str) -> Self {
+    pub(crate) fn sitemap(self, origin: &str, xml: &str) -> Self {
         self.lock()
             .sitemaps
             .insert(origin.to_owned(), xml.to_owned());
         self
     }
 
-    pub fn failing(self, url: &str) -> Self {
+    pub(crate) fn failing(self, url: &str) -> Self {
         self.lock().failing.insert(url.to_owned());
         self
     }
 
-    pub fn navigated(&self) -> Vec<String> {
+    pub(crate) fn navigated(&self) -> Vec<String> {
         self.lock().navigated.clone()
     }
 }
@@ -167,8 +167,8 @@ impl PageHandle for Site {
 }
 
 /// A browser that hands out the site as its tab.
-pub struct Browser {
-    pub site: Site,
+pub(crate) struct Browser {
+    pub(crate) site: Site,
 }
 
 #[async_trait]
@@ -191,39 +191,49 @@ impl BrowserHandle for Browser {
     }
 }
 
-pub struct Harness {
-    pub set: PluginSet,
-    pub browser: Browser,
+pub(crate) struct Harness {
+    pub(crate) set: PluginSet,
+    pub(crate) browser: Browser,
     sink: VecSink,
-    pub timer: Arc<ManualTimer>,
+    pub(crate) timer: Arc<ManualTimer>,
     clock: Clock,
     artifacts: Option<Arc<dyn ArtifactWriter>>,
 }
 
 impl Harness {
-    pub fn new(config: Value, site: Site) -> Self {
-        let crawler = Crawler::configure(&config).unwrap();
-        Self::with_set(PluginSet::strict().with(crawler).unwrap(), site)
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "test helper accepts owned json!(...) values ergonomics across call sites"
+    )]
+    pub(crate) fn new(config: Value, site: Site) -> Self {
+        let crawler = Crawler::configure(&config).expect("configure test crawler");
+        Self::with_set(
+            PluginSet::strict()
+                .with(crawler)
+                .expect("register test crawler"),
+            site,
+        )
     }
 
-    pub fn with_set(set: PluginSet, site: Site) -> Self {
+    pub(crate) fn with_set(set: PluginSet, site: Site) -> Self {
         let timer = Arc::new(ManualTimer::new());
+        let timer_clone = Arc::clone(&timer);
         Self {
             set,
             browser: Browser { site },
             sink: VecSink::new(),
-            clock: Clock::new(timer.clone()),
+            clock: Clock::new(timer_clone),
             timer,
             artifacts: None,
         }
     }
 
-    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
+    pub(crate) fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
         self.artifacts = Some(artifacts);
         self
     }
 
-    pub fn cx<'a>(&'a self, input: &'a Value) -> TaskContext<'a> {
+    pub(crate) fn cx<'a>(&'a self, input: &'a Value) -> TaskContext<'a> {
         let cx = TaskContext::new(
             &self.browser,
             input,
@@ -238,20 +248,25 @@ impl Harness {
         }
     }
 
-    pub fn go(&self, input: &Value) -> Result<Value> {
+    pub(crate) fn go(&self, input: &Value) -> Result<Value> {
         let cx = self.cx(input);
-        block_on(self.set.task("crawler").unwrap().run(&cx))
+        block_on(
+            self.set
+                .task("crawler")
+                .expect("crawler task registered")
+                .run(&cx),
+        )
     }
 
-    pub fn lines(&self) -> Vec<Value> {
+    pub(crate) fn lines(&self) -> Vec<Value> {
         self.sink.lines()
     }
 
-    pub fn navigated(&self) -> Vec<String> {
+    pub(crate) fn navigated(&self) -> Vec<String> {
         self.browser.site.navigated()
     }
 
-    pub fn test_end(&self) -> TestVerdict {
+    pub(crate) fn test_end(&self) -> TestVerdict {
         let (verdict, failures) = block_on(self.set.on_test_end(
             &TestInfo::new("crawl"),
             &TestOutcome::Passed,
@@ -263,15 +278,22 @@ impl Harness {
 }
 
 /// Options for a quick crawl: no pause, no robots.txt, plus `extra`.
-pub fn config(start: &[&str], extra: Value) -> Value {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values across call sites"
+)]
+pub(crate) fn config(start: &[&str], extra: Value) -> Value {
     let mut base = json!({ "start": start, "delay_ms": 0, "respect_robots": false });
-    for (key, value) in extra.as_object().unwrap() {
+    for (key, value) in extra
+        .as_object()
+        .expect("extra options must be JSON object")
+    {
         base[key] = value.clone();
     }
     base
 }
 
-pub fn shop() -> Site {
+pub(crate) fn shop() -> Site {
     Site::default()
         .page(
             "https://a.test/",
@@ -312,12 +334,12 @@ pub fn shop() -> Site {
         .page("https://a.test/private/area", 200, "Private", &[])
 }
 
-pub fn urls(paths: &[&str]) -> Vec<String> {
+pub(crate) fn urls(paths: &[&str]) -> Vec<String> {
     paths.iter().map(|p| format!("https://a.test{p}")).collect()
 }
 
 /// Polls `future` until it is ready, moving the timer past every pause.
-pub fn finish<F: std::future::Future>(future: F, timer: &ManualTimer) -> F::Output {
+pub(crate) fn finish<F: std::future::Future>(future: F, timer: &ManualTimer) -> F::Output {
     let mut future = std::pin::pin!(future);
     let mut context = Context::from_waker(Waker::noop());
     for _ in 0..10_000 {
@@ -330,10 +352,10 @@ pub fn finish<F: std::future::Future>(future: F, timer: &ManualTimer) -> F::Outp
 }
 
 /// An isolated temporary directory, removed when dropped.
-pub struct Scratch(tempfile::TempDir);
+pub(crate) struct Scratch(tempfile::TempDir);
 
 impl Scratch {
-    pub fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let dir = tempfile::Builder::new()
             .prefix(&format!("sbrs-crawler-test-{label}-"))
             .tempdir()
@@ -341,7 +363,7 @@ impl Scratch {
         Self(dir)
     }
 
-    pub fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 }

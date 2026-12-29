@@ -79,13 +79,13 @@ impl<'a> Rules<'a> {
     }
 
     /// Whether the plugin may use `method`: the host does not keep it, and the
-    /// plugin holds what [`cdp_policy::required`] says (or `raw:cdp`).
+    /// plugin holds what [`cdp_policy::required`] says (or `raw:cdp` for CDP).
     fn check_command(&self, method: &str, params: &Value) -> Result<()> {
         if let Some(reason) = cdp_policy::host_owned(method) {
             return Err(self.denied(method, reason));
         }
         let grants = self.policy.grants;
-        if grants.covers(&Capability::Raw(RawKind::Cdp)) {
+        if !cdp_policy::is_bidi_method(method) && grants.covers(&Capability::Raw(RawKind::Cdp)) {
             return Ok(());
         }
         for needed in cdp_policy::required(method, params) {
@@ -140,6 +140,9 @@ impl<'a> Rules<'a> {
         }
         if method == "Page.navigate" {
             self.refuse_navigate("Page.navigate")?;
+        }
+        if method == "browsingContext.navigate" {
+            self.refuse_navigate("browsingContext.navigate")?;
         }
         if method == "Network.setBlockedURLs" {
             return Ok(Vet::BlockUrls(self.blocked_urls(params)?));

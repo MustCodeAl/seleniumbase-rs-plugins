@@ -80,7 +80,10 @@ fn the_number_of_tabs_at_work_follows_concurrency_and_the_number_of_jobs() {
             expected,
             "concurrency {width}, {count} jobs"
         );
-        assert_eq!(rig.sink.lines().len() as u64, count);
+        assert_eq!(
+            u64::try_from(rig.sink.lines().len()).expect("sink length fits in u64"),
+            count
+        );
         assert_eq!(rig.browser.live_pages(), 0);
     }
 }
@@ -107,7 +110,11 @@ fn a_chunk_is_a_context_of_its_own_and_chunks_run_one_after_the_other() {
     let contexts = rig.browser.contexts();
     let sizes: Vec<usize> = contexts.iter().map(|c| c.pages().len()).collect();
     assert_eq!(sizes, [3, 3, 1]);
-    assert!(contexts.iter().all(|c| c.disposed()));
+    assert!(
+        contexts
+            .iter()
+            .all(seleniumbase_rs_plugin_testing::FakeContext::disposed)
+    );
     let made = rig
         .browser
         .calls()
@@ -142,7 +149,7 @@ fn records_come_in_the_order_the_jobs_finish_unless_ordered_asks_for_the_input_o
 #[test]
 fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
     let input = jobs(1, 0);
-    for (retries, ok, attempts) in [(2, true, 3), (1, false, 2), (0, false, 1)] {
+    for (retries, ok, attempts) in [(2_u32, true, 3_usize), (1, false, 2), (0, false, 1)] {
         let worker = Worker::new("worker", Mode::FailTimes(2));
         let set = set_with(
             json!({ "runner": "worker", "retries": retries, "backoff_ms": 0 }),
@@ -152,7 +159,7 @@ fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
         let summary = rig.run(&set, &input).unwrap();
         let line = &rig.sink.lines()[0];
         assert_eq!(line["outcome"]["attempts"], attempts, "retries {retries}");
-        assert_eq!(worker.total(), attempts as usize);
+        assert_eq!(worker.total(), attempts);
         assert_eq!(summary["retried"], attempts - 1);
         if ok {
             assert_eq!(line["outcome"]["status"], "ok");
@@ -170,7 +177,7 @@ fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
             assert!(line["outcome"].get("denied").is_none());
             assert_eq!(summary["failed"], 1);
         }
-        assert_eq!(rig.browser.pages_made(), attempts as usize);
+        assert_eq!(rig.browser.pages_made(), attempts);
         assert_eq!(rig.browser.live_pages(), 0);
     }
 }
@@ -205,7 +212,7 @@ fn a_job_a_plugin_denied_is_never_tried_again() {
 #[test]
 fn a_bad_job_is_a_failed_line_and_is_not_tried_again() {
     let set = PluginSet::strict()
-        .with(batcher(json!({ "retries": 3, "backoff_ms": 0 })))
+        .with(batcher(&json!({ "retries": 3, "backoff_ms": 0 })))
         .unwrap();
     let rig = Rig::new();
     let input = json!({ "jobs": [
@@ -244,7 +251,10 @@ fn a_missing_capability_ends_the_run_and_still_closes_the_context_and_its_tabs()
         matches!(&error, PluginError::Capability { capability, .. } if capability == "page.navigate"),
         "{error:?}"
     );
-    assert!(rig.sink.lines().is_empty());
+    assert!(
+        rig.sink.lines().is_empty(),
+        "expected no sink lines on missing capability"
+    );
     assert_eq!(rig.browser.live_contexts(), 0);
     assert_eq!(rig.browser.live_pages(), 0);
     assert!(rig.browser.contexts()[0].disposed());
@@ -318,7 +328,10 @@ fn a_job_that_never_answers_is_cut_off_at_the_time_limit_and_its_tab_is_closed()
         assert_eq!(line["outcome"]["error"], "timed out after 5s");
         assert_eq!(rig.browser.live_pages(), 0);
         let pages = rig.browser.contexts()[0].pages();
-        assert_eq!(pages.len() as u64, attempts);
+        assert_eq!(
+            u64::try_from(pages.len()).expect("page count fits in u64"),
+            attempts
+        );
         assert!(pages.iter().all(|page| page.calls().contains(&Call::Close)));
     }
 }
@@ -340,7 +353,10 @@ fn a_run_with_more_jobs_than_max_jobs_or_a_bad_input_opens_no_context() {
         let message = config_error(rig.run(&set, &input));
         assert!(message.contains(expected), "{input}: {message}");
         assert_eq!(rig.browser.contexts_made(), 0);
-        assert!(rig.sink.lines().is_empty());
+        assert!(
+            rig.sink.lines().is_empty(),
+            "expected no sink lines for invalid task input"
+        );
     }
     Rig::new().run(&set, &jobs(3, 0)).unwrap();
 }
@@ -358,7 +374,10 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
     let error = rig.run(&set, &jobs(3, 0)).unwrap_err();
     assert!(error.to_string().contains("new_context failed"), "{error}");
     assert_eq!(worker.total(), 0);
-    assert!(rig.sink.lines().is_empty());
+    assert!(
+        rig.sink.lines().is_empty(),
+        "expected no sink lines when new_context fails"
+    );
     // A browser that offers no contexts at all says so.
     let plain = Rig::with_browser(RecordingBrowser::new());
     let error = plain.run(&set, &jobs(1, 0)).unwrap_err();
@@ -368,7 +387,7 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
 #[test]
 fn the_open_runner_opens_each_address_and_records_its_title_and_url() {
     let set = PluginSet::strict()
-        .with(batcher(json!({ "ordered": true })))
+        .with(batcher(&json!({ "ordered": true })))
         .unwrap();
     let rig = Rig::new();
     let input =
@@ -407,13 +426,13 @@ fn the_open_runner_opens_each_address_and_records_its_title_and_url() {
 fn a_runner_by_name_is_found_in_the_set_or_the_run_does_not_start() {
     let rig = Rig::new();
     let alone = PluginSet::strict()
-        .with(batcher(json!({ "runner": "ghost" })))
+        .with(batcher(&json!({ "runner": "ghost" })))
         .unwrap();
     let message = config_error(rig.run(&alone, &jobs(1, 0)));
     assert!(message.contains("runner `ghost`"), "{message}");
 
     let set = PluginSet::strict()
-        .with(batcher(json!({ "runner": "plain" })))
+        .with(batcher(&json!({ "runner": "plain" })))
         .unwrap()
         .with(Plain)
         .unwrap();
@@ -438,10 +457,11 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
 
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::PageNavigate);
+    let worker_plugin: std::sync::Arc<dyn Plugin> = worker;
     let set = PluginSet::strict()
-        .with(batcher(json!({ "runner": "worker" })))
+        .with(batcher(&json!({ "runner": "worker" })))
         .unwrap()
-        .with_grants_shared(worker.clone() as std::sync::Arc<dyn Plugin>, grants)
+        .with_grants_shared(worker_plugin, grants)
         .unwrap();
     let rig = Rig::new();
     let error = rig.run(&set, &jobs(1, 0)).unwrap_err();
@@ -458,7 +478,7 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
 fn the_fetcher_is_reached_by_name_and_its_tab_visits_the_site_first() {
     let fetcher = Fetcher::configure(&Value::Null).unwrap();
     let set = PluginSet::strict()
-        .with(batcher(json!({ "runner": "fetcher", "retries": 0 })))
+        .with(batcher(&json!({ "runner": "fetcher", "retries": 0 })))
         .unwrap()
         .with(fetcher)
         .unwrap();
@@ -615,7 +635,7 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
 
     #[async_trait]
     impl Plugin for RateLimitOnceRunner {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "rl"
         }
 

@@ -10,11 +10,13 @@ keywords = ["seleniumbase-rs", "plugin", "antibot", "scraping", "detector"]
 
 [dependencies]
 seleniumbase-rs-plugin = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [features]
 default = ["plugin"]
-plugin = ["dep:seleniumbase-rs-plugin", "dep:async-trait"]
+plugin = ["dep:seleniumbase-rs-plugin"]
+
+[lints]
+workspace = true

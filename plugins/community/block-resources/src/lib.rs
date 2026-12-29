@@ -128,7 +128,7 @@ impl BlockResources {
 
 #[async_trait]
 impl Plugin for BlockResources {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "block-resources"
     }
 
@@ -291,7 +291,11 @@ mod tests {
             kinds_only.blocked_kinds(),
             &[ResourceKind::Image, ResourceKind::Media]
         );
-        assert!(kinds_only.blocked_patterns().is_empty());
+        assert!(
+            kinds_only.blocked_patterns().is_empty(),
+            "expected no blocked patterns, got {:?}",
+            kinds_only.blocked_patterns()
+        );
 
         let dynamic_image_request = RequestView::new(
             "https://cdn.example.com/api/dynamic-avatar?userId=8482",

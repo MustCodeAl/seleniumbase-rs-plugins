@@ -7,49 +7,48 @@ use crate::launch::LaunchSettings;
 use crate::metadata::{Metadata, Seals};
 use crate::switch_policy;
 
-/// Checks what one plugin's `before_launch` changed.
-pub(super) fn verify_launch(
+fn require_cap(name: &str, grants: &CapabilitySet, capability: Capability) -> Result<()> {
+    if grants.covers(&capability) {
+        Ok(())
+    } else {
+        Err(crate::error::denied(
+            name,
+            capability,
+            "it changed a setting without the capability",
+        ))
+    }
+}
+
+fn ensure_grows(name: &str, field: &str, old: &[String], new: &[String]) -> Result<()> {
+    if old.iter().all(|item| new.contains(item)) {
+        Ok(())
+    } else {
+        Err(crate::error::denied(
+            name,
+            field,
+            "list settings only grow; it removed an entry",
+        ))
+    }
+}
+
+fn added_items(old: &[String], new: &[String]) -> Vec<String> {
+    new.iter()
+        .filter(|item| !old.contains(item))
+        .cloned()
+        .collect()
+}
+
+fn verify_launch_args_and_features(
     name: &str,
-    meta: &Metadata,
     grants: &CapabilitySet,
     before: &LaunchSettings,
     after: &LaunchSettings,
-    sealed: &mut Vec<(&'static str, String, String)>,
 ) -> Result<()> {
-    let need = |capability: Capability| -> Result<()> {
-        if grants.covers(&capability) {
-            Ok(())
-        } else {
-            Err(crate::error::denied(
-                name,
-                capability,
-                "it changed a setting without the capability",
-            ))
-        }
-    };
-    let grows = |field: &str, old: &[String], new: &[String]| -> Result<()> {
-        if old.iter().all(|item| new.contains(item)) {
-            Ok(())
-        } else {
-            Err(crate::error::denied(
-                name,
-                field,
-                "list settings only grow; it removed an entry",
-            ))
-        }
-    };
     let raw_switches = grants.covers(&Capability::Raw(RawKind::Switches));
-    let added = |old: &[String], new: &[String]| -> Vec<String> {
-        new.iter()
-            .filter(|item| !old.contains(item))
-            .cloned()
-            .collect()
-    };
-
-    grows("args", &before.args, &after.args)?;
-    let new_args = added(&before.args, &after.args);
+    ensure_grows(name, "args", &before.args, &after.args)?;
+    let new_args = added_items(&before.args, &after.args);
     if !new_args.is_empty() {
-        need(Capability::LaunchArgs)?;
+        require_cap(name, grants, Capability::LaunchArgs)?;
         if !raw_switches {
             for arg in &new_args {
                 if let Some(reason) = switch_policy::refusal(arg) {
@@ -70,10 +69,10 @@ pub(super) fn verify_launch(
             &after.enable_features,
         ),
     ] {
-        grows(field, old, new)?;
-        let new_features = added(old, new);
+        ensure_grows(name, field, old, new)?;
+        let new_features = added_items(old, new);
         if !new_features.is_empty() {
-            need(Capability::LaunchArgs)?;
+            require_cap(name, grants, Capability::LaunchArgs)?;
             if !raw_switches
                 && new_features
                     .iter()
@@ -87,48 +86,19 @@ pub(super) fn verify_launch(
             }
         }
     }
-    grows(
-        "host_resolver_rules",
-        &before.host_resolver_rules,
-        &after.host_resolver_rules,
-    )?;
-    if before.host_resolver_rules != after.host_resolver_rules
-        || before.webrtc_policy != after.webrtc_policy
-        || before.disable_quic != after.disable_quic
-    {
-        need(Capability::LaunchNetwork)?;
-    }
-    if before.prefs != after.prefs {
-        if !before.prefs.keys().all(|key| after.prefs.contains_key(key)) {
-            return Err(crate::error::denied(
-                name,
-                "prefs",
-                "it removed a preference another plugin set",
-            ));
-        }
-        need(Capability::LaunchPrefs)?;
-    }
-    let old_ext: Vec<String> = before
-        .extensions
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect();
-    let new_ext: Vec<String> = after
-        .extensions
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect();
-    grows("extensions", &old_ext, &new_ext)?;
-    if old_ext != new_ext {
-        need(Capability::LaunchExtensions)?;
-    }
-    if before.headless != after.headless {
-        need(Capability::LaunchHeadless)?;
-    }
-    if before.proxy != after.proxy {
-        need(Capability::LaunchProxy)?;
-    }
-    grows(
+    Ok(())
+}
+
+fn verify_launch_trust_and_seals(
+    name: &str,
+    meta: &Metadata,
+    grants: &CapabilitySet,
+    before: &LaunchSettings,
+    after: &LaunchSettings,
+    sealed: &mut Vec<(&'static str, String, String)>,
+) -> Result<()> {
+    ensure_grows(
+        name,
         "trusted_ca_spkis",
         &before.trusted_ca_spkis,
         &after.trusted_ca_spkis,
@@ -141,7 +111,7 @@ pub(super) fn verify_launch(
                 "adding trusted CA SPKI pins requires explicit `launch.cert-trust` (High risk) consent",
             ));
         }
-        for pin in &added(&before.trusted_ca_spkis, &after.trusted_ca_spkis) {
+        for pin in &added_items(&before.trusted_ca_spkis, &after.trusted_ca_spkis) {
             if let Err(err) = crate::cert_trust::validate_spki_sha256_pin(pin) {
                 return Err(crate::error::denied(
                     name,
@@ -151,14 +121,6 @@ pub(super) fn verify_launch(
             }
         }
     }
-    if before.profile() != after.profile() {
-        return Err(crate::error::denied(
-            name,
-            "profile",
-            "the profile is read-only for plugins",
-        ));
-    }
-
     let scalars: [(&'static str, Seals, bool, String); 3] = [
         (
             "proxy",
@@ -196,6 +158,78 @@ pub(super) fn verify_launch(
         }
     }
     Ok(())
+}
+
+/// Checks what one plugin's `before_launch` changed.
+pub(super) fn verify_launch(
+    name: &str,
+    meta: &Metadata,
+    grants: &CapabilitySet,
+    before: &LaunchSettings,
+    after: &LaunchSettings,
+    sealed: &mut Vec<(&'static str, String, String)>,
+) -> Result<()> {
+    verify_launch_args_and_features(name, grants, before, after)?;
+    ensure_grows(
+        name,
+        "host_resolver_rules",
+        &before.host_resolver_rules,
+        &after.host_resolver_rules,
+    )?;
+    if before.host_resolver_rules != after.host_resolver_rules
+        || before.webrtc_policy != after.webrtc_policy
+        || before.disable_quic != after.disable_quic
+    {
+        require_cap(name, grants, Capability::LaunchNetwork)?;
+    }
+    if before.prefs != after.prefs {
+        if !before.prefs.keys().all(|key| after.prefs.contains_key(key)) {
+            return Err(crate::error::denied(
+                name,
+                "prefs",
+                "it removed a preference another plugin set",
+            ));
+        }
+        require_cap(name, grants, Capability::LaunchPrefs)?;
+    }
+    let old_ext: Vec<String> = before
+        .extensions
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let new_ext: Vec<String> = after
+        .extensions
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    ensure_grows(name, "extensions", &old_ext, &new_ext)?;
+    if old_ext != new_ext {
+        require_cap(name, grants, Capability::LaunchExtensions)?;
+    }
+    if before.headless != after.headless {
+        require_cap(name, grants, Capability::LaunchHeadless)?;
+    }
+    if before.proxy != after.proxy {
+        require_cap(name, grants, Capability::LaunchProxy)?;
+    }
+    if before.profile() != after.profile() {
+        return Err(crate::error::denied(
+            name,
+            "profile",
+            "the profile is read-only for plugins",
+        ));
+    }
+    if before.user_data_dir() != after.user_data_dir() {
+        require_cap(name, grants, Capability::LaunchProfile)?;
+    }
+    if before.family() != after.family() {
+        return Err(crate::error::denied(
+            name,
+            "family",
+            "the browser family is read-only for plugins",
+        ));
+    }
+    verify_launch_trust_and_seals(name, meta, grants, before, after, sealed)
 }
 
 /// Checks what one plugin's `before_context` changed.

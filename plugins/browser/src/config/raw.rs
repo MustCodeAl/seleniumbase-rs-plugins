@@ -9,7 +9,8 @@ use serde::de::{self, Deserializer, SeqAccess, Visitor};
 #[cfg(feature = "crx")]
 use crate::crx::CrxConfig;
 
-use super::types::{ProfileReferrerRule, RotationMode, TargetBrowser};
+use super::types::{RotationMode, TargetBrowser};
+use super::validate::ProfileReferrerRule;
 
 struct StringList;
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin::{
-    BrowserHandle, Configurable, Metadata, NetworkInterest, PluginError, Result,
+    BrowserFamily, BrowserHandle, Configurable, Metadata, NetworkInterest, PluginError, Result,
 };
 use serde_json::Value;
 
@@ -38,6 +38,7 @@ pub(super) struct LiveState {
     pub(super) storage: BTreeMap<String, OriginStorage>,
     pub(super) tabs: Vec<String>,
     pub(super) identity: ContainerIdentity,
+    pub(super) browser_family: Option<BrowserFamily>,
 }
 
 /// Containerized persistent browser sessions and Chromium extension plugin.

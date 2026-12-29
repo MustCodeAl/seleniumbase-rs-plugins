@@ -6,7 +6,7 @@ use serde_json::Value;
 /// `type`, `properties`, `required`, `additionalProperties: false`, `items`,
 /// `anyOf` and the two `pattern`s. It is a test aid, not a general validator.
 #[must_use]
-pub fn valid(schema: &Value, value: &Value) -> bool {
+pub(crate) fn valid(schema: &Value, value: &Value) -> bool {
     if let Some(any) = schema.get("anyOf").and_then(Value::as_array) {
         return any.iter().any(|option| valid(option, value));
     }

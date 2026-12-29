@@ -121,7 +121,7 @@ impl fmt::Debug for ProfileEntry {
             .field("name", &self.name)
             .field("config", &self.config)
             .field("buckets", &self.buckets)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -160,106 +160,12 @@ impl ProfileSet {
         check_name(prefix).map_err(|msg| PluginError::config_source("browser", msg))?;
         let geos = geo::catalog();
         let mut entries = Vec::with_capacity(count);
-        let mut seen_buckets = BTreeSet::new();
-        let mut seen_canvas = BTreeSet::new();
-        let mut seen_ua_tz = BTreeSet::new();
+        let mut tracker = ProvisionTracker::default();
 
         for idx in 0..count {
             let name = format!("{prefix}-{idx}");
             check_name(&name).map_err(|msg| PluginError::config_source("browser", msg))?;
-
-            let mut chosen = None;
-            for attempt in 0_u64..MAX_BUCKET_ATTEMPTS {
-                let mix = splitmix64(
-                    base_seed
-                        .wrapping_add((idx as u64).wrapping_mul(PROFILE_INDEX_MIX_STEP) + attempt),
-                );
-                let ua_idx = (mix as usize) % USER_AGENTS.len();
-                let canvas_idx = ((mix >> CANVAS_SHIFT_BITS) as usize) % CANVAS_BUCKET_COUNT;
-                let webgl_idx = ((mix >> WEBGL_SHIFT_BITS) as usize) % WEBGL_PROFILES.len();
-                let geo_idx = ((mix >> GEO_SHIFT_BITS) as usize) % geos.len();
-                let screen_idx = ((mix >> SCREEN_SHIFT_BITS) as usize) % SCREENS.len();
-
-                let ua = USER_AGENTS[ua_idx];
-                let canvas_bucket = format!("canvas-{canvas_idx:02}");
-                let (vendor, renderer) = WEBGL_PROFILES[webgl_idx];
-                let webgl_bucket = format!("{vendor}|{renderer}");
-                let geo_prof = geos[geo_idx];
-                let (width, height, dpr) = SCREENS[screen_idx];
-                let screen_bucket = format!("{width}x{height}@{dpr}");
-
-                let buckets = BucketSignature {
-                    user_agent: ua.to_owned(),
-                    canvas: canvas_bucket.clone(),
-                    webgl: webgl_bucket,
-                    timezone: geo_prof.timezone.to_owned(),
-                    screen: screen_bucket,
-                };
-
-                // Enforce distinct canvas and (ua, tz) buckets for small batches so fingerprints do not cluster, falling back to full 5-tuple uniqueness when saturated.
-                let strict_spread =
-                    count <= CANVAS_BUCKET_COUNT && attempt < STRICT_SPREAD_ATTEMPT_LIMIT;
-                if strict_spread
-                    && (seen_canvas.contains(&canvas_bucket)
-                        || seen_ua_tz.contains(&(ua_idx, geo_idx)))
-                {
-                    continue;
-                }
-
-                if seen_buckets.insert(buckets.clone()) {
-                    seen_canvas.insert(canvas_bucket.clone());
-                    seen_ua_tz.insert((ua_idx, geo_idx));
-
-                    let fp = json!({
-                        "seed": mix,
-                        "user_agent": ua,
-                        "locale": geo_prof.locale,
-                        "timezone": geo_prof.timezone,
-                        "geolocation": {
-                            "latitude": geo_prof.latitude,
-                            "longitude": geo_prof.longitude,
-                        },
-                        "screen": {
-                            "width": width,
-                            "height": height,
-                            "pixel_ratio": dpr,
-                        },
-                        "canvas": {
-                            "bucket": canvas_bucket,
-                            "noise": canvas_idx + 1,
-                        },
-                        "webgl": {
-                            "vendor": vendor,
-                            "renderer": renderer,
-                        },
-                    });
-
-                    let config = SessionConfig::builder()
-                        .session(&name)
-                        .save_on_close(/* save = */ true)
-                        .country(geo_prof.country)
-                        .locale(geo_prof.locale)
-                        .timezone(geo_prof.timezone)
-                        .geolocation(geo_prof.latitude, geo_prof.longitude)
-                        .user_agent(ua)
-                        .fingerprint(fp.clone())
-                        .build()?;
-
-                    chosen = Some(ProfileEntry {
-                        name,
-                        config,
-                        fingerprint: fp,
-                        buckets,
-                    });
-                    break;
-                }
-            }
-
-            let Some(entry) = chosen else {
-                return Err(PluginError::Config(format!(
-                    "browser: unable to allocate collision-free identity buckets for {count} profiles"
-                )));
-            };
+            let entry = tracker.allocate_entry(name, idx, count, base_seed, geos)?;
             entries.push(entry);
         }
 
@@ -393,6 +299,10 @@ impl ProfileSet {
     /// # Errors
     ///
     /// Returns [`PluginError::Config`] if any rule fails validation.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public builder signature accepts owned Vec<ProfileReferrerRule> for caller convenience"
+    )]
     pub fn with_referrer_rules(mut self, rules: Vec<ProfileReferrerRule>) -> Result<Self> {
         for entry in &mut self.entries {
             entry.config = entry
@@ -474,6 +384,117 @@ impl ProfileSet {
         }
         Ok(paths)
     }
+}
+
+#[derive(Default)]
+struct ProvisionTracker {
+    buckets: BTreeSet<BucketSignature>,
+    canvas: BTreeSet<String>,
+    ua_tz: BTreeSet<(usize, usize)>,
+}
+
+impl ProvisionTracker {
+    fn allocate_entry(
+        &mut self,
+        name: String,
+        idx: usize,
+        count: usize,
+        base_seed: u64,
+        geos: &[geo::GeoProfile],
+    ) -> Result<ProfileEntry> {
+        let idx_u64 = u64::try_from(idx).unwrap_or(u64::MAX);
+        for attempt in 0_u64..MAX_BUCKET_ATTEMPTS {
+            let mix = splitmix64(
+                base_seed.wrapping_add(idx_u64.wrapping_mul(PROFILE_INDEX_MIX_STEP) + attempt),
+            );
+            let ua_idx = pick_index(mix, USER_AGENTS.len());
+            let canvas_idx = pick_index(mix >> CANVAS_SHIFT_BITS, CANVAS_BUCKET_COUNT);
+            let webgl_idx = pick_index(mix >> WEBGL_SHIFT_BITS, WEBGL_PROFILES.len());
+            let geo_idx = pick_index(mix >> GEO_SHIFT_BITS, geos.len());
+            let screen_idx = pick_index(mix >> SCREEN_SHIFT_BITS, SCREENS.len());
+
+            let ua = USER_AGENTS[ua_idx];
+            let canvas_bucket = format!("canvas-{canvas_idx:02}");
+            let (vendor, renderer) = WEBGL_PROFILES[webgl_idx];
+            let webgl_bucket = format!("{vendor}|{renderer}");
+            let geo_prof = geos[geo_idx];
+            let (width, height, dpr) = SCREENS[screen_idx];
+            let screen_bucket = format!("{width}x{height}@{dpr}");
+
+            let buckets = BucketSignature {
+                user_agent: ua.to_owned(),
+                canvas: canvas_bucket.clone(),
+                webgl: webgl_bucket,
+                timezone: geo_prof.timezone.to_owned(),
+                screen: screen_bucket,
+            };
+
+            // Enforce distinct canvas and (ua, tz) buckets for small batches so fingerprints do not cluster, falling back to full 5-tuple uniqueness when saturated.
+            let strict_spread =
+                count <= CANVAS_BUCKET_COUNT && attempt < STRICT_SPREAD_ATTEMPT_LIMIT;
+            if strict_spread
+                && (self.canvas.contains(&canvas_bucket) || self.ua_tz.contains(&(ua_idx, geo_idx)))
+            {
+                continue;
+            }
+
+            if self.buckets.insert(buckets.clone()) {
+                self.canvas.insert(canvas_bucket.clone());
+                self.ua_tz.insert((ua_idx, geo_idx));
+
+                let fp = json!({
+                    "seed": mix,
+                    "user_agent": ua,
+                    "locale": geo_prof.locale,
+                    "timezone": geo_prof.timezone,
+                    "geolocation": {
+                        "latitude": geo_prof.latitude,
+                        "longitude": geo_prof.longitude,
+                    },
+                    "screen": {
+                        "width": width,
+                        "height": height,
+                        "pixel_ratio": dpr,
+                    },
+                    "canvas": {
+                        "bucket": canvas_bucket,
+                        "noise": canvas_idx + 1,
+                    },
+                    "webgl": {
+                        "vendor": vendor,
+                        "renderer": renderer,
+                    },
+                });
+
+                let config = SessionConfig::builder()
+                    .session(&name)
+                    .save_on_close(/* save = */ true)
+                    .country(geo_prof.country)
+                    .locale(geo_prof.locale)
+                    .timezone(geo_prof.timezone)
+                    .geolocation(geo_prof.latitude, geo_prof.longitude)
+                    .user_agent(ua)
+                    .fingerprint(fp.clone())
+                    .build()?;
+
+                return Ok(ProfileEntry {
+                    name,
+                    config,
+                    fingerprint: fp,
+                    buckets,
+                });
+            }
+        }
+
+        Err(PluginError::Config(format!(
+            "browser: unable to allocate collision-free identity buckets for {count} profiles"
+        )))
+    }
+}
+
+fn pick_index(value: u64, len: usize) -> usize {
+    let len_u64 = u64::try_from(len).unwrap_or(u64::MAX);
+    usize::try_from(value % len_u64).unwrap_or(0)
 }
 
 fn splitmix64(mut state: u64) -> u64 {

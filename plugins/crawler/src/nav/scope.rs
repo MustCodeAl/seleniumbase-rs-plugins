@@ -68,12 +68,11 @@ impl Matcher {
             return true;
         }
         let whole_owned;
-        let whole = match normalised {
-            Some(url) => url,
-            None => {
-                whole_owned = parsed.normalised();
-                &whole_owned
-            }
+        let whole = if let Some(url) = normalised {
+            url
+        } else {
+            whole_owned = parsed.normalised();
+            &whole_owned
         };
         let local = parsed.path_and_query();
         let hit = |pattern: &String| {

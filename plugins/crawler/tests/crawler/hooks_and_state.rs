@@ -88,10 +88,16 @@ fn a_crawl_delay_in_robots_txt_makes_the_pause_longer() {
     let mut future = std::pin::pin!(harness.set.task("crawler").unwrap().run(&cx));
     let mut context = Context::from_waker(Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert!(harness.lines().is_empty());
+    assert!(
+        harness.lines().is_empty(),
+        "expected no lines before crawl delay elapses"
+    );
     harness.timer.advance(Duration::from_millis(1500));
     assert!(future.as_mut().poll(&mut context).is_pending());
-    assert!(harness.lines().is_empty());
+    assert!(
+        harness.lines().is_empty(),
+        "expected no lines while crawl delay is still pending"
+    );
     harness.timer.advance(Duration::from_millis(500));
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(harness.lines().len(), 1);
@@ -322,7 +328,8 @@ fn a_shared_crawler_keeps_its_report() {
         Crawler::configure(&config(&["https://a.test/"], json!({ "max_depth": 1 }))).unwrap(),
     );
     assert!(crawler.report().is_none());
-    let set = PluginSet::strict().with_shared(crawler.clone()).unwrap();
+    let crawler_clone = Arc::clone(&crawler);
+    let set = PluginSet::strict().with_shared(crawler_clone).unwrap();
     let harness = Harness::with_set(set, shop());
     harness.go(&json!({})).unwrap();
     let report = crawler.report().unwrap();
@@ -380,8 +387,14 @@ fn the_crawl_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
             && error.to_string().contains("page.navigate"),
         "{error}"
     );
-    assert!(harness.lines().is_empty());
-    assert!(harness.navigated().is_empty());
+    assert!(
+        harness.lines().is_empty(),
+        "expected no lines when navigation capability is missing"
+    );
+    assert!(
+        harness.navigated().is_empty(),
+        "expected no navigations when capability is missing"
+    );
     assert!(harness.browser.site.lock().closed);
 }
 
@@ -390,8 +403,9 @@ fn after_a_failed_run_the_next_one_can_start() {
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::Task);
     let crawler = Arc::new(Crawler::configure(&config(&["https://a.test/"], json!({}))).unwrap());
+    let crawler_clone = Arc::clone(&crawler);
     let set = PluginSet::strict()
-        .with_grants_shared(crawler.clone(), grants)
+        .with_grants_shared(crawler_clone, grants)
         .unwrap();
     let harness = Harness::with_set(set, shop());
     assert!(harness.go(&json!({})).is_err());
@@ -428,7 +442,7 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
             ["https://a.test/private/area", 2]
         ])
     );
-    assert!(saved["config_hash"].as_str().unwrap().len() == 16);
+    assert_eq!(saved["config_hash"].as_str().unwrap().len(), 16);
     assert!(saved["edges"].as_array().unwrap().len() >= 3);
 
     let second = Harness::new(options(json!({ "max_pages": 100 })), shop());
@@ -455,7 +469,10 @@ fn a_stopped_crawl_resumes_from_its_state_file_and_keeps_what_it_found() {
     let third = Harness::new(options(json!({ "max_pages": 100 })), shop());
     let summary = third.go(&json!({})).unwrap();
     assert_eq!(summary["resumed"], true);
-    assert!(third.navigated().is_empty());
+    assert!(
+        third.navigated().is_empty(),
+        "expected no navigations when resuming completed crawl"
+    );
     assert_eq!(summary["pages"], 8);
     assert_eq!(summary["passed"], false);
     assert_eq!(summary["broken"].as_array().unwrap().len(), 1);

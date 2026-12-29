@@ -85,6 +85,10 @@ pub struct TrajectoryFeatures {
 impl TrajectoryFeatures {
     /// Extracts all kinematic and timing features from an event timeline.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "public API signature preserves `is_human: bool` flag matching TrajectoryFeatures.is_human"
+    )]
     pub fn extract(
         events: &[BehaviorEvent],
         target_widths: &[f64],
@@ -246,7 +250,7 @@ impl FeatureAccumulator {
                     }
                 }
             }
-            EventKind::MouseDown => {
+            EventKind::MouseDown | EventKind::Pause => {
                 self.flush_stroke();
             }
             EventKind::MouseUp => {
@@ -272,9 +276,6 @@ impl FeatureAccumulator {
                     self.total_scroll_dy += dy.abs();
                 }
             }
-            EventKind::Pause => {
-                self.flush_stroke();
-            }
         }
     }
 
@@ -299,16 +300,12 @@ impl FeatureAccumulator {
         let mut tremor_samples = 0usize;
 
         for (idx, stroke) in self.strokes.iter().enumerate() {
-            let Some(first) = stroke.first() else {
-                continue;
-            };
-            let Some(last) = stroke.last() else {
+            let (Some(first), Some(last)) = (stroke.first(), stroke.last()) else {
                 continue;
             };
             let euclid = (last.x - first.x).hypot(last.y - first.y);
-            let arc = stroke_arc_length(stroke);
             euclidean_sum += euclid;
-            arc_sum += arc;
+            arc_sum += stroke_arc_length(stroke);
 
             let width = target_widths
                 .get(idx)
@@ -332,19 +329,8 @@ impl FeatureAccumulator {
         } else {
             1.0
         };
-        #[allow(clippy::cast_precision_loss)]
-        let fitts_index_of_difficulty = if stroke_count > 0 {
-            fitts_sum / stroke_count as f64
-        } else {
-            0.0
-        };
-        #[allow(clippy::cast_precision_loss)]
-        let tremor_high_freq_energy = if tremor_samples > 0 {
-            tremor_sum / tremor_samples as f64
-        } else {
-            0.0
-        };
-
+        let fitts_index_of_difficulty = safe_ratio(fitts_sum, stroke_count);
+        let tremor_high_freq_energy = safe_ratio(tremor_sum, tremor_samples);
         let (mean_velocity_px_s, std_velocity_px_s) = mean_std(&self.velocities);
         let peak_velocity_px_s = self.velocities.iter().copied().fold(0.0, f64::max);
         let (mean_acceleration_px_s2, std_acceleration_px_s2) = mean_std(&self.accelerations);
@@ -353,12 +339,7 @@ impl FeatureAccumulator {
         let (inter_key_mean_ms, inter_key_std_ms) = mean_std(&self.key_dts);
         let (mean_key_dwell_ms, _) = mean_std(&self.key_dwells);
         let (mean_click_dwell_ms, _) = mean_std(&self.click_dwells);
-        #[allow(clippy::cast_precision_loss)]
-        let typo_correction_rate = if self.key_dts.is_empty() {
-            0.0
-        } else {
-            self.backspace_count as f64 / self.key_dts.len() as f64
-        };
+        let typo_correction_rate = safe_count_ratio(self.backspace_count, self.key_dts.len());
 
         FinalizedMetrics {
             stroke_count,
@@ -455,11 +436,37 @@ fn stroke_tremor_energy(stroke: &[StrokePoint]) -> (f64, usize) {
     (sum, count)
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "session event counts are small integers far below 2^53"
+)]
+fn safe_ratio(total: f64, count: usize) -> f64 {
+    if count > 0 { total / count as f64 } else { 0.0 }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "session keystroke counts are small integers far below 2^53"
+)]
+fn safe_count_ratio(numerator: usize, denominator: usize) -> f64 {
+    if denominator > 0 {
+        numerator as f64 / denominator as f64
+    } else {
+        0.0
+    }
+}
+
 fn mean_std(values: &[f64]) -> (f64, f64) {
     if values.is_empty() {
         return (0.0, 0.0);
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "metric slice lengths are small session sample counts far below 2^53"
+    )]
     let count = values.len() as f64;
     let mean = values.iter().sum::<f64>() / count;
     let variance = values.iter().map(|val| (val - mean).powi(2)).sum::<f64>() / count;

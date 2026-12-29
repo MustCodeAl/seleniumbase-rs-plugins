@@ -12,8 +12,9 @@ use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use seleniumbase_rs_plugin::{PluginError, Result};
+use seleniumbase_rs_plugin::{PluginError, Result, lock_unpoisoned};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -26,9 +27,9 @@ struct Entry {
 /// The file, read once and open for appending.
 #[derive(Debug)]
 pub(crate) struct ResumeLog {
-    path: PathBuf,
+    path: Arc<Path>,
     done: HashSet<String>,
-    file: File,
+    file: Arc<Mutex<File>>,
 }
 
 impl ResumeLog {
@@ -83,10 +84,20 @@ impl ResumeLog {
             .open(path)
             .map_err(|error| cannot("open", &error))?;
         Ok(Self {
-            path: path.to_owned(),
+            path: Arc::from(path),
             done,
-            file,
+            file: Arc::new(Mutex::new(file)),
         })
+    }
+
+    /// Async wrapper over [`Self::open`] that offloads filesystem I/O onto a
+    /// Tokio blocking thread.
+    pub(crate) async fn open_async(path: PathBuf) -> Result<Self> {
+        tokio::task::spawn_blocking(move || Self::open(&path))
+            .await
+            .map_err(|error| {
+                PluginError::with_source("batcher: resume log open task failed", error)
+            })?
     }
 
     /// Whether the job named `key` finished well in an earlier run.
@@ -100,19 +111,37 @@ impl ResumeLog {
         self.done.len()
     }
 
-    /// Writes down that the job named `key`, number `index` of the input,
-    /// finished well.
-    pub(crate) fn mark(&mut self, key: &str, index: usize) -> Result<()> {
+    fn write_entry(file: &Mutex<File>, path: &Path, key: &str, index: usize) -> Result<()> {
         let line = format!("{}\n", json!({ "key": key, "index": index }));
-        self.file.write_all(line.as_bytes()).map_err(|error| {
+        let mut guard = lock_unpoisoned(file);
+        guard.write_all(line.as_bytes()).map_err(|error| {
             PluginError::with_source(
-                format!(
-                    "batcher: cannot write the resume file `{}`",
-                    self.path.display()
-                ),
+                format!("batcher: cannot write the resume file `{}`", path.display()),
                 error,
             )
-        })?;
+        })
+    }
+
+    /// Writes down that the job named `key`, number `index` of the input,
+    /// finished well.
+    #[cfg(test)]
+    pub(crate) fn mark(&mut self, key: &str, index: usize) -> Result<()> {
+        Self::write_entry(&self.file, &self.path, key, index)?;
+        self.done.insert(key.to_owned());
+        Ok(())
+    }
+
+    /// Async wrapper over [`Self::write_entry`] that offloads the append onto
+    /// a Tokio blocking thread without holding any mutex across `.await`.
+    pub(crate) async fn mark_async(&mut self, key: &str, index: usize) -> Result<()> {
+        let file = Arc::clone(&self.file);
+        let path = Arc::clone(&self.path);
+        let owned_key = key.to_owned();
+        tokio::task::spawn_blocking(move || Self::write_entry(&file, &path, &owned_key, index))
+            .await
+            .map_err(|error| {
+                PluginError::with_source("batcher: resume log write task failed", error)
+            })??;
         self.done.insert(key.to_owned());
         Ok(())
     }
@@ -181,5 +210,22 @@ mod tests {
 
         let folder = tempfile::tempdir().expect("tempdir");
         assert!(ResumeLog::open(folder.path()).is_err());
+    }
+
+    #[test]
+    fn async_open_and_mark_persist_off_worker_thread() {
+        let (_dir, path) = scratch("async_persist");
+        seleniumbase_rs_plugin_testing::block_on(async {
+            let mut log = ResumeLog::open_async(path.clone()).await.unwrap();
+            assert_eq!(log.len(), 0);
+            log.mark_async(&key(11), 0).await.unwrap();
+            log.mark_async(&key(12), 1).await.unwrap();
+            drop(log);
+
+            let reopened = ResumeLog::open_async(path.clone()).await.unwrap();
+            assert_eq!(reopened.len(), 2);
+            assert!(reopened.is_done(&key(11)));
+            assert!(reopened.is_done(&key(12)));
+        });
     }
 }

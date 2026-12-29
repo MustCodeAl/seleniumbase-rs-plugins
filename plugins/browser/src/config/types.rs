@@ -1,169 +1,6 @@
-//! Shared types and semantic toggles for [`SessionConfig`](super::SessionConfig).
+//! Semantic browser targets, proxy rotation modes, and boolean toggles for [`SessionConfig`](super::SessionConfig).
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-use seleniumbase_rs_plugin::{NetRule, PluginError, RequestFilter, Result};
 use serde::{Deserialize, Serialize};
-
-/// Validation failure for a persistent container/session name.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub(crate) struct NameError(String);
-
-const MAX_SESSION_NAME_LEN: usize = 64;
-const MAX_REFERRER_VALUE_BYTES: usize = 8_192;
-
-/// Default folder storing containerized session bundles.
-pub(crate) const DEFAULT_SESSION_DIR: &str = "saved_sessions";
-
-/// Default message shown while `interactive` sign-in waits.
-pub(crate) const DEFAULT_PAUSE_MESSAGE: &str =
-    "Sign in in the browser window, then come back here.";
-
-/// Maximum length of `pause_message` in characters.
-pub(super) const MAX_PAUSE_MESSAGE_CHARS: usize = 500;
-
-/// Maximum `ttl_secs` allowed (30 days).
-pub(crate) const MAX_TTL_SECS: u64 = 30 * 24 * 60 * 60;
-
-pub(super) const MAX_LATITUDE_DEG: f64 = 90.0;
-pub(super) const MAX_LONGITUDE_DEG: f64 = 180.0;
-
-/// Canonical `Referrer-Policy` header directives supported on persistent profiles.
-const VALID_REFERRER_POLICIES: [&str; 8] = [
-    "no-referrer",
-    "no-referrer-when-downgrade",
-    "origin",
-    "origin-when-cross-origin",
-    "same-origin",
-    "strict-origin",
-    "strict-origin-when-cross-origin",
-    "unsafe-url",
-];
-
-pub(super) fn bad(message: impl fmt::Display) -> PluginError {
-    PluginError::Config(format!("browser: {message}"))
-}
-
-/// Validates a container/session name (`1..=64` ASCII alnum/`.`/`_`/`-`, starting with alnum).
-pub(crate) fn check_name(name: &str) -> std::result::Result<(), NameError> {
-    if name.is_empty() || name.len() > MAX_SESSION_NAME_LEN {
-        return Err(NameError("`session` must be 1 to 64 characters".to_owned()));
-    }
-    let mut bytes = name.bytes();
-    let Some(first) = bytes.next() else {
-        return Err(NameError("`session` is empty".to_owned()));
-    };
-    if !first.is_ascii_alphanumeric() {
-        return Err(NameError(
-            "`session` must start with an ASCII letter or digit".to_owned(),
-        ));
-    }
-    if !name
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        return Err(NameError(
-            "`session` may only contain ASCII letters, digits, `.`, `_`, or `-`".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_referrer_policy(policy: &str) -> Result<String> {
-    let lower = policy.trim().to_ascii_lowercase();
-    if VALID_REFERRER_POLICIES.contains(&lower.as_str()) {
-        Ok(lower)
-    } else {
-        Err(bad(format!("unknown `referrer_policy` `{policy}`")))
-    }
-}
-
-/// Serializable `{ url_match, replace_with, policy }` referrer mapping saved
-/// with a persistent browser profile.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct ProfileReferrerRule {
-    /// URL glob pattern matched against outgoing requests.
-    pub url_match: String,
-    /// Optional replacement `Referer` header value; `None` applies `no-referrer`.
-    pub replace_with: Option<String>,
-    /// Optional `Referrer-Policy` directive for matching requests.
-    pub policy: Option<String>,
-}
-
-impl ProfileReferrerRule {
-    /// Create a profile referrer mapping for `url_match`.
-    #[must_use]
-    pub fn new(url_match: impl Into<String>, replace_with: Option<String>) -> Self {
-        Self {
-            url_match: url_match.into(),
-            replace_with,
-            policy: None,
-        }
-    }
-
-    /// Attach a `Referrer-Policy` directive to this rule.
-    #[must_use]
-    pub fn with_policy(mut self, policy: impl Into<String>) -> Self {
-        self.policy = Some(policy.into());
-        self
-    }
-
-    pub(crate) fn check(&self) -> Result<()> {
-        if self.url_match.is_empty()
-            || self
-                .url_match
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(bad(format!(
-                "`referrer_rules.url_match` is invalid: `{}`",
-                self.url_match
-            )));
-        }
-        if let Some(ref val) = self.replace_with
-            && (val.len() > MAX_REFERRER_VALUE_BYTES
-                || val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0))
-        {
-            return Err(bad(
-                "`referrer_rules.replace_with` contains control characters or exceeds 8 KiB",
-            ));
-        }
-        if let Some(ref policy) = self.policy {
-            check_referrer_policy(policy)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn to_net_rule(&self) -> NetRule {
-        let mut headers = BTreeMap::new();
-        match (&self.replace_with, &self.policy) {
-            (Some(val), Some(policy)) => {
-                headers.insert("Referer".to_owned(), val.clone());
-                headers.insert(
-                    "Referrer-Policy".to_owned(),
-                    policy.trim().to_ascii_lowercase(),
-                );
-            }
-            (Some(val), None) => {
-                headers.insert("Referer".to_owned(), val.clone());
-            }
-            (None, Some(policy)) => {
-                headers.insert(
-                    "Referrer-Policy".to_owned(),
-                    policy.trim().to_ascii_lowercase(),
-                );
-            }
-            (None, None) => {
-                headers.insert("Referrer-Policy".to_owned(), "no-referrer".to_owned());
-            }
-        }
-        NetRule::set_headers(RequestFilter::any().url(self.url_match.as_str()), headers)
-    }
-}
 
 /// Browser family targeted by a [`BrowserSession`](crate::BrowserSession) plugin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +34,7 @@ impl TargetBrowser {
 /// How exit proxies rotate across browser launches and isolated contexts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum RotationMode {
     /// Keep one sticky proxy per named container until rotated explicitly.
     #[default]
@@ -209,6 +47,7 @@ pub enum RotationMode {
 
 /// Whether [`BrowserSession`](crate::BrowserSession) saves container state on `before_close`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SaveOnClose {
     /// Do not save container state automatically on close.
     #[default]
@@ -227,6 +66,7 @@ impl SaveOnClose {
 
 /// Whether [`BrowserSession`](crate::BrowserSession) reopens saved HTTP(S) tabs on launch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RestoreTabs {
     /// Skip reopening saved tabs.
     Disabled,
@@ -245,6 +85,7 @@ impl RestoreTabs {
 
 /// Whether `sbrs plugin run browser` opens a headed browser for manual sign-in capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum InteractiveMode {
     /// Run declarative flow steps rather than interactive capture.
     #[default]

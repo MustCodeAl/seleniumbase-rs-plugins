@@ -44,7 +44,7 @@
 //!
 //! # Not covered
 //!
-//! No STARTTLS (port 143), no OAuth2 and no IDLE: the connection is IMAPS and
+//! No STARTTLS (port 143), no `OAuth2` and no IDLE: the connection is IMAPS and
 //! the login is `LOGIN` with a password. The capability the plugin declares is
 //! `HostNet` for any address; the API has no per-host scope, so the host it
 //! talks to is the `host` option and nothing else.

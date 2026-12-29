@@ -183,7 +183,10 @@ fn build_sample(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal live-sample constructor mirrors DatasetSample fields directly"
+)]
 pub(crate) fn build_live_sample(
     sample_id: String,
     profile: PersonaProfile,
@@ -208,7 +211,7 @@ pub(crate) fn build_live_sample(
     sample
 }
 
-/// SplitMix64 mixing so `(base_seed, index)` streams remain uncorrelated across adjacent seeds.
+/// `SplitMix64` mixing so `(base_seed, index)` streams remain uncorrelated across adjacent seeds.
 fn derive_sample_seed(base_seed: u64, index: u64) -> u64 {
     let mut mixed = base_seed
         .wrapping_add(index.wrapping_mul(SPLITMIX64_GAMMA))

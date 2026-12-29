@@ -52,12 +52,12 @@ mod tests {
 
     #[test]
     fn extracts_loc_urls() {
-        let sitemap = r#"
+        let sitemap = "
             <urlset>
                 <url><loc>https://shop.com/item/1</loc><lastmod>2026-01-01</lastmod></url>
                 <url><loc>https://shop.com/item/2</loc></url>
             </urlset>
-        "#;
+        ";
         let urls = parse_sitemap_urls(sitemap);
         assert_eq!(
             urls,

@@ -17,8 +17,9 @@ fn pointer_speeds(events: &[BehaviorEvent]) -> Vec<f64> {
 }
 
 fn mean(values: &[f64]) -> f64 {
-    assert!(!values.is_empty());
-    values.iter().sum::<f64>() / values.len() as f64
+    assert!(!values.is_empty(), "mean requires at least one sample");
+    let count = f64::from(u32::try_from(values.len()).expect("sample count fits in u32"));
+    values.iter().sum::<f64>() / count
 }
 
 #[test]
@@ -263,7 +264,10 @@ fn timeline_timestamps_are_monotonic_and_all_fields_finite() {
         for scenario in ScenarioKind::ALL {
             let profile = PersonaProfile::sample(persona, 99);
             let out = simulate_scenario(&profile, scenario, 99).unwrap();
-            assert!(!out.events.is_empty());
+            assert!(
+                !out.events.is_empty(),
+                "simulated trajectory should emit events"
+            );
 
             let mut expected_t = 0.0;
             for ev in &out.events {

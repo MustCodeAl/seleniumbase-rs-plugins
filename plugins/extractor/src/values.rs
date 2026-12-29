@@ -13,6 +13,7 @@ use serde_json::{Number, Value, json};
 /// What a field holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum FieldType {
     /// Text, whitespace collapsed.
     #[default]
@@ -185,7 +186,8 @@ pub(crate) fn parse_date(text: &str) -> Option<String> {
         && (year % CENTURY_DIVISOR != 0 || year % QUAD_CENTURY_DIVISOR == 0);
     let base_days = *month
         .checked_sub(1)
-        .and_then(|idx| DAYS_PER_MONTH.get(idx as usize))?;
+        .and_then(|idx| usize::try_from(idx).ok())
+        .and_then(|idx| DAYS_PER_MONTH.get(idx))?;
     let longest = if month == 2 && leap {
         DAYS_IN_LEAP_FEBRUARY
     } else {
@@ -242,7 +244,11 @@ pub(crate) fn convert(kind: FieldType, text: &str) -> Result<Value, String> {
     }
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "value is checked to have zero fractional part and magnitude strictly below 1e15, well within exact i64/f64 range"
+)]
 fn number(value: f64) -> std::result::Result<Value, String> {
     if value.fract() == 0.0 && value.abs() < MAX_EXACT_INT_FLOAT {
         return Ok(Value::Number(Number::from(value as i64)));

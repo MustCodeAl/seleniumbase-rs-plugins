@@ -7,11 +7,11 @@ mod session;
 
 use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
 use seleniumbase_rs_plugin::{
     BrowserHandle, Capability, Category, Configurable, JobRunner, LaunchSettings, Metadata,
     NetworkInterest, PageHandle, PathScope, Plugin, PluginError, ProtocolEvent, RequestFilter,
-    Requirements, ResponseView, Result as PluginResult, Task, TaskContext, config::options,
+    Requirements, ResponseView, Result as PluginResult, Task, TaskContext, async_trait,
+    config::options,
 };
 use serde_json::Value;
 

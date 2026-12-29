@@ -1,7 +1,10 @@
 //! A fake Tor control port that speaks enough of the control protocol
 //! (PROTOCOLINFO, AUTHCHALLENGE SAFECOOKIE, AUTHENTICATE, GETINFO, QUIT) and
 //! writes down every command it receives.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared Tor control-port test harness used across multiple integration test binaries; some tests use all items"
+)]
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -16,21 +19,21 @@ const SERVER_KEY: &[u8] = b"Tor safe cookie authentication server-to-controller 
 const CLIENT_KEY: &[u8] = b"Tor safe cookie authentication controller-to-server hash";
 
 /// What `GETINFO status/bootstrap-phase` says once Tor is ready.
-pub const DONE: &str = "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"";
+pub(crate) const DONE: &str = "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"";
 
 /// How the fake control port behaves.
 #[derive(Clone)]
-pub struct Script {
+pub(crate) struct Script {
     /// The `METHODS=` list of the PROTOCOLINFO reply.
-    pub methods: String,
+    pub(crate) methods: String,
     /// The cookie the fake knows (SAFECOOKIE).
-    pub cookie: Vec<u8>,
+    pub(crate) cookie: Vec<u8>,
     /// The password the fake accepts (HASHEDPASSWORD).
-    pub password: Option<String>,
+    pub(crate) password: Option<String>,
     /// The value of `status/bootstrap-phase`.
-    pub bootstrap: String,
+    pub(crate) bootstrap: String,
     /// Send a SERVERHASH that is wrong.
-    pub bad_server_hash: bool,
+    pub(crate) bad_server_hash: bool,
 }
 
 impl fmt::Debug for Script {
@@ -46,7 +49,7 @@ impl fmt::Debug for Script {
 }
 
 impl Script {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             methods: "COOKIE,SAFECOOKIE,HASHEDPASSWORD".to_owned(),
             cookie: vec![7; 32],
@@ -57,8 +60,14 @@ impl Script {
     }
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 fn mac(key: &[u8], message: &[u8]) -> Vec<u8> {
@@ -67,14 +76,14 @@ fn mac(key: &[u8], message: &[u8]) -> Vec<u8> {
         .to_vec()
 }
 
-pub struct FakeControlPort {
+pub(crate) struct FakeControlPort {
     addr: SocketAddr,
     log: Arc<Mutex<Vec<String>>>,
     task: JoinHandle<()>,
 }
 
 impl FakeControlPort {
-    pub async fn start(script: Script) -> Self {
+    pub(crate) async fn start(script: Script) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("address");
         let log: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -87,17 +96,17 @@ impl FakeControlPort {
         Self { addr, log, task }
     }
 
-    pub fn addr(&self) -> SocketAddr {
+    pub(crate) fn addr(&self) -> SocketAddr {
         self.addr
     }
 
     /// Every command line received, in order.
-    pub fn commands(&self) -> Vec<String> {
+    pub(crate) fn commands(&self) -> Vec<String> {
         seleniumbase_rs_plugin::lock_unpoisoned(&self.log).clone()
     }
 
     /// Whether any AUTHENTICATE arrived.
-    pub fn authenticate_seen(&self) -> bool {
+    pub(crate) fn authenticate_seen(&self) -> bool {
         self.commands()
             .iter()
             .any(|line| line.starts_with("AUTHENTICATE"))

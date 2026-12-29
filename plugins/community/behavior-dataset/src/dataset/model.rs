@@ -229,7 +229,7 @@ impl ExportFormat {
         Self::CsvFeatures,
     ];
 
-    /// Canonical snake_case format name.
+    /// Canonical `snake_case` format name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

@@ -59,7 +59,7 @@ pub struct SeleniumBaseLoader {
     strip_images: bool,
     /// Optional maximum character limit for extracted markdown.
     max_characters: Option<usize>,
-    /// Whether to extract head metadata (title, description, OpenGraph).
+    /// Whether to extract head metadata (title, description, `OpenGraph`).
     extract_metadata: bool,
 }
 
@@ -116,6 +116,10 @@ impl SeleniumBaseLoader {
 
     /// Configures whether to strip hyperlinks in the extracted Markdown.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter mirrors MarkdownOptions::strip_links"
+    )]
     pub fn strip_links(mut self, strip: bool) -> Self {
         self.strip_links = strip;
         self
@@ -123,6 +127,10 @@ impl SeleniumBaseLoader {
 
     /// Configures whether to strip images in the extracted Markdown.
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter mirrors MarkdownOptions::strip_images"
+    )]
     pub fn strip_images(mut self, strip: bool) -> Self {
         self.strip_images = strip;
         self
@@ -137,6 +145,10 @@ impl SeleniumBaseLoader {
 
     /// Configures whether to extract page metadata (title, description, etc.).
     #[must_use]
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "builder setter toggles optional head metadata extraction"
+    )]
     pub fn extract_metadata(mut self, extract: bool) -> Self {
         self.extract_metadata = extract;
         self
@@ -191,10 +203,10 @@ impl SeleniumBaseLoader {
         let script = if let Some(sel) = &self.selector {
             let sel_escaped = serde_json::to_string(sel)?;
             format!(
-                r#"(() => {{
+                r"(() => {{
                     const el = document.querySelector({sel_escaped});
                     return el ? el.outerHTML : document.documentElement.outerHTML;
-                }})()"#
+                }})()"
             )
         } else {
             "document.documentElement.outerHTML".to_string()

@@ -15,6 +15,7 @@
 //! `SB_TEST_CHROME` names the browser binary; otherwise Google Chrome on macOS,
 //! then `google-chrome` and `chromium` on the path.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -171,7 +172,10 @@ impl PageHandle for ChromePage {
     }
 
     async fn navigate(&self, url: &str) -> Result<()> {
-        self.visited.lock().unwrap().push(url.to_owned());
+        self.visited
+            .lock()
+            .expect("lock visited URLs")
+            .push(url.to_owned());
         Ok(())
     }
 }
@@ -200,18 +204,19 @@ const TABLE: &str = r#"
 fn cards(count: usize) -> String {
     let mut html = String::from("<div class=\"grid\">");
     for idx in 1..=count {
-        html.push_str(&format!(
+        let _ = write!(
+            html,
             "<div class=\"card\"><h3 class=\"title\">Card {idx}</h3>\
              <span class=\"price\">${idx}.00</span>\
              <a class=\"more\" href=\"https://shop.test/item/{idx}\">Details</a></div>"
-        ));
+        );
     }
     html.push_str("</div>");
     html
 }
 
 fn extractor() -> Extractor {
-    Extractor::new(ExtractorConfig::default()).unwrap()
+    Extractor::new(ExtractorConfig::default()).expect("build default extractor")
 }
 
 #[test]
@@ -422,8 +427,8 @@ fn a_page_bigger_than_max_nodes_is_cut_and_says_so() {
 #[ignore = "needs Chrome; run alone"]
 fn page_text_is_data_and_never_run() {
     // Plant executable markup in text and JSON-LD so any accidental HTML execution mutates the title.
-    let hostile = r##"<div class="note">&lt;img src=x onerror="document.title='pwned'"&gt;</div>
-        <script type="application/ld+json">{"@type":"Product","name":"<img src=x onerror=\"document.title='pwned'\">"}</script>"##;
+    let hostile = r#"<div class="note">&lt;img src=x onerror="document.title='pwned'"&gt;</div>
+        <script type="application/ld+json">{"@type":"Product","name":"<img src=x onerror=\"document.title='pwned'\">"}</script>"#;
     let page = ChromePage::new(hostile);
     let out = block_on(extractor().run_job(&page, &json!({ "text": true }))).unwrap();
     assert_eq!(out["title"], "Fixture");

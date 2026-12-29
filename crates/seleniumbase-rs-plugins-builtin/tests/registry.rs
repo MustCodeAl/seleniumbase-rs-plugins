@@ -1,6 +1,6 @@
 //! The registry for the enabled built-in plugins (`shield`, `fetcher`,
 //! `extractor`, `batcher`, `crawler`, `browser`, `json-capture`,
-//! `proxy-health`, `response-cache`).
+//! `proxy-health`, `response-cache`, `renderer`).
 
 use seleniumbase_rs_plugins_builtin::registry;
 
@@ -13,11 +13,15 @@ use seleniumbase_rs_plugins_builtin::registry;
     feature = "browser",
     feature = "json-capture",
     feature = "proxy-health",
-    feature = "response-cache"
+    feature = "response-cache",
+    feature = "renderer"
 )))]
 #[test]
 fn with_no_feature_the_registry_is_empty() {
-    assert!(registry().names().is_empty());
+    assert!(
+        registry().names().is_empty(),
+        "default build without plugin features should register no built-ins"
+    );
     let Err(error) = registry().build(&seleniumbase_rs_plugins_builtin::PluginSpec::new("shield"))
     else {
         panic!("an unknown name must fail");
@@ -177,4 +181,23 @@ mod all_built_ins {
             );
         }
     }
+}
+
+#[cfg(feature = "renderer")]
+#[test]
+fn renderer_is_listed_and_builds() {
+    use seleniumbase_rs_plugins_builtin::PluginSpec;
+    let registry = registry();
+    assert!(registry.names().contains(&"renderer"));
+    assert_eq!(
+        registry
+            .build(&PluginSpec::new("renderer").options(serde_json::json!({
+                "ssrf": "public-only",
+                "max_concurrent": 4,
+                "cache_ttl_secs": 120
+            })))
+            .expect("renderer plugin builds")
+            .name(),
+        "renderer"
+    );
 }

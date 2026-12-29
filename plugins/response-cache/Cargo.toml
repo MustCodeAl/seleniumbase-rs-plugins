@@ -12,9 +12,12 @@ keywords = ["seleniumbase-rs", "plugin", "cache", "dedup", "network"]
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile = "3"
 thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
 seleniumbase-rs-plugin-testing.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

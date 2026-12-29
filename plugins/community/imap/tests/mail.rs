@@ -19,15 +19,16 @@ fn fixture(name: &str) -> Vec<u8> {
         "{}/tests/fixtures/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
-    .unwrap()
+    .expect("read email fixture")
 }
 
 fn mail(name: &str) -> Mail {
-    Mail::parse(&fixture(name)).unwrap()
+    Mail::parse(&fixture(name)).expect("parse email fixture")
 }
 
 fn sent(mail: &Mail) -> u64 {
-    u64::try_from(mail.timestamp.unwrap()).unwrap()
+    u64::try_from(mail.timestamp.expect("fixture has timestamp"))
+        .expect("fixture timestamp fits u64")
 }
 
 #[test]
@@ -188,9 +189,9 @@ fn extract_decides_what_must_be_there() {
     assert!(line["date"].as_str().unwrap().starts_with("2026-10-24"));
     assert!(line["text"].as_str().unwrap().contains("verification code"));
 
-    let link = only(Extract::Link).matches(&plain, now).unwrap();
-    assert_eq!(link.code, None);
-    assert!(link.to_json().get("code").is_none());
+    let matched_link = only(Extract::Link).matches(&plain, now).unwrap();
+    assert_eq!(matched_link.code, None);
+    assert!(matched_link.to_json().get("code").is_none());
 
     let both = only(Extract::Both).matches(&plain, now).unwrap();
     assert!(both.code.is_some() && both.link.is_some());
@@ -240,7 +241,7 @@ impl Timer for Virtual {
         let now = Arc::clone(&self.0);
         Box::pin(async move {
             now.fetch_add(
-                u64::try_from(duration.as_millis()).unwrap(),
+                u64::try_from(duration.as_millis()).expect("sleep duration fits u64 ms"),
                 Ordering::SeqCst,
             );
         })

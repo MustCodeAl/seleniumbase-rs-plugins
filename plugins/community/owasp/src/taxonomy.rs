@@ -273,7 +273,7 @@ pub enum AuditorKind {
     Headers,
     /// `Set-Cookie` and cookie attribute posture checks.
     Cookies,
-    /// Passive Base64URL JWT header and claims decoder.
+    /// Passive `Base64URL` JWT header and claims decoder.
     Jwt,
     /// Passive DOM, mixed content, SRI, storage, and `postMessage` checks.
     Dom,

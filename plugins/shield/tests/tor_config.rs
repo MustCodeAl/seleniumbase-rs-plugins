@@ -1,5 +1,5 @@
-#![cfg(feature = "tor")]
 //! The options of the tor plugin: defaults, parsing, validation.
+#![cfg(feature = "tor")]
 
 use std::net::SocketAddr;
 
@@ -8,6 +8,10 @@ use seleniumbase_rs_plugin::config::options;
 use seleniumbase_rs_plugin_shield::tor::{ControlAuth, Isolation, TorConfig};
 use serde_json::json;
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper accepts owned json!(...) values ergonomically"
+)]
 fn parse(value: serde_json::Value) -> Result<TorConfig, PluginError> {
     options::<TorConfig>("tor", &value)
 }

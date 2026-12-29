@@ -33,7 +33,8 @@ fn config() -> ImapConfig {
 }
 
 fn with_password(config: ImapConfig) -> Imap {
-    Imap::new_with(config, &|_| Some("s3cret-app-password".into())).unwrap()
+    Imap::new_with(config, &|_| Some("s3cret-app-password".into()))
+        .expect("build Imap plugin with test password")
 }
 
 fn error_of(result: Result<Imap, PluginError>) -> String {
@@ -365,7 +366,11 @@ fn a_bad_task_input_fails_before_any_connection() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("since_secs"), "{error}");
-    assert!(sink.lines().is_empty());
+    assert!(
+        sink.lines().is_empty(),
+        "failed task input must not record lines to sink, got {:?}",
+        sink.lines()
+    );
 }
 
 /// Real-time clock for the `#[ignore]`d live mailbox test, waiting on a pending
