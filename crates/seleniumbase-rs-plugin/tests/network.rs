@@ -188,11 +188,11 @@ fn interest_is_merged_with_blocking_rules_first() {
                         .rule(NetRule::set_headers(RequestFilter::any(), [("X", "1")])),
                 ),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(rules("a", "*.png"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(rules("b", "*.gif"))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let merged = set.interest();
     assert_eq!(merged.rules.len(), 3);
     let urls: Vec<_> = merged
@@ -211,19 +211,19 @@ fn interest_is_cut_down_to_what_each_plugin_may_use() {
     let log = log();
     let set = PluginSet::new()
         .with(Net::new("none", &log).interest(full_interest()))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("observer", &log)
                 .caps([Capability::NetObserve])
                 .interest(full_interest()),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("reader", &log)
                 .caps([Capability::NetObserve, Capability::NetBodies])
                 .interest(full_interest()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let merged = set.interest();
     assert!(merged.rules.is_empty() && merged.intercept.is_empty());
     let bodies: Vec<_> = merged.observe.iter().map(|f| f.max_body).collect();
@@ -239,7 +239,7 @@ fn a_plugin_with_intercept_contributes_rules_and_filters() {
                 .caps([Capability::NetIntercept])
                 .interest(full_interest()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let merged = set.interest();
     assert_eq!(merged.rules.len(), 2);
     assert_eq!(merged.intercept.len(), 1);
@@ -261,24 +261,25 @@ fn check_refuses_declarations_the_plugin_may_not_make() {
         // Declared in `network()` but not in the metadata, so not granted.
         let set = PluginSet::new()
             .with(Net::new("sneaky", &log).interest(interest.clone()))
-            .unwrap();
-        let error = set.check(&launch).unwrap_err();
+            .expect("register plugin in PluginSet");
+        let error = set.check(&launch).expect_err("check should fail");
         assert!(
             matches!(&error, PluginError::Capability { capability, .. } if capability == needed),
             "{needed}: {error:?}"
         );
-        let capability: Capability = needed.parse().unwrap();
+        let capability: Capability = needed.parse().expect("parse value");
         let set = PluginSet::new()
             .with(
                 Net::new("honest", &log)
                     .caps([capability])
                     .interest(interest),
             )
-            .unwrap();
-        set.check(&launch).unwrap();
+            .expect("register plugin in PluginSet");
+        set.check(&launch)
+            .expect("plugin compatibility check should succeed");
         let error = set
             .check_with(&launch, &HostInfo::webdriver(BrowserFamily::Chromium))
-            .unwrap_err();
+            .expect_err("check with should fail");
         assert!(
             matches!(error, PluginError::Unsupported { .. }),
             "{error:?}"
@@ -295,7 +296,7 @@ fn a_request_goes_through_when_no_plugin_blocks_it() {
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&set, get("https://x.test/")),
         RequestDecision::Continue
@@ -319,15 +320,15 @@ fn any_block_wins_whatever_the_order_and_names_the_first_plugin_that_blocked() {
         let set = if blocker_first {
             PluginSet::new()
                 .with(blocker("blocker"))
-                .unwrap()
+                .expect("register plugin in PluginSet")
                 .with(allower)
-                .unwrap()
+                .expect("register plugin in PluginSet")
         } else {
             PluginSet::new()
                 .with(allower)
-                .unwrap()
+                .expect("register plugin in PluginSet")
                 .with(blocker("blocker"))
-                .unwrap()
+                .expect("register plugin in PluginSet")
         };
         assert_eq!(
             drive_request(&set, get("https://x.test/")),
@@ -347,7 +348,9 @@ fn a_hook_that_fails_blocks_the_request() {
         .caps([Capability::NetIntercept])
         .interest(intercept_all());
     failing.fail = true;
-    let set = PluginSet::new().with(failing).unwrap();
+    let set = PluginSet::new()
+        .with(failing)
+        .expect("register plugin in PluginSet");
     let RequestDecision::Block(reason) = drive_request(&set, get("https://x.test/")) else {
         panic!("a failing on_request must block");
     };
@@ -370,7 +373,7 @@ fn a_blocking_rule_blocks_without_calling_the_plugin() {
                     NetworkInterest::none().rule(NetRule::block(RequestFilter::any().url("*.gif"))),
                 ),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&set, get("https://x.test/a.gif")),
         RequestDecision::Block("rules: blocked by a network rule".into())
@@ -394,7 +397,7 @@ fn only_plugins_whose_intercept_filter_matches_are_asked() {
                         .intercept(RequestFilter::any().url("https://api.test/*")),
                 ),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("images", &log)
                 .caps([Capability::NetIntercept])
@@ -403,7 +406,7 @@ fn only_plugins_whose_intercept_filter_matches_are_asked() {
                         .intercept(RequestFilter::any().kinds([ResourceKind::Image])),
                 ),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let _ = drive_request(&set, get("https://api.test/v1"));
     assert_eq!(entries(&log), ["api:request https://api.test/v1 cookie="]);
 }
@@ -418,7 +421,7 @@ fn a_plugin_without_net_intercept_is_never_asked_and_cannot_block() {
                 .interest(intercept_all())
                 .decide(RequestDecision::Block("x".into())),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&set, get("https://x.test/")),
         RequestDecision::Continue
@@ -435,13 +438,13 @@ fn cookies_are_redacted_unless_the_plugin_holds_net_sensitive() {
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("trusted", &log)
                 .caps([Capability::NetIntercept, Capability::NetSensitive])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let _ = drive_request(&set, get("https://x.test/").header("Cookie", "sid=secret"));
     assert_eq!(
         entries(&log),
@@ -465,11 +468,11 @@ fn set_headers_rules_are_merged_in_run_order() {
     };
     let set = PluginSet::new()
         .with(headers("a", [("X-Mode", "a")], "*"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(headers("b", [("X-Mode", "b")], "https://x.test/*"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(headers("c", [("X-Other", "c")], "https://y.test/*"))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let got = set.extra_headers(&get("https://x.test/"));
     assert_eq!(got, BTreeMap::from([("X-Mode".to_owned(), "b".to_owned())]));
 }
@@ -487,9 +490,9 @@ fn a_response_reaches_matching_observers_only() {
     let log = log();
     let set = PluginSet::new()
         .with(observer("docs", &log, &[Capability::NetObserve], None))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(observer("blind", &log, &[], None))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let doc = get("https://x.test/");
     let image = RequestView::new("https://x.test/i.png", "GET", ResourceKind::Image);
     assert!(drive_response(&set, ResponseView::new(&doc, 200, "text/html")).is_empty());
@@ -506,13 +509,13 @@ fn bodies_need_net_bodies_and_a_max_and_are_cut_to_it() {
     let all = [Capability::NetObserve, Capability::NetBodies];
     let set = PluginSet::new()
         .with(observer("no-cap", &log, &[Capability::NetObserve], Some(4)))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(observer("no-max", &log, &all, None))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(observer("cut", &log, &all, Some(4)))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(observer("whole", &log, &all, Some(100)))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let doc = get("https://x.test/");
     let _ = drive_response(
         &set,
@@ -535,7 +538,7 @@ fn a_body_the_host_already_cut_stays_marked_as_cut() {
     let all = [Capability::NetObserve, Capability::NetBodies];
     let set = PluginSet::new()
         .with(observer("whole", &log, &all, Some(100)))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let doc = get("https://x.test/");
     let _ = drive_response(
         &set,
@@ -556,9 +559,9 @@ fn response_hooks_see_redacted_requests_and_errors_are_collected() {
     failing.fail = true;
     let set = PluginSet::new()
         .with(failing)
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(observer("ok", &log, &[Capability::NetObserve], None))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let doc = get("https://x.test/").header("Cookie", "sid=secret");
     let response = ResponseView::new(&doc, 502, "text/html").outcome(Outcome::Blocked {
         by: "shield".into(),
@@ -591,7 +594,7 @@ fn fulfill_requires_net_fulfill_capability_and_block_wins() {
                 .interest(intercept_all())
                 .decide(RequestDecision::Fulfill(sample.clone())),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let denied = drive_request(&denied_set, get("https://x.test/api"));
     assert!(
         matches!(&denied, RequestDecision::Block(msg) if msg.contains("cache") && msg.contains("net.fulfill")),
@@ -606,7 +609,7 @@ fn fulfill_requires_net_fulfill_capability_and_block_wins() {
                 .interest(intercept_all())
                 .decide(RequestDecision::Fulfill(sample.clone())),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&allowed_set, get("https://x.test/api")),
         RequestDecision::Fulfill(sample.clone())
@@ -625,15 +628,15 @@ fn fulfill_requires_net_fulfill_capability_and_block_wins() {
         let set = if fulfiller_first {
             PluginSet::new()
                 .with(fulfiller)
-                .unwrap()
+                .expect("register plugin in PluginSet")
                 .with(blocker)
-                .unwrap()
+                .expect("register plugin in PluginSet")
         } else {
             PluginSet::new()
                 .with(blocker)
-                .unwrap()
+                .expect("register plugin in PluginSet")
                 .with(fulfiller)
-                .unwrap()
+                .expect("register plugin in PluginSet")
         };
         assert_eq!(
             drive_request(&set, get("https://x.test/api")),
@@ -657,13 +660,13 @@ fn on_request_short_circuits_downstream_hooks_after_block() {
                         .intercept(RequestFilter::any()),
                 ),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("downstream", &rule_log)
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&rule_set, get("https://x.test/pixel.gif")),
         RequestDecision::Block("rules: blocked by a network rule".into())
@@ -682,13 +685,13 @@ fn on_request_short_circuits_downstream_hooks_after_block() {
                 .interest(intercept_all())
                 .decide(RequestDecision::Block("denied".into())),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("downstream", &block_log)
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         drive_request(&block_set, get("https://x.test/secret")),
         RequestDecision::Block("blocker: denied".into())
@@ -706,13 +709,13 @@ fn on_request_short_circuits_downstream_hooks_after_block() {
     flaky.fail = true;
     let fail_set = PluginSet::new()
         .with(flaky)
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("downstream", &fail_log)
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         drive_request(&fail_set, get("https://x.test/err")),
         RequestDecision::Block(_)
@@ -732,13 +735,13 @@ fn on_request_short_circuits_downstream_hooks_after_block() {
                 .interest(intercept_all())
                 .decide(RequestDecision::Fulfill(sample)),
         )
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(
             Net::new("downstream", &unauth_log)
                 .caps([Capability::NetIntercept])
                 .interest(intercept_all()),
         )
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         drive_request(&unauth_set, get("https://x.test/fake")),
         RequestDecision::Block(msg) if msg.contains("net.fulfill")

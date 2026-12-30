@@ -71,7 +71,8 @@ fn options_are_read_with_kebab_case_names() {
 
 #[test]
 fn an_unknown_option_is_refused() {
-    let error = Shield::configure(&json!({ "levle": "strict" })).unwrap_err();
+    let error = Shield::configure(&json!({ "levle": "strict" }))
+        .expect_err("Shield::configure should fail");
     assert!(error.is_config(), "{error:?}");
     assert!(error.to_string().contains("levle"), "{error}");
 }
@@ -84,7 +85,7 @@ fn a_wrong_value_is_refused() {
         json!({ "safe_browsing": "off" }),
         json!("strict"),
     ] {
-        let error = Shield::configure(&options).unwrap_err();
+        let error = Shield::configure(&options).expect_err("Shield::configure should fail");
         assert!(error.is_config(), "{options}: {error:?}");
     }
 }
@@ -121,7 +122,8 @@ fn bad_block_hosts_are_refused() {
         "a..com",
         "bücher.example",
     ] {
-        let error = Shield::configure(&json!({ "extra_block_hosts": [host] })).unwrap_err();
+        let error = Shield::configure(&json!({ "extra_block_hosts": [host] }))
+            .expect_err("Shield::configure should fail");
         assert!(error.is_config(), "{host:?}: {error:?}");
     }
 }
@@ -160,14 +162,17 @@ fn metadata_is_declared_and_describe_matches() {
 fn multi_browser_requirements_support_chromium_firefox_and_safari() {
     let default_shield = shield(&Value::Null);
     assert_eq!(default_shield.requirements(), Requirements::empty());
-    let set = PluginSet::strict().with(default_shield).unwrap();
+    let set = PluginSet::strict()
+        .with(default_shield)
+        .expect("register plugin in PluginSet");
 
-    set.check(&context(BrowserFamily::Chromium)).unwrap();
+    set.check(&context(BrowserFamily::Chromium))
+        .expect("plugin compatibility check should succeed");
     set.check_with(
         &context(BrowserFamily::Chromium),
         &HostInfo::webdriver(BrowserFamily::Chromium),
     )
-    .unwrap();
+    .expect("plugin compatibility check should succeed");
 
     let ff_ctx = LaunchContext {
         engine: Engine::WebDriver,
@@ -191,7 +196,7 @@ fn multi_browser_requirements_support_chromium_firefox_and_safari() {
         .with(shield(
             &json!({ "extra_block_hosts": ["tracker.example.com"] }),
         ))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let cdp_only_err = extra_hosts
         .check_with(&ff_ctx, &HostInfo::webdriver(BrowserFamily::Firefox))
         .expect_err("extra_block_hosts requires cdp:Network");
@@ -208,8 +213,12 @@ fn multi_browser_requirements_support_chromium_firefox_and_safari() {
                 .requirements()
                 .contains(Requirements::CHROMIUM_ONLY | Requirements::LAUNCH_ONLY)
         );
-        let tor_set = PluginSet::strict().with(tor_shield).unwrap();
-        let error = tor_set.check(&context(BrowserFamily::Firefox)).unwrap_err();
+        let tor_set = PluginSet::strict()
+            .with(tor_shield)
+            .expect("register plugin in PluginSet");
+        let error = tor_set
+            .check(&context(BrowserFamily::Firefox))
+            .expect_err("check should fail");
         assert!(
             matches!(error, PluginError::Requirement { .. }),
             "{error:?}"
@@ -329,8 +338,11 @@ fn a_strict_set_accepts_every_level_and_webrtc_mode() {
     for level in ["basic", "strict"] {
         for webrtc in ["off", "policy", "relay-only"] {
             let options = json!({ "level": level, "webrtc": webrtc });
-            let set = PluginSet::strict().with(shield(&options)).unwrap();
-            set.check(&context(BrowserFamily::Chromium)).unwrap();
+            let set = PluginSet::strict()
+                .with(shield(&options))
+                .expect("register plugin in PluginSet");
+            set.check(&context(BrowserFamily::Chromium))
+                .expect("plugin compatibility check should succeed");
             let mut launch = LaunchSettings::default();
             block_on(set.before_launch(&mut launch)).unwrap_or_else(|e| panic!("{options}: {e}"));
         }
@@ -343,7 +355,7 @@ fn the_registry_builds_it_by_name() {
     assert_eq!(registry.names(), ["shield"]);
     let set = registry
         .plugin_set(&[PluginSpec::new("shield").options(json!({ "level": "strict" }))])
-        .unwrap();
+        .expect("build plugin set");
     assert_eq!(set.names(), ["shield"]);
     let Err(error) = registry.build(&PluginSpec::new("shield").options(json!({ "nope": 1 })))
     else {
@@ -355,7 +367,9 @@ fn the_registry_builds_it_by_name() {
 #[test]
 fn a_pooled_browser_gets_its_own_instance() {
     let shield = shield(&Value::Null);
-    let set = PluginSet::strict().with(shield).unwrap();
+    let set = PluginSet::strict()
+        .with(shield)
+        .expect("register plugin in PluginSet");
     assert_eq!(set.for_launch().names(), ["shield"]);
 }
 
@@ -366,7 +380,8 @@ fn every_switch_feature_and_host_is_allowed_by_the_switch_policy() {
     for switch in telemetry::SWITCHES {
         assert!(switch.starts_with("--"), "{switch}");
         assert_eq!(switch_policy::refusal(switch), None, "{switch}");
-        let name = switch_policy::switch_name(switch).unwrap();
+        let name =
+            switch_policy::switch_name(switch).expect("switch_policy::switch_name should succeed");
         assert!(
             !switch_policy::REFUSED_SWITCHES.contains(&name.as_str()),
             "{switch}"
@@ -520,7 +535,8 @@ fn it_keeps_what_other_plugins_set() {
     launch
         .prefs
         .insert("intl.accept_languages".into(), json!("de"));
-    block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap();
+    block_on(shield(&Value::Null).before_launch(&mut launch))
+        .expect("before_launch hook should succeed");
     assert!(launch.args.contains(&"--lang=de".to_owned()));
     assert_eq!(
         launch
@@ -534,7 +550,8 @@ fn it_keeps_what_other_plugins_set() {
     assert_eq!(launch.prefs["intl.accept_languages"], json!("de"));
 
     let once = launch.clone();
-    block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap();
+    block_on(shield(&Value::Null).before_launch(&mut launch))
+        .expect("before_launch hook should succeed");
     assert_eq!(launch, once);
 }
 
@@ -542,12 +559,15 @@ fn it_keeps_what_other_plugins_set() {
 fn a_persistent_profile_is_refused() {
     let mut launch = LaunchSettings::default();
     launch.set_profile(ProfileView::Persistent("/tmp/my-profile".into()));
-    let error = block_on(shield(&Value::Null).before_launch(&mut launch)).unwrap_err();
+    let error = block_on(shield(&Value::Null).before_launch(&mut launch))
+        .expect_err("before launch should fail");
     assert!(error.to_string().contains("persistent profile"), "{error}");
     assert_eq!(launch.args, Vec::<String>::new());
 
-    let set = PluginSet::strict().with(shield(&Value::Null)).unwrap();
-    let error = block_on(set.before_launch(&mut launch)).unwrap_err();
+    let set = PluginSet::strict()
+        .with(shield(&Value::Null))
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_launch(&mut launch)).expect_err("before launch should fail");
     assert!(matches!(error, PluginError::Hook { .. }), "{error:?}");
 }
 
@@ -555,7 +575,8 @@ fn a_persistent_profile_is_refused() {
 fn a_persistent_profile_is_allowed_when_ephemeral_profile_is_off() {
     let mut launch = LaunchSettings::default();
     launch.set_profile(ProfileView::Persistent("/tmp/my-profile".into()));
-    block_on(shield(&json!({ "ephemeral_profile": false })).before_launch(&mut launch)).unwrap();
+    block_on(shield(&json!({ "ephemeral_profile": false })).before_launch(&mut launch))
+        .expect("before_launch hook should succeed");
     assert!(
         !launch.args.is_empty(),
         "launch should emit Chromium arguments"
@@ -568,7 +589,7 @@ fn a_persistent_profile_is_allowed_when_ephemeral_profile_is_off() {
 fn a_tab_blocks_the_extra_hosts_through_the_raw_protocol() {
     let page = RecordingPage::new();
     let shield = shield(&json!({ "extra_block_hosts": ["tracker.example.com"] }));
-    block_on(shield.on_page_created(&page)).unwrap();
+    block_on(shield.on_page_created(&page)).expect("on_page_created hook should succeed");
     assert_eq!(
         page.calls(),
         [
@@ -602,15 +623,19 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 fn the_block_patterns_cover_ports_and_subdomains_but_not_look_alikes() {
     let page = RecordingPage::new();
     let shield = shield(&json!({ "extra_block_hosts": ["tracker.example.com"] }));
-    block_on(shield.on_page_created(&page)).unwrap();
+    block_on(shield.on_page_created(&page)).expect("on_page_created hook should succeed");
     let Some(Call::Send(_, params)) = page.calls().pop() else {
         panic!("no blocked-URL command");
     };
     let patterns: Vec<String> = params["urls"]
         .as_array()
-        .unwrap()
+        .expect("JSON value should be an array")
         .iter()
-        .map(|p| p.as_str().unwrap().to_owned())
+        .map(|p| {
+            p.as_str()
+                .expect("JSON value should be a string")
+                .to_owned()
+        })
         .collect();
     let blocked = |url: &str| patterns.iter().any(|p| wildcard_match(p, url));
     for url in [
@@ -635,7 +660,8 @@ fn the_block_patterns_cover_ports_and_subdomains_but_not_look_alikes() {
 #[test]
 fn a_tab_without_extra_hosts_is_left_alone() {
     let page = RecordingPage::new();
-    block_on(shield(&Value::Null).on_page_created(&page)).unwrap();
+    block_on(shield(&Value::Null).on_page_created(&page))
+        .expect("on_page_created hook should succeed");
     assert_eq!(page.calls(), []);
 }
 
@@ -718,8 +744,11 @@ fn the_origin_list_is_bounded() {
 #[test]
 fn clear_between_tests_tracks_origins_and_clears_storage_on_test_end() {
     let plugin = shield(&json!({ "clear_between_tests": true }));
-    let set = PluginSet::strict().with(plugin).unwrap();
-    set.check(&context(BrowserFamily::Chromium)).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    set.check(&context(BrowserFamily::Chromium))
+        .expect("plugin compatibility check should succeed");
 
     let page = RecordingPage::new();
     let req = RequestView::new("https://a.example/page", "GET", ResourceKind::Document);
@@ -784,10 +813,13 @@ fn clear_between_tests_falls_back_to_js_storage_clear_on_non_cdp_engine() {
 #[test]
 fn sweep_stale_profiles_before_launch_runs_with_strict_set() {
     let plugin = shield(&json!({ "sweep_stale_profiles": true }));
-    let set = PluginSet::strict().with(plugin).unwrap();
-    set.check(&context(BrowserFamily::Chromium)).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    set.check(&context(BrowserFamily::Chromium))
+        .expect("plugin compatibility check should succeed");
     let mut launch = LaunchSettings::default();
-    block_on(set.before_launch(&mut launch)).unwrap();
+    block_on(set.before_launch(&mut launch)).expect("before_launch hook should succeed");
 }
 
 #[cfg(feature = "tor")]
@@ -804,8 +836,11 @@ fn tor_flat_cli_options_and_builder_methods_configure_shield() {
         "tor_require_bootstrapped": false,
     }));
     let tor = from_cli.config().tor.as_ref().expect("tor enabled");
-    assert_eq!(tor.socks, "127.0.0.1:9150".parse().unwrap());
-    assert_eq!(tor.control, Some("127.0.0.1:9151".parse().unwrap()));
+    assert_eq!(tor.socks, "127.0.0.1:9150".parse().expect("parse value"));
+    assert_eq!(
+        tor.control,
+        Some("127.0.0.1:9151".parse().expect("parse value"))
+    );
     assert_eq!(
         tor.control_auth,
         Some(ControlAuth::cookie("/run/tor/control.authcookie"))
@@ -816,9 +851,9 @@ fn tor_flat_cli_options_and_builder_methods_configure_shield() {
     let from_builder = Shield::new(
         ShieldConfig::new()
             .level(Level::Strict)
-            .tor_socks("127.0.0.1:9150".parse().unwrap())
+            .tor_socks("127.0.0.1:9150".parse().expect("parse value"))
             .tor_control(
-                "127.0.0.1:9151".parse().unwrap(),
+                "127.0.0.1:9151".parse().expect("parse value"),
                 ControlAuth::cookie("/run/tor/control.authcookie"),
             )
             .tor_isolation(Isolation::Browser)
@@ -851,7 +886,7 @@ fn tor_flat_option_conflicts_and_non_loopback_fail_closed() {
         "tor": false,
         "tor_socks": "127.0.0.1:9150",
     }))
-    .unwrap_err();
+    .expect_err("Shield::configure should fail");
     assert!(disabled_conflict.is_config(), "{disabled_conflict:?}");
 
     let dual_auth = Shield::configure(&json!({
@@ -859,13 +894,13 @@ fn tor_flat_option_conflicts_and_non_loopback_fail_closed() {
         "tor_control_cookie": "/run/tor/cookie",
         "tor_control_password_env": "TOR_PW",
     }))
-    .unwrap_err();
+    .expect_err("Shield::configure should fail");
     assert!(dual_auth.is_config(), "{dual_auth:?}");
 
     let remote_socks = Shield::configure(&json!({
         "tor_socks": "192.168.1.5:9050",
     }))
-    .unwrap_err();
+    .expect_err("Shield::configure should fail");
     assert!(remote_socks.is_config(), "{remote_socks:?}");
     assert!(
         remote_socks.to_string().contains("loopback"),

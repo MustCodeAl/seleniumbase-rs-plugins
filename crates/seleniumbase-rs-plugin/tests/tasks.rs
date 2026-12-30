@@ -77,7 +77,9 @@ impl JobRunner for Worker {
 
 #[test]
 fn a_task_gets_the_browser_input_sink_plugins_and_clock() {
-    let set = PluginSet::new().with(Worker::new("worker")).unwrap();
+    let set = PluginSet::new()
+        .with(Worker::new("worker"))
+        .expect("register plugin in PluginSet");
     let timer = Arc::new(ManualTimer::new());
     let timer_clone = Arc::clone(&timer);
     let clock = Clock::new(timer_clone);
@@ -85,14 +87,14 @@ fn a_task_gets_the_browser_input_sink_plugins_and_clock() {
     let sink = VecSink::new();
     let input = json!({"depth": 2});
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let task = set.task("worker").unwrap();
+    let task = set.task("worker").expect("run plugin task");
     // The task waits on the clock for thirty seconds; the helper moves time on
     // whenever the task is pending, so its time limit runs out.
     let run = task.run(&cx);
     let mut run = std::pin::pin!(run);
     let summary = poll_with_timer(&mut run, &timer);
     assert_eq!(
-        summary.unwrap(),
+        summary.expect("build summary"),
         json!({"timed_out": true, "browser": "unknown"})
     );
     assert_eq!(
@@ -124,29 +126,29 @@ fn poll_with_timer<T>(
 fn task_lookup_explains_each_way_it_can_fail() {
     let set = PluginSet::new()
         .with(Worker::new("worker"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Worker {
             with_task: false,
             ..Worker::new("no-task")
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Worker {
             caps: Vec::new(),
             ..Worker::new("no-cap")
         })
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(set.task("worker").is_ok());
-    let missing = set.task("ghost").err().unwrap();
+    let missing = set.task("ghost").err().expect("expected Err result");
     assert!(
         matches!(&missing, PluginError::Config(m) if m.contains("`ghost`")),
         "{missing:?}"
     );
-    let none = set.task("no-task").err().unwrap();
+    let none = set.task("no-task").err().expect("expected Err result");
     assert!(
         matches!(&none, PluginError::Config(m) if m.contains("offers no task")),
         "{none:?}"
     );
-    let denied = set.task("no-cap").err().unwrap();
+    let denied = set.task("no-cap").err().expect("expected Err result");
     assert!(
         matches!(&denied, PluginError::Capability { capability, .. } if capability == "task"),
         "{denied:?}"
@@ -156,14 +158,16 @@ fn task_lookup_explains_each_way_it_can_fail() {
 
 #[test]
 fn a_job_runner_is_found_by_plugin_name() {
-    let set = PluginSet::new().with(Worker::new("worker")).unwrap();
+    let set = PluginSet::new()
+        .with(Worker::new("worker"))
+        .expect("register plugin in PluginSet");
     let page = RecordingPage::new();
     let result = block_on(
         set.job_runner("worker")
-            .unwrap()
+            .expect("build job runner")
             .run_job(&page, &json!({"url": "https://y.test/"})),
     )
-    .unwrap();
+    .expect("run batcher job");
     assert_eq!(result, json!({"at": "https://y.test/"}));
     assert_eq!(
         page.calls(),
@@ -186,23 +190,24 @@ fn a_set_refuses_a_task_its_plugin_did_not_declare_a_capability_for() {
             caps: Vec::new(),
             ..Worker::new("no-cap")
         })
-        .unwrap();
-    let error = set.check(&launch).unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = set.check(&launch).expect_err("check should fail");
     assert!(
         matches!(&error, PluginError::Capability { capability, .. } if capability == "task"),
         "{error:?}"
     );
     PluginSet::new()
         .with(Worker::new("worker"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .check(&launch)
-        .unwrap();
+        .expect("plugin compatibility check should succeed");
 }
 
 #[test]
 fn the_sink_and_prompt_defaults_do_nothing_or_refuse() {
-    NullSink.record(&json!({})).unwrap();
-    let error = block_on(NoPrompt.wait("sign in", &RecordingPage::new())).unwrap_err();
+    NullSink.record(&json!({})).expect("record entry");
+    let error =
+        block_on(NoPrompt.wait("sign in", &RecordingPage::new())).expect_err("wait should fail");
     assert!(matches!(error, PluginError::NotSupported(_)), "{error:?}");
 }
 
@@ -212,11 +217,11 @@ fn the_clock_times_out_a_future_and_lets_a_finished_one_through() {
     let timer_clone = Arc::clone(&timer);
     let clock = Clock::new(timer_clone);
     let quick = clock.timeout(Duration::from_secs(5), async { 7 });
-    assert_eq!(block_on(quick).unwrap(), 7);
+    assert_eq!(block_on(quick).expect("quick should succeed"), 7);
     let stuck = clock.timeout(Duration::from_secs(5), std::future::pending::<u8>());
     timer.advance(Duration::from_secs(4));
     timer.advance(Duration::from_secs(1));
-    let error = block_on(stuck).unwrap_err();
+    let error = block_on(stuck).expect_err("stuck should fail");
     assert!(
         matches!(error, PluginError::Timeout(d) if d == Duration::from_secs(5)),
         "{error:?}"
@@ -251,9 +256,9 @@ fn task_context_artifacts_enforces_capability_and_path_safety() {
             caps: vec![Capability::Task, Capability::ArtifactsWrite],
             ..Worker::new("writer")
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Worker::new("no-cap"))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let timer = Arc::new(ManualTimer::new());
     let clock = Clock::new(timer);
     let browser = RecordingBrowser::new();
@@ -263,11 +268,14 @@ fn task_context_artifacts_enforces_capability_and_path_safety() {
     let without_writer = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
     assert!(!without_writer.has_artifacts());
     assert!(matches!(
-        without_writer.artifacts("writer").err().unwrap(),
+        without_writer
+            .artifacts("writer")
+            .err()
+            .expect("expected Err result"),
         PluginError::NotSupported(_)
     ));
     assert!(matches!(
-        without_writer.artifacts("no-cap").err().unwrap(),
+        without_writer.artifacts("no-cap").err().expect("expected Err result"),
         PluginError::Capability { capability, .. } if capability == "artifacts.write"
     ));
 
@@ -276,9 +284,17 @@ fn task_context_artifacts_enforces_capability_and_path_safety() {
     let with_writer = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
         .with_artifacts(mem_clone);
     assert!(with_writer.has_artifacts());
-    let writer = with_writer.artifacts("writer").unwrap();
-    writer.write("nested/report.json", br#"{"ok":1}"#).unwrap();
-    assert_eq!(mem.get("nested/report.json").unwrap(), br#"{"ok":1}"#);
+    let writer = with_writer
+        .artifacts("writer")
+        .expect("artifacts should succeed");
+    writer
+        .write("nested/report.json", br#"{"ok":1}"#)
+        .expect("write file");
+    assert_eq!(
+        mem.get("nested/report.json")
+            .expect("entry should be present"),
+        br#"{"ok":1}"#
+    );
 
     for bad in [
         "",
@@ -297,11 +313,13 @@ fn task_context_artifacts_enforces_capability_and_path_safety() {
         assert!(writer.write(bad, b"x").is_err(), "{bad}");
     }
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let dir_writer = DirArtifactWriter::new(dir.path());
-    dir_writer.write("sub/out.txt", b"hello").unwrap();
+    dir_writer
+        .write("sub/out.txt", b"hello")
+        .expect("write file");
     assert_eq!(
-        std::fs::read(dir.path().join("sub/out.txt")).unwrap(),
+        std::fs::read(dir.path().join("sub/out.txt")).expect("read file bytes"),
         b"hello"
     );
     assert!(dir_writer.write("../escape.txt", b"bad").is_err());

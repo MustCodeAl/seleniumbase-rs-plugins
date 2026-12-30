@@ -44,7 +44,7 @@ fn set() -> PluginSet {
 #[test]
 fn a_0_1_0_plugin_still_runs_its_hooks() {
     let page = RecordingPage::new();
-    block_on(set().on_page_created(&page)).unwrap();
+    block_on(set().on_page_created(&page)).expect("on_page_created hook should succeed");
     // The guard turns the plugin's raw `Network.setBlockedURLs` into `block_urls`,
     // so that the host keeps one list for the tab instead of the last one sent.
     assert_eq!(
@@ -61,7 +61,7 @@ fn a_0_1_0_plugin_still_runs_its_hooks() {
             headless: true,
             connecting: false,
         })
-        .unwrap();
+        .expect("plugin compatibility check should succeed");
 }
 
 #[test]
@@ -70,7 +70,10 @@ fn the_new_hooks_do_nothing_for_it() {
     let page = RecordingPage::new();
     let browser = RecordingBrowser::new();
     let nav = Navigation::program("https://a.test/");
-    assert_eq!(block_on(set.before_navigate(&page, &nav)).unwrap(), nav);
+    assert_eq!(
+        block_on(set.before_navigate(&page, &nav)).expect("before_navigate hook should succeed"),
+        nav
+    );
     assert!(block_on(set.after_navigate(&page, &NavOutcome::new("https://a.test/"))).is_empty());
     assert!(set.interest().is_empty());
     assert!(
@@ -97,7 +100,9 @@ fn the_new_hooks_do_nothing_for_it() {
     assert_eq!(browser.calls(), []);
     assert!(set.task_names().is_empty(), "expected no task names");
     assert!(matches!(
-        set.task("block-resources").err().unwrap(),
+        set.task("block-resources")
+            .err()
+            .expect("expected Err result"),
         PluginError::Config(_)
     ));
     assert!(set.job_runner("block-resources").is_err());
@@ -112,8 +117,7 @@ fn for_launch_and_duplicate_names_still_work() {
         .with(BlockResources {
             patterns: Vec::new(),
         })
-        .err()
-        .unwrap();
+        .expect_err("duplicate plugin name should fail");
     assert!(matches!(grown, PluginError::DuplicateName(_)));
 }
 
@@ -150,7 +154,7 @@ fn legacy_plugin_emits_deprecation_warning_once_in_non_strict_set() {
             if *event.metadata().level() == tracing::Level::WARN {
                 let mut msg = String::new();
                 event.record(&mut MsgVisitor(&mut msg));
-                self.warnings.lock().unwrap().push(msg);
+                self.warnings.lock().expect("acquire mutex lock").push(msg);
             }
         }
         fn enter(&self, _span: &tracing::span::Id) {}
@@ -165,17 +169,17 @@ fn legacy_plugin_emits_deprecation_warning_once_in_non_strict_set() {
 
     let set = set();
     let page = RecordingPage::new();
-    block_on(set.on_page_created(&page)).unwrap();
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
     set.check(&LaunchContext {
         engine: Engine::Cdp,
         family: BrowserFamily::Chromium,
         headless: true,
         connecting: false,
     })
-    .unwrap();
+    .expect("plugin compatibility check should succeed");
 
-    let captured = warnings.lock().unwrap();
+    let captured = warnings.lock().expect("acquire mutex lock");
     assert_eq!(
         captured.len(),
         1,

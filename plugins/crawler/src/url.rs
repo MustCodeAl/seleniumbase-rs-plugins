@@ -288,17 +288,21 @@ mod tests {
             "https://example.com/a/./b",
             "https://example.com/x/../a/b",
         ];
-        let first = normalise(spellings[0]).unwrap();
-        assert!(spellings.iter().all(|s| normalise(s).unwrap() == first));
+        let first = normalise(spellings[0]).expect("normalise should succeed");
+        assert!(
+            spellings
+                .iter()
+                .all(|s| normalise(s).expect("normalise should succeed") == first)
+        );
     }
 
     #[test]
     fn origin_and_path_and_query_split_the_address() {
-        let parsed = WebUrl::parse("https://Example.com:8443/a/b?x=1#f").unwrap();
+        let parsed = WebUrl::parse("https://Example.com:8443/a/b?x=1#f").expect("parse test URL");
         assert_eq!(parsed.origin(), "https://example.com:8443");
         assert_eq!(parsed.path_and_query(), "/a/b?x=1");
         assert_eq!(parsed.host, "example.com");
-        let plain = WebUrl::parse("http://example.com").unwrap();
+        let plain = WebUrl::parse("http://example.com").expect("parse test URL");
         assert_eq!(plain.origin(), "http://example.com");
         assert_eq!(plain.path_and_query(), "/");
     }

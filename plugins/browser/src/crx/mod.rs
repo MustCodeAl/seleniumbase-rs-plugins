@@ -134,10 +134,12 @@ mod tests {
         for (name, body) in entries {
             writer
                 .start_file(*name, SimpleFileOptions::default())
-                .unwrap();
-            writer.write_all(body.as_bytes()).unwrap();
+                .expect("start archive entry");
+            writer
+                .write_all(body.as_bytes())
+                .expect("write bytes to stream");
         }
-        writer.finish().unwrap().into_inner()
+        writer.finish().expect("finish writer").into_inner()
     }
 
     fn crx3(zip: &[u8]) -> Vec<u8> {
@@ -165,8 +167,8 @@ mod tests {
     fn crx3_and_crx2_files_unpack_to_their_manifest() {
         let zip = zip_with(&[("manifest.json", r#"{"name":"x"}"#), ("js/a.js", "1")]);
         for crx in [crx3(&zip), crx2(&zip)] {
-            let dir = tempfile::tempdir().unwrap();
-            unpack(&crx, dir.path()).unwrap();
+            let dir = tempfile::tempdir().expect("create temp directory");
+            unpack(&crx, dir.path()).expect("unpack archive");
             assert!(dir.path().join("manifest.json").is_file());
             assert!(dir.path().join("js/a.js").is_file());
         }
@@ -174,7 +176,7 @@ mod tests {
 
     #[test]
     fn files_that_are_not_crx_or_reach_outside_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         assert!(matches!(
             unpack(b"PK\x03\x04", dir.path()),
             Err(CrxError::NotCrx(_))
@@ -190,7 +192,10 @@ mod tests {
         ));
         let no_manifest = crx3(&zip_with(&[("a.js", "1")]));
         assert!(matches!(
-            unpack(&no_manifest, tempfile::tempdir().unwrap().path()),
+            unpack(
+                &no_manifest,
+                tempfile::tempdir().expect("create temp directory").path()
+            ),
             Err(CrxError::Archive(_))
         ));
     }

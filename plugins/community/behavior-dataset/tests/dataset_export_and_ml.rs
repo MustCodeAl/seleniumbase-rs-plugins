@@ -57,7 +57,10 @@ fn balanced_batch_covers_all_personas_and_scenarios_with_paired_negatives() {
         include_baseline_negatives: true,
         ..DatasetConfig::default()
     };
-    let batch = DatasetBatchGenerator::new(cfg).unwrap().generate().unwrap();
+    let batch = DatasetBatchGenerator::new(cfg)
+        .expect("construct instance")
+        .generate()
+        .expect("generate output");
 
     assert_eq!(batch.len(), 60);
     assert_eq!(batch.human_count(), 30);
@@ -96,9 +99,12 @@ fn csv_exports_have_consistent_columns_across_every_row() {
         include_baseline_negatives: true,
         ..DatasetConfig::default()
     };
-    let batch = DatasetBatchGenerator::new(cfg).unwrap().generate().unwrap();
+    let batch = DatasetBatchGenerator::new(cfg)
+        .expect("construct instance")
+        .generate()
+        .expect("generate output");
 
-    let events_csv = batch.export(ExportFormat::CsvEvents).unwrap();
+    let events_csv = batch.export(ExportFormat::CsvEvents).expect("export data");
     let event_lines: Vec<&str> = events_csv.lines().collect();
     assert_eq!(event_lines.len(), 1 + batch.total_events());
     let event_header = parse_csv_row(event_lines[0]);
@@ -112,7 +118,9 @@ fn csv_exports_have_consistent_columns_across_every_row() {
         );
     }
 
-    let features_csv = batch.export(ExportFormat::CsvFeatures).unwrap();
+    let features_csv = batch
+        .export(ExportFormat::CsvFeatures)
+        .expect("export data");
     let feature_lines: Vec<&str> = features_csv.lines().collect();
     assert_eq!(feature_lines.len(), 1 + batch.len());
     let feature_header = parse_csv_row(feature_lines[0]);
@@ -135,31 +143,39 @@ fn json_and_jsonl_exports_parse_cleanly_line_by_line() {
         include_baseline_negatives: true,
         ..DatasetConfig::default()
     };
-    let batch = DatasetBatchGenerator::new(cfg).unwrap().generate().unwrap();
+    let batch = DatasetBatchGenerator::new(cfg)
+        .expect("construct instance")
+        .generate()
+        .expect("generate output");
 
-    let json_text = batch.to_json().unwrap();
-    let parsed_batch: DatasetBatch = serde_json::from_str(&json_text).unwrap();
+    let json_text = batch.to_json().expect("convert to JSON");
+    let parsed_batch: DatasetBatch = serde_json::from_str(&json_text).expect("parse JSON string");
     assert_eq!(parsed_batch.config, batch.config);
     assert_eq!(parsed_batch.samples.len(), batch.samples.len());
     for (parsed, orig) in parsed_batch.samples.iter().zip(&batch.samples) {
         assert_sample_approx_eq(parsed, orig);
     }
 
-    let jsonl_samples = batch.to_jsonl_samples().unwrap();
+    let jsonl_samples = batch
+        .to_jsonl_samples()
+        .expect("to jsonl samples should succeed");
     let sample_lines: Vec<&str> = jsonl_samples.lines().collect();
     assert_eq!(sample_lines.len(), batch.len());
     for (idx, line) in sample_lines.iter().enumerate() {
-        let sample: DatasetSample = serde_json::from_str(line).unwrap();
+        let sample: DatasetSample = serde_json::from_str(line).expect("parse JSON string");
         assert_sample_approx_eq(&sample, &batch.samples[idx]);
     }
 
-    let jsonl_events = batch.to_jsonl_events().unwrap();
+    let jsonl_events = batch
+        .to_jsonl_events()
+        .expect("to jsonl events should succeed");
     let event_lines: Vec<&str> = jsonl_events.lines().collect();
     assert_eq!(event_lines.len(), batch.total_events());
     let mut flat_idx = 0usize;
     for sample in &batch.samples {
         for ev in &sample.events {
-            let row: JsonlEventRow = serde_json::from_str(event_lines[flat_idx]).unwrap();
+            let row: JsonlEventRow =
+                serde_json::from_str(event_lines[flat_idx]).expect("parse JSON string");
             assert_eq!(row.sample_id, sample.id);
             assert_eq!(row.is_human, sample.summary.is_human);
             assert_eq!(row.label, sample.summary.label);
@@ -382,7 +398,10 @@ fn human_and_synthetic_linear_batches_are_cleanly_separable_for_ml() {
         include_baseline_negatives: true,
         ..DatasetConfig::default()
     };
-    let batch = DatasetBatchGenerator::new(cfg).unwrap().generate().unwrap();
+    let batch = DatasetBatchGenerator::new(cfg)
+        .expect("construct instance")
+        .generate()
+        .expect("generate output");
 
     let humans: Vec<_> = batch
         .samples

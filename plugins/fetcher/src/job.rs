@@ -228,11 +228,11 @@ mod tests {
     #[test]
     fn origin_keeps_scheme_host_and_port() {
         assert_eq!(
-            origin("https://Example.com/a?b#c").unwrap(),
+            origin("https://Example.com/a?b#c").expect("origin should succeed"),
             "https://example.com"
         );
         assert_eq!(
-            origin("http://localhost:8080").unwrap(),
+            origin("http://localhost:8080").expect("origin should succeed"),
             "http://localhost:8080"
         );
     }
@@ -263,7 +263,7 @@ mod tests {
             "screenshot": true,
             "wait_ms": 500
         }))
-        .unwrap();
+        .expect("parse value");
         assert!(job.is_navigate());
         assert_eq!(job.wait_for.as_deref(), Some("#products"));
         assert_eq!(job.scroll_y, Some(true));

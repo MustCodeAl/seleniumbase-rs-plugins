@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn checkout_profile_persists_redacted_and_flow_runs_all_stages() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let path = dir.path().join("checkout.json");
         let key = [0x11_u8; 32];
         let profile = CheckoutProfile::new(
@@ -487,12 +487,13 @@ mod tests {
         assert!(!dbg.contains("buyer@example.com"));
         assert!(!dbg.contains("123 Secret Ave"));
 
-        profile.save(&path, Some(&key)).unwrap();
-        let loaded = CheckoutProfile::load(&path, Some(&key)).unwrap();
+        profile.save(&path, Some(&key)).expect("save state or data");
+        let loaded = CheckoutProfile::load(&path, Some(&key)).expect("load state or data");
         assert_eq!(loaded, profile);
 
         let mut flow = MockFlow(Vec::new());
-        let end = block_on(flow.run_flow_reporting_stage(&loaded)).unwrap();
+        let end = block_on(flow.run_flow_reporting_stage(&loaded))
+            .expect("run flow reporting stage should succeed");
         assert_eq!(end, CheckoutStage::Complete);
         assert_eq!(
             flow.0,
@@ -568,7 +569,8 @@ mod tests {
             cart_failed_once: false,
             cookie_token: "kept-session".to_owned(),
         };
-        let end = block_on(flow.run_flow_with_proxy_retry(&profile, 1)).unwrap();
+        let end = block_on(flow.run_flow_with_proxy_retry(&profile, 1))
+            .expect("run flow with proxy retry should succeed");
         assert_eq!(end, CheckoutStage::Complete);
         assert_eq!(flow.swaps, 1);
         assert_eq!(
@@ -596,15 +598,17 @@ mod tests {
         use seleniumbase_rs_plugin_testing::{ManualTimer, RecordingBrowser, VecSink};
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let plugin = CheckoutPlugin::configure(&json!({
             "default_profile_id": "drop-task",
             "profiles_dir": dir.path(),
         }))
-        .unwrap();
-        let set = PluginSet::strict().with(plugin).unwrap();
+        .expect("configure plugin");
+        let set = PluginSet::strict()
+            .with(plugin)
+            .expect("register plugin in PluginSet");
         assert_eq!(set.task_names(), ["checkout"]);
-        let task = set.task("checkout").unwrap();
+        let task = set.task("checkout").expect("run plugin task");
 
         let sink = VecSink::new();
         let browser = RecordingBrowser::new();
@@ -630,7 +634,7 @@ mod tests {
             },
             "key_hex": key_hex,
         }))
-        .unwrap();
+        .expect("run task should succeed");
         assert_eq!(store_out["action"], "store_profile");
         assert_eq!(store_out["encrypted"], true);
 
@@ -638,7 +642,7 @@ mod tests {
             "action": "load_profile",
             "key_hex": key_hex,
         }))
-        .unwrap();
+        .expect("run task should succeed");
         assert_eq!(load_out["id"], "drop-task");
         assert_eq!(load_out["country"], "US");
         assert_eq!(load_out["has_email"], true);
@@ -648,11 +652,12 @@ mod tests {
             "action": "verify_profile",
             "key_hex": key_hex,
         }))
-        .unwrap();
+        .expect("run task should succeed");
         assert_eq!(verify_out["valid"], true);
         assert_eq!(verify_out["issues"], json!([]));
 
-        let list_out = run_task(&json!({ "action": "list_profiles" })).unwrap();
+        let list_out =
+            run_task(&json!({ "action": "list_profiles" })).expect("run task should succeed");
         assert_eq!(list_out["profiles"], json!(["drop-task"]));
 
         let traversal = run_task(&json!({

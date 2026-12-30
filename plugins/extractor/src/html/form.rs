@@ -115,7 +115,8 @@ mod tests {
             subscribe: true,
         };
 
-        let data = FormData::from_serializable(&form).unwrap();
+        let data =
+            FormData::from_serializable(&form).expect("FormData::from_serializable should succeed");
         assert_eq!(data.get("email"), Some("test@example.com"));
         assert_eq!(data.get("age"), Some("28"));
         assert_eq!(data.get("subscribe"), Some("true"));
@@ -135,7 +136,8 @@ mod tests {
             "tags": ["a", "b"],
             "name": "bob"
         });
-        let mixed_data = FormData::from_serializable(&mixed).unwrap();
+        let mixed_data = FormData::from_serializable(&mixed)
+            .expect("FormData::from_serializable should succeed");
         assert_eq!(mixed_data.get("opt"), Some(""));
         assert_eq!(mixed_data.get("tags"), Some("[\"a\",\"b\"]"));
         assert_eq!(mixed_data.get("name"), Some("bob"));

@@ -162,10 +162,10 @@ fn a_navigation_goes_on_when_no_plugin_objects() {
     let log = log();
     let set = PluginSet::new()
         .with(Probe::named("a", &log))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("b", &log))
-        .unwrap();
-    let nav = navigate(&set, "https://a.test/").unwrap();
+        .expect("register plugin in PluginSet");
+    let nav = navigate(&set, "https://a.test/").expect("navigate page");
     assert_eq!(nav, go("https://a.test/"));
     assert_eq!(
         entries(&log),
@@ -185,12 +185,12 @@ fn the_first_cancel_wins_and_names_the_plugin_and_the_address() {
     };
     let set = PluginSet::new()
         .with(Probe::named("a", &log))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(cancel("b", "off limits"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(cancel("c", "later"))
-        .unwrap();
-    let error = navigate(&set, "https://x.test/").unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = navigate(&set, "https://x.test/").expect_err("navigate should fail");
     assert!(matches!(error, PluginError::NavigationCancelled { .. }));
     assert_eq!(
         error.to_string(),
@@ -204,10 +204,10 @@ fn a_redirect_is_applied_at_once_so_later_plugins_see_it() {
     let log = log();
     let set = PluginSet::new()
         .with(redirecting("a", "https://b.test/", &log))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("b", &log))
-        .unwrap();
-    let nav = navigate(&set, "https://a.test/").unwrap();
+        .expect("register plugin in PluginSet");
+    let nav = navigate(&set, "https://a.test/").expect("navigate page");
     assert_eq!(nav.url, "https://b.test/");
     assert_eq!(nav.origin, go("x").origin);
     assert_eq!(
@@ -230,8 +230,13 @@ fn a_redirect_may_only_go_to_http_https_about_blank_or_data() {
     ] {
         let set = PluginSet::new()
             .with(redirecting("a", allowed, &log()))
-            .unwrap();
-        assert_eq!(navigate(&set, "https://x.test/").unwrap().url, allowed);
+            .expect("register plugin in PluginSet");
+        assert_eq!(
+            navigate(&set, "https://x.test/")
+                .expect("navigate page")
+                .url,
+            allowed
+        );
     }
     for refused in [
         "file:///etc/passwd",
@@ -243,8 +248,8 @@ fn a_redirect_may_only_go_to_http_https_about_blank_or_data() {
     ] {
         let set = PluginSet::new()
             .with(redirecting("a", refused, &log()))
-            .unwrap();
-        let error = navigate(&set, "https://x.test/").unwrap_err();
+            .expect("register plugin in PluginSet");
+        let error = navigate(&set, "https://x.test/").expect_err("navigate should fail");
         assert!(
             matches!(&error, PluginError::Hook { plugin, hook, message }
                 if plugin == "a" && *hook == "before_navigate" && message.contains("refused")),
@@ -258,8 +263,12 @@ fn a_redirect_needs_the_page_navigate_capability() {
     let log = log();
     let mut plugin = redirecting("a", "https://b.test/", &log);
     plugin.caps.clear();
-    let set = PluginSet::new().with(plugin).unwrap();
-    let error = navigate(&set, "https://x.test/").unwrap_err().to_string();
+    let set = PluginSet::new()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    let error = navigate(&set, "https://x.test/")
+        .expect_err("navigate should fail")
+        .to_string();
     assert!(error.contains("page.navigate"), "{error}");
 }
 
@@ -272,7 +281,9 @@ fn redirect_chains_stop_at_five() {
         for i in 0..hops {
             let name: &'static str = Box::leak(format!("p{i}").into_boxed_str());
             let to = format!("https://hop{i}.test/");
-            set = set.with(redirecting(name, &to, &log())).unwrap();
+            set = set
+                .with(redirecting(name, &to, &log()))
+                .expect("register plugin in PluginSet");
         }
         let result = navigate(&set, "https://start.test/");
         if hops <= MAX_REDIRECTS {
@@ -281,9 +292,13 @@ fn redirect_chains_stop_at_five() {
             } else {
                 format!("https://hop{}.test/", hops - 1)
             };
-            assert_eq!(result.unwrap().url, expected, "hops = {hops}");
+            assert_eq!(
+                result.expect("expected Ok result").url,
+                expected,
+                "hops = {hops}"
+            );
         } else {
-            let error = result.unwrap_err().to_string();
+            let error = result.expect_err("result should fail").to_string();
             assert!(error.contains("at most 5 times"), "hops = {hops}: {error}");
         }
     }
@@ -298,8 +313,8 @@ fn a_failing_before_navigate_stops_the_navigation_and_names_the_hook() {
             fail: &["before_navigate"],
             ..Probe::named("a", &log)
         })
-        .unwrap();
-    let error = navigate(&set, "https://x.test/").unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = navigate(&set, "https://x.test/").expect_err("navigate should fail");
     assert!(
         matches!(&error, PluginError::Hook { plugin, hook, .. }
             if plugin == "a" && *hook == "before_navigate"),
@@ -315,9 +330,9 @@ fn after_navigate_reaches_every_plugin_and_collects_failures() {
             fail: &["after_navigate"],
             ..Probe::named("a", &log)
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("b", &log))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let outcome = NavOutcome::new("https://x.test/").status(200);
     let failures = block_on(set.after_navigate(&RecordingPage::new(), &outcome));
     assert_eq!(failures.len(), 1);
@@ -355,14 +370,14 @@ fn context_hooks_reach_only_plugins_that_hold_the_contexts_capability() {
     let log = log();
     let set = PluginSet::new()
         .with(Probe::named("plain", &log))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("ctx", &log).with(Capability::Contexts))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::builder().contexts().build();
     let mut settings = ContextSettings::new();
-    block_on(set.before_context(&mut settings)).unwrap();
-    let context = block_on(browser.new_context(settings)).unwrap();
-    block_on(set.on_context_created(&*context)).unwrap();
+    block_on(set.before_context(&mut settings)).expect("before_context hook should succeed");
+    let context = block_on(browser.new_context(settings)).expect("create browser context");
+    block_on(set.on_context_created(&*context)).expect("on_context_created hook should succeed");
     let id = context.id().clone();
     assert!(block_on(set.on_context_closed(&id)).is_empty());
     assert_eq!(
@@ -377,9 +392,11 @@ fn context_hooks_reach_only_plugins_that_hold_the_contexts_capability() {
 
 #[test]
 fn a_plugin_may_set_the_context_proxy_with_launch_proxy() {
-    let set = PluginSet::new().with(tor_like(&log())).unwrap();
+    let set = PluginSet::new()
+        .with(tor_like(&log()))
+        .expect("register plugin in PluginSet");
     let mut settings = ContextSettings::new();
-    block_on(set.before_context(&mut settings)).unwrap();
+    block_on(set.before_context(&mut settings)).expect("before_context hook should succeed");
     assert_eq!(settings.proxy.as_deref(), Some("socks5://127.0.0.1:9"));
 }
 
@@ -387,8 +404,11 @@ fn a_plugin_may_set_the_context_proxy_with_launch_proxy() {
 fn a_context_proxy_change_without_launch_proxy_is_refused() {
     let mut plugin = tor_like(&log());
     plugin.caps = vec![Capability::Contexts];
-    let set = PluginSet::new().with(plugin).unwrap();
-    let error = block_on(set.before_context(&mut ContextSettings::new())).unwrap_err();
+    let set = PluginSet::new()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_context(&mut ContextSettings::new()))
+        .expect_err("before context should fail");
     assert!(
         matches!(&error, PluginError::Capability { capability, .. } if capability == "launch.proxy"),
         "{error:?}"
@@ -406,10 +426,11 @@ fn a_sealed_context_proxy_cannot_be_changed_by_a_later_plugin() {
     };
     let set = PluginSet::new()
         .with(tor_like(&log))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(other)
-        .unwrap();
-    let error = block_on(set.before_context(&mut ContextSettings::new())).unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_context(&mut ContextSettings::new()))
+        .expect_err("before context should fail");
     assert!(
         matches!(&error, PluginError::Sealed { field, a, b }
             if *field == "context.proxy" && a == "tor" && b == "other"),
@@ -436,10 +457,10 @@ fn the_context_bypass_list_only_grows() {
     block_on(
         PluginSet::new()
             .with(grow)
-            .unwrap()
+            .expect("register plugin in PluginSet")
             .before_context(&mut settings),
     )
-    .unwrap();
+    .expect("before_context hook should succeed");
     assert_eq!(settings.bypass, ["localhost"]);
     let set = PluginSet::new()
         .with(Probe {
@@ -448,10 +469,11 @@ fn the_context_bypass_list_only_grows() {
                 .with(Capability::Contexts)
                 .with(Capability::LaunchProxy)
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(shrink)
-        .unwrap();
-    let error = block_on(set.before_context(&mut ContextSettings::new())).unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_context(&mut ContextSettings::new()))
+        .expect_err("before context should fail");
     assert!(error.to_string().contains("only grow"), "{error}");
 }
 
@@ -467,16 +489,19 @@ fn a_failing_context_hook_stops_the_context_and_closing_collects_failures() {
             "a",
             &["before_context", "on_context_created", "on_context_closed"],
         ))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(failing("b", &[]))
-        .unwrap();
-    let error = block_on(set.before_context(&mut ContextSettings::new())).unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_context(&mut ContextSettings::new()))
+        .expect_err("before context should fail");
     assert!(error.to_string().contains("before_context"), "{error}");
     let browser = RecordingBrowser::builder().contexts().build();
-    let context = block_on(browser.new_context(ContextSettings::new())).unwrap();
-    let error = block_on(set.on_context_created(&*context)).unwrap_err();
+    let context =
+        block_on(browser.new_context(ContextSettings::new())).expect("create browser context");
+    let error =
+        block_on(set.on_context_created(&*context)).expect_err("on context created should fail");
     assert!(error.to_string().contains("on_context_created"), "{error}");
-    log.lock().unwrap().clear();
+    log.lock().expect("acquire mutex lock").clear();
     let failures = block_on(set.on_context_closed(&ContextId::new("c1")));
     assert_eq!(failures.len(), 1);
     assert_eq!(entries(&log), ["a:closed c1", "b:closed c1"]);
@@ -492,11 +517,11 @@ fn failing_verdicts_are_joined_in_run_order_and_errors_do_not_change_them() {
     };
     let set = PluginSet::new()
         .with(hooked("a", Some("two broken links"), &[]))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(hooked("b", None, &["on_test_end"]))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(hooked("c", Some("1 console error"), &[]))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let test = TestInfo::new("checkout::pays").file("tests/checkout.rs");
     let page = RecordingPage::new();
     let (verdict, failures) = block_on(set.on_test_end(&test, &TestOutcome::Passed, Some(&page)));
@@ -521,7 +546,7 @@ fn a_test_nobody_objects_to_is_kept() {
     let log = log();
     let set = PluginSet::new()
         .with(Probe::named("a", &log).with(Capability::TestHooks))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let (verdict, failures) = block_on(set.on_test_end(
         &TestInfo::new("t"),
         &TestOutcome::Failed("boom".into()),
@@ -539,9 +564,9 @@ fn test_hooks_reach_only_plugins_that_hold_test_hooks() {
             verdict: Some("never"),
             ..Probe::named("plain", &log)
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("hooked", &log).with(Capability::TestHooks))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let test = TestInfo::new("t");
     assert!(block_on(set.on_test_start(&test)).is_empty());
     let (verdict, _) = block_on(set.on_test_end(&test, &TestOutcome::Skipped, None));
@@ -561,9 +586,9 @@ fn a_failing_test_start_is_collected_and_the_others_still_run() {
     };
     let set = PluginSet::new()
         .with(hooked("a", &["on_test_start"]))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(hooked("b", &[]))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(block_on(set.on_test_start(&TestInfo::new("t"))).len(), 1);
     assert_eq!(entries(&log), ["a:start t", "b:start t"]);
 }
@@ -577,14 +602,14 @@ fn a_protocol_event_goes_only_to_plugins_that_asked_for_its_name() {
     };
     let set = PluginSet::new()
         .with(listening("logs", &["Log.entryAdded"]))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(listening(
             "errors",
             &["Runtime.exceptionThrown", "Log.entryAdded"],
         ))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(listening("deaf", &[]))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
         set.protocol_events(),
         ["Log.entryAdded", "Runtime.exceptionThrown"]
@@ -618,12 +643,12 @@ fn target_and_browser_events_need_the_matching_cdp_capability() {
     let target = Capability::Cdp("Target".into());
     let set = PluginSet::new()
         .with(listening("blind", None))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with_trusted(
             listening("allowed", Some(target.clone())),
             std::slice::from_ref(&target),
         )
-        .unwrap();
+        .expect("with trusted should succeed");
     assert_eq!(set.protocol_events(), ["Target.targetCreated"]);
     block_on(set.on_protocol_event(
         &RecordingBrowser::new(),
@@ -640,9 +665,9 @@ fn before_close_reaches_every_plugin_and_collects_failures() {
             fail: &["before_close"],
             ..Probe::named("a", &log)
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("b", &log))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let failures = block_on(set.before_close(&RecordingBrowser::new()));
     assert_eq!(failures.len(), 1);
     assert_eq!(entries(&log), ["a:before_close", "b:before_close"]);
@@ -662,11 +687,12 @@ fn webdriver_refuses_contexts_and_tasks_but_supports_test_hooks() {
     for capability in [Capability::Contexts, Capability::Task] {
         let set = PluginSet::new()
             .with(Probe::named("needy", &log()).with(capability.clone()))
-            .unwrap();
-        set.check_with(&launch(), &HostInfo::cdp()).unwrap();
+            .expect("register plugin in PluginSet");
+        set.check_with(&launch(), &HostInfo::cdp())
+            .expect("plugin compatibility check should succeed");
         let error = set
             .check_with(&launch(), &HostInfo::webdriver(BrowserFamily::Chromium))
-            .unwrap_err();
+            .expect_err("check with should fail");
         assert!(
             matches!(&error, PluginError::Unsupported { capability: c, .. } if *c == capability.to_string()),
             "{capability}: {error:?}"
@@ -675,7 +701,7 @@ fn webdriver_refuses_contexts_and_tasks_but_supports_test_hooks() {
 
     let hooks_set = PluginSet::new()
         .with(Probe::named("hooks", &log()).with(Capability::TestHooks))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     for family in [BrowserFamily::Chromium, BrowserFamily::Firefox] {
         let wd_launch = LaunchContext {
             engine: Engine::WebDriver,
@@ -685,7 +711,7 @@ fn webdriver_refuses_contexts_and_tasks_but_supports_test_hooks() {
         };
         hooks_set
             .check_with(&wd_launch, &HostInfo::webdriver(family))
-            .unwrap();
+            .expect("plugin compatibility check should succeed");
     }
 }
 
@@ -695,7 +721,7 @@ fn a_set_made_from_grants_runs_hooks_only_for_what_was_granted() {
     let plugin = Probe::named("a", &log).with(Capability::TestHooks);
     let set = PluginSet::new()
         .with_grants(plugin, CapabilitySet::new())
-        .unwrap();
+        .expect("register plugin with grants");
     assert!(block_on(set.on_test_start(&TestInfo::new("t"))).is_empty());
     assert!(entries(&log).is_empty(), "expected no logged hook entries");
 }
@@ -709,7 +735,7 @@ fn a_set_knows_its_timer_only_when_given_one() {
     let timer = Arc::new(seleniumbase_rs_plugin_testing::ManualTimer::new());
     let timer_clone = Arc::clone(&timer);
     let set = set.into_builder().timer(timer_clone).build();
-    let clock = set.clock().unwrap();
+    let clock = set.clock().expect("clock should succeed");
     timer.advance(Duration::from_secs(2));
     assert_eq!(clock.now_ms(), Timer::now_ms(timer.as_ref()));
     assert!(set.for_launch().clock().is_some());
@@ -753,13 +779,16 @@ impl BrowserHandle for Bare {
 #[test]
 fn a_handle_that_offers_nothing_new_says_so_and_url_falls_back_to_evaluate() {
     let page: &dyn PageHandle = &Bare;
-    assert_eq!(block_on(page.url()).unwrap(), "https://bare.test/");
+    assert_eq!(
+        block_on(page.url()).expect("read page URL"),
+        "https://bare.test/"
+    );
     assert_eq!(page.id().as_str(), "unknown");
     assert!(page.context().is_none());
     for error in [
-        block_on(page.navigate("https://x.test/")).unwrap_err(),
-        block_on(page.block_urls(&["*.png".to_owned()])).unwrap_err(),
-        block_on(page.close()).unwrap_err(),
+        block_on(page.navigate("https://x.test/")).expect_err("navigate should fail"),
+        block_on(page.block_urls(&["*.png".to_owned()])).expect_err("block urls should fail"),
+        block_on(page.close()).expect_err("close should fail"),
     ] {
         assert!(matches!(error, PluginError::NotSupported(_)), "{error:?}");
     }
@@ -767,11 +796,11 @@ fn a_handle_that_offers_nothing_new_says_so_and_url_falls_back_to_evaluate() {
     assert!(browser.extensions().is_empty(), "expected no extensions");
     assert_eq!(browser.id().as_str(), "unknown");
     assert!(matches!(
-        block_on(browser.new_context(ContextSettings::new())).err().unwrap(),
+        block_on(browser.new_context(ContextSettings::new())).err().expect("expected Err result"),
         PluginError::NotSupported(what) if what == "new_context"
     ));
     assert!(matches!(
-        block_on(browser.new_page(None)).err().unwrap(),
+        block_on(browser.new_page(None)).err().expect("expected Err result"),
         PluginError::NotSupported(what) if what == "new_page"
     ));
 }

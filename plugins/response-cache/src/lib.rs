@@ -286,7 +286,7 @@ mod tests {
         ]);
         assert_eq!(deduped.len(), 2);
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let plugin = ResponseCache::new(ResponseCacheConfig {
             cache_dir: dir.path().to_path_buf(),
             ttl_secs: 60,
@@ -295,7 +295,9 @@ mod tests {
             ..ResponseCacheConfig::default()
         });
         let caps = CapabilitySet::from_iter([Capability::NetObserve, Capability::NetBodies]);
-        let set = PluginSet::new().with_grants(plugin.clone(), caps).unwrap();
+        let set = PluginSet::new()
+            .with_grants(plugin.clone(), caps)
+            .expect("register plugin with grants");
 
         let req = RequestView::new(
             "https://example.com/items?z=9&a=1",
@@ -309,26 +311,26 @@ mod tests {
         let hit = plugin
             .store()
             .get_bucketed("https://EXAMPLE.COM/items?a=1&z=9", "fp-mac", "de-1")
-            .unwrap()
-            .unwrap();
+            .expect("get bucketed should succeed")
+            .expect("cached entry should be present");
         assert_eq!(hit.body, r#"{"ok":true}"#);
         assert!(
             plugin
                 .store()
                 .get_bucketed("https://example.com/items?a=1&z=9", "fp-win", "de-1")
-                .unwrap()
+                .expect("get bucketed should succeed")
                 .is_none()
         );
 
         let cached = plugin
             .lookup("https://EXAMPLE.COM/items?a=1&z=9")
-            .unwrap()
-            .unwrap();
+            .expect("lookup entry")
+            .expect("cached entry should be present");
         assert_eq!(cached.body, r#"{"ok":true}"#);
         assert!(
             plugin
                 .lookup("https://example.com/missing")
-                .unwrap()
+                .expect("lookup entry")
                 .is_none()
         );
         assert_eq!(
@@ -343,14 +345,16 @@ mod tests {
 
     #[test]
     fn block_on_cache_hit_short_circuits_cached_requests_in_strict_set() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let plugin = ResponseCache::new(ResponseCacheConfig {
             cache_dir: dir.path().to_path_buf(),
             ttl_secs: 60,
             block_on_cache_hit: true,
             ..ResponseCacheConfig::default()
         });
-        let set = PluginSet::strict().with(plugin.clone()).unwrap();
+        let set = PluginSet::strict()
+            .with(plugin.clone())
+            .expect("register plugin in PluginSet");
 
         let miss_req =
             RequestView::new("https://example.com/data.json", "GET", ResourceKind::Fetch);
@@ -384,7 +388,7 @@ mod tests {
                     Capability::NetIntercept,
                 ]),
             )
-            .unwrap();
+            .expect("register plugin with grants");
         let denied = drive_request(&without_fulfill, miss_req);
         assert!(
             matches!(&denied, RequestDecision::Block(msg) if msg.contains("net.fulfill")),

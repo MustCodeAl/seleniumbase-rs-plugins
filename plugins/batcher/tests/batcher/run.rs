@@ -27,7 +27,7 @@ fn ten_jobs_at_concurrency_two_write_ten_records_and_never_hold_more_than_two_ta
     let worker = Worker::new("worker", Mode::Echo);
     let set = set_with(&json!({ "runner": "worker" }), &[&worker]);
     let rig = Rig::new();
-    let summary = rig.run(&set, &jobs(10, 3)).unwrap();
+    let summary = rig.run(&set, &jobs(10, 3)).expect("run operation");
     assert_eq!(
         (
             summary["total"].as_u64(),
@@ -73,7 +73,7 @@ fn the_number_of_tabs_at_work_follows_concurrency_and_the_number_of_jobs() {
             &[&worker],
         );
         let rig = Rig::new();
-        rig.run(&set, &jobs(count, 4)).unwrap();
+        rig.run(&set, &jobs(count, 4)).expect("run operation");
         assert_eq!(
             rig.browser.max_live_pages(),
             expected,
@@ -95,14 +95,17 @@ fn a_chunk_is_a_context_of_its_own_and_chunks_run_one_after_the_other() {
         &[&worker],
     );
     let rig = Rig::new();
-    let summary = rig.run(&set, &jobs(7, 2)).unwrap();
+    let summary = rig.run(&set, &jobs(7, 2)).expect("run operation");
     assert_eq!(summary["chunks"], 3);
     assert_eq!(rig.browser.contexts_made(), 3);
     assert_eq!(rig.browser.max_live_contexts(), 1);
     assert_eq!(rig.browser.live_contexts(), 0);
 
     let lines = rig.sink.lines();
-    let chunks: Vec<u64> = lines.iter().map(|l| l["chunk"].as_u64().unwrap()).collect();
+    let chunks: Vec<u64> = lines
+        .iter()
+        .map(|l| l["chunk"].as_u64().expect("JSON value should be u64"))
+        .collect();
     assert_eq!(chunks, [0, 0, 0, 1, 1, 1, 2]);
     assert_eq!(indexes(&lines), [0, 1, 2, 3, 4, 5, 6]);
 
@@ -140,7 +143,7 @@ fn records_come_in_the_order_the_jobs_finish_unless_ordered_asks_for_the_input_o
             &[&worker],
         );
         let rig = Rig::new();
-        rig.run(&set, &input).unwrap();
+        rig.run(&set, &input).expect("run operation");
         assert_eq!(indexes(&rig.sink.lines()), expected, "ordered = {ordered}");
     }
 }
@@ -155,7 +158,7 @@ fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
             &[&worker],
         );
         let rig = Rig::new();
-        let summary = rig.run(&set, &input).unwrap();
+        let summary = rig.run(&set, &input).expect("run operation");
         let line = &rig.sink.lines()[0];
         assert_eq!(line["outcome"]["attempts"], attempts, "retries {retries}");
         assert_eq!(worker.total(), attempts);
@@ -169,7 +172,7 @@ fn a_failing_job_is_tried_again_up_to_retries_and_the_record_says_how_often() {
             assert!(
                 line["outcome"]["error"]
                     .as_str()
-                    .unwrap()
+                    .expect("JSON value should be a string")
                     .contains(&format!("ERR_CONNECTION_RESET (try {attempts})")),
                 "{line}"
             );
@@ -194,14 +197,19 @@ fn a_job_a_plugin_denied_is_never_tried_again() {
             &[&worker, &denying],
         );
         let rig = Rig::new();
-        let summary = rig.run(&set, &jobs(2, 0)).unwrap();
+        let summary = rig.run(&set, &jobs(2, 0)).expect("run operation");
         assert_eq!(denying.total(), 2, "{text}: one try for each job");
         let lines = rig.sink.lines();
         for line in &lines {
             assert_eq!(line["outcome"]["status"], "failed");
             assert_eq!(line["outcome"]["attempts"], 1);
             assert_eq!(line["outcome"]["denied"], true);
-            assert!(line["outcome"]["error"].as_str().unwrap().contains(text));
+            assert!(
+                line["outcome"]["error"]
+                    .as_str()
+                    .expect("JSON value should be a string")
+                    .contains(text)
+            );
         }
         assert_eq!(summary["failed"], 2);
         assert_eq!(summary["retried"], 0);
@@ -212,12 +220,12 @@ fn a_job_a_plugin_denied_is_never_tried_again() {
 fn a_bad_job_is_a_failed_line_and_is_not_tried_again() {
     let set = PluginSet::strict()
         .with(batcher(&json!({ "retries": 3, "backoff_ms": 0 })))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let rig = Rig::new();
     let input = json!({ "jobs": [
         { "url": "ftp://a.test/" }, { "link": "https://a.test/" }, { "url": "https://a.test/ok" },
     ]});
-    let summary = rig.run(&set, &input).unwrap();
+    let summary = rig.run(&set, &input).expect("run operation");
     assert_eq!(summary["failed"], 2);
     assert_eq!(summary["ok"], 1);
     assert_eq!(summary["retried"], 0);
@@ -226,13 +234,13 @@ fn a_bad_job_is_a_failed_line_and_is_not_tried_again() {
     assert!(
         lines[0]["outcome"]["error"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("not an http or https")
     );
     assert!(
         lines[1]["outcome"]["error"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("bad job")
     );
     assert_eq!(lines[2]["outcome"]["status"], "ok");
@@ -245,7 +253,7 @@ fn a_missing_capability_ends_the_run_and_still_closes_the_context_and_its_tabs()
     let worker = Worker::new("worker", Mode::Capability);
     let set = set_with(&json!({ "runner": "worker", "retries": 3 }), &[&worker]);
     let rig = Rig::new();
-    let error = rig.run(&set, &jobs(6, 1)).unwrap_err();
+    let error = rig.run(&set, &jobs(6, 1)).expect_err("run should fail");
     assert!(
         matches!(&error, PluginError::Capability { capability, .. } if capability == "page.navigate"),
         "{error:?}"
@@ -269,7 +277,7 @@ fn the_pause_before_a_retry_doubles_by_the_clock() {
     let rig = Rig::new();
     let input = jobs(1, 0);
     let cx = TaskContext::new(&rig.browser, &input, &rig.sink, &set, &rig.clock, &NoPrompt);
-    let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(set.task("batcher").expect("run plugin task").run(&cx));
 
     assert!(poll_once(&mut run).is_pending());
     assert_eq!(worker.total(), 1, "first try, then a pause of 100 ms");
@@ -287,7 +295,7 @@ fn the_pause_before_a_retry_doubles_by_the_clock() {
     assert_eq!(worker.total(), 3, "third try, then 400 ms");
     rig.timer.advance(Duration::from_millis(400));
     let summary = match poll_once(&mut run) {
-        std::task::Poll::Ready(summary) => summary.unwrap(),
+        std::task::Poll::Ready(summary) => summary.expect("build summary"),
         std::task::Poll::Pending => panic!("the fourth try is the last"),
     };
     assert_eq!(worker.total(), 4);
@@ -306,7 +314,7 @@ fn a_job_that_never_answers_is_cut_off_at_the_time_limit_and_its_tab_is_closed()
         let rig = Rig::new();
         let input = jobs(1, 0);
         let cx = TaskContext::new(&rig.browser, &input, &rig.sink, &set, &rig.clock, &NoPrompt);
-        let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
+        let mut run = std::pin::pin!(set.task("batcher").expect("run plugin task").run(&cx));
 
         assert!(poll_once(&mut run).is_pending());
         assert_eq!(rig.browser.live_pages(), 1);
@@ -316,7 +324,7 @@ fn a_job_that_never_answers_is_cut_off_at_the_time_limit_and_its_tab_is_closed()
         for _ in 0..attempts {
             rig.timer.advance(Duration::from_secs(5));
             if let std::task::Poll::Ready(summary) = poll_once(&mut run) {
-                finished = Some(summary.unwrap());
+                finished = Some(summary.expect("build summary"));
             }
         }
         let summary = finished.expect("the run ended");
@@ -357,7 +365,7 @@ fn a_run_with_more_jobs_than_max_jobs_or_a_bad_input_opens_no_context() {
             "expected no sink lines for invalid task input"
         );
     }
-    Rig::new().run(&set, &jobs(3, 0)).unwrap();
+    Rig::new().run(&set, &jobs(3, 0)).expect("run operation");
 }
 
 #[test]
@@ -370,7 +378,7 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
             .build()
             .failing("new_context"),
     );
-    let error = rig.run(&set, &jobs(3, 0)).unwrap_err();
+    let error = rig.run(&set, &jobs(3, 0)).expect_err("run should fail");
     assert!(error.to_string().contains("new_context failed"), "{error}");
     assert_eq!(worker.total(), 0);
     assert!(
@@ -379,7 +387,7 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
     );
     // A browser that offers no contexts at all says so.
     let plain = Rig::with_browser(RecordingBrowser::new());
-    let error = plain.run(&set, &jobs(1, 0)).unwrap_err();
+    let error = plain.run(&set, &jobs(1, 0)).expect_err("run should fail");
     assert!(matches!(error, PluginError::NotSupported(_)), "{error:?}");
 }
 
@@ -387,11 +395,11 @@ fn a_browser_that_cannot_make_a_context_fails_the_run_before_any_job() {
 fn the_open_runner_opens_each_address_and_records_its_title_and_url() {
     let set = PluginSet::strict()
         .with(batcher(&json!({ "ordered": true })))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let rig = Rig::new();
     let input =
         json!({ "jobs": [{ "url": "https://a.test/1" }, { "url": "https://b.test/2?q=1" }] });
-    let summary = rig.run(&set, &input).unwrap();
+    let summary = rig.run(&set, &input).expect("run operation");
     assert_eq!(summary["ok"], 2);
     let lines = rig.sink.lines();
     assert_eq!(
@@ -426,15 +434,15 @@ fn a_runner_by_name_is_found_in_the_set_or_the_run_does_not_start() {
     let rig = Rig::new();
     let alone = PluginSet::strict()
         .with(batcher(&json!({ "runner": "ghost" })))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let message = config_error(rig.run(&alone, &jobs(1, 0)));
     assert!(message.contains("runner `ghost`"), "{message}");
 
     let set = PluginSet::strict()
         .with(batcher(&json!({ "runner": "plain" })))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Plain)
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let message = config_error(rig.run(&set, &jobs(1, 0)));
     assert!(
         message.contains("runner `plain`") && message.contains("offers no job runner"),
@@ -448,7 +456,7 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
     let worker = Worker::new("worker", Mode::Evaluate);
     let set = set_with(&json!({ "runner": "worker" }), &[&worker]);
     let rig = Rig::new();
-    rig.run(&set, &jobs(1, 0)).unwrap();
+    rig.run(&set, &jobs(1, 0)).expect("run operation");
     assert_eq!(
         rig.sink.lines()[0]["outcome"]["result"],
         json!({ "value": null })
@@ -459,11 +467,11 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
     let worker_plugin: std::sync::Arc<dyn Plugin> = worker;
     let set = PluginSet::strict()
         .with(batcher(&json!({ "runner": "worker" })))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with_grants_shared(worker_plugin, grants)
-        .unwrap();
+        .expect("with grants shared should succeed");
     let rig = Rig::new();
-    let error = rig.run(&set, &jobs(1, 0)).unwrap_err();
+    let error = rig.run(&set, &jobs(1, 0)).expect_err("run should fail");
     assert!(
         matches!(&error, PluginError::Capability { plugin, capability, .. }
             if plugin == "worker" && capability == "page.evaluate"),
@@ -475,20 +483,20 @@ fn the_runner_of_another_plugin_gets_the_tab_with_that_plugins_capabilities_only
 
 #[test]
 fn the_fetcher_is_reached_by_name_and_its_tab_visits_the_site_first() {
-    let fetcher = Fetcher::configure(&Value::Null).unwrap();
+    let fetcher = Fetcher::configure(&Value::Null).expect("configure plugin");
     let set = PluginSet::strict()
         .with(batcher(&json!({ "runner": "fetcher", "retries": 0 })))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(fetcher)
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(set.job_runner("fetcher").is_ok());
     let rig = Rig::new();
     let input = json!({ "jobs": [{ "url": "https://a.test/api/1" }] });
-    let summary = rig.run(&set, &input).unwrap();
+    let summary = rig.run(&set, &input).expect("run operation");
     assert_eq!(summary["failed"], 1);
     let error = rig.sink.lines()[0]["outcome"]["error"]
         .as_str()
-        .unwrap()
+        .expect("JSON value should be a string")
         .to_owned();
     assert!(
         error.contains("fetcher: unexpected reply from the page"),
@@ -518,7 +526,7 @@ fn warm_up_visits_the_site_of_a_job_when_asked_and_not_otherwise() {
             &set,
             &json!({ "jobs": [{ "n": 0, "url": "https://A.test/page?x=1" }] }),
         )
-        .unwrap();
+        .expect("run operation");
         let navigations: Vec<String> = rig.browser.contexts()[0].pages()[0]
             .calls()
             .into_iter()
@@ -537,7 +545,7 @@ fn warm_up_visits_the_site_of_a_job_when_asked_and_not_otherwise() {
             &set,
             &json!({ "jobs": [{ "n": 0, "url": "file:///etc/hosts" }, { "n": 1 }] }),
         )
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (summary["failed"].as_u64(), summary["ok"].as_u64()),
         (Some(1), Some(1))
@@ -553,7 +561,7 @@ fn the_task_is_found_by_name_and_does_nothing_until_it_is_polled() {
     let rig = Rig::new();
     let input = jobs(2, 0);
     let cx = TaskContext::new(&rig.browser, &input, &rig.sink, &set, &rig.clock, &NoPrompt);
-    drop(set.task("batcher").unwrap().run(&cx));
+    drop(set.task("batcher").expect("run plugin task").run(&cx));
     assert_eq!(rig.browser.contexts_made(), 0);
     assert_eq!(worker.total(), 0);
 }
@@ -598,12 +606,12 @@ fn run_at_epoch_and_cron_jitter_and_rate_limit_work_and_emit_metrics() {
         &rig.clock,
         &NoPrompt,
     );
-    let mut run = std::pin::pin!(set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(set.task("batcher").expect("run plugin task").run(&cx));
     let mut summary = None;
     for _ in 0..20 {
         match poll_once(&mut run) {
             std::task::Poll::Ready(res) => {
-                summary = Some(res.unwrap());
+                summary = Some(res.expect("expected Ok response"));
                 break;
             }
             std::task::Poll::Pending => {
@@ -678,12 +686,12 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
         "concurrency": 1,
         "warm_up": false
     }))
-    .unwrap();
+    .expect("configure plugin");
     let plugin_set = PluginSet::strict()
         .with(runner)
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(batch)
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let input = json!({
         "jobs": [
             { "url": "https://shop.example/a" }
@@ -697,7 +705,12 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
         &rig.clock,
         &NoPrompt,
     );
-    let mut run = std::pin::pin!(plugin_set.task("batcher").unwrap().run(&cx));
+    let mut run = std::pin::pin!(
+        plugin_set
+            .task("batcher")
+            .expect("run plugin task")
+            .run(&cx)
+    );
     assert!(
         poll_once(&mut run).is_pending(),
         "expected 2s Retry-After cooldown"
@@ -706,7 +719,7 @@ fn qps_per_host_and_429_retry_after_pace_per_host() {
     let Poll::Ready(res) = poll_once(&mut run) else {
         panic!("expected batcher run to finish after Retry-After");
     };
-    let summary = res.unwrap();
+    let summary = res.expect("expected Ok response");
     assert_eq!(summary["ok"], 1);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }

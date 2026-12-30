@@ -40,7 +40,7 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     let rig = Rig::new();
     let first = rig
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (first["ok"].as_u64(), first["failed"].as_u64()),
         (Some(3), Some(3))
@@ -53,7 +53,7 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     let rig = Rig::new();
     let second = rig
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (
             second["total"].as_u64(),
@@ -83,7 +83,7 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     let rig = Rig::new();
     let third = rig
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (third["ok"].as_u64(), third["skipped"].as_u64()),
         (Some(3), Some(3))
@@ -96,7 +96,7 @@ fn a_second_run_skips_the_jobs_the_first_one_finished() {
     let rig = Rig::new();
     let fourth = rig
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (
             fourth["total"].as_u64(),
@@ -120,12 +120,12 @@ fn another_runner_starts_over_because_the_name_of_a_job_includes_its_runner() {
     let alpha = Worker::new("alpha", Mode::Echo);
     let first = Rig::new()
         .run(&set_with(&options(&path, "alpha"), &[&alpha]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(first["ok"], 4);
     let beta = Worker::new("beta", Mode::Echo);
     let second = Rig::new()
         .run(&set_with(&options(&path, "beta"), &[&beta]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (second["ok"].as_u64(), second["skipped"].as_u64()),
         (Some(4), Some(0))
@@ -141,15 +141,17 @@ fn the_file_holds_hashes_and_places_but_no_text_of_a_job() {
     let input = json!({ "jobs": [{ "n": 0, "url": "https://a.test/?token=secret-token-123" }] });
     Rig::new()
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
+        .expect("run operation");
+    let text = std::fs::read_to_string(&path).expect("read file to string");
     assert!(
         !text.contains("secret") && !text.contains("a.test"),
         "{text}"
     );
-    let entry: Value = serde_json::from_str(text.trim()).unwrap();
+    let entry: Value = serde_json::from_str(text.trim()).expect("parse JSON string");
     assert_eq!(entry["index"], 0);
-    let key = entry["key"].as_str().unwrap();
+    let key = entry["key"]
+        .as_str()
+        .expect("JSON value should be a string");
     assert!(
         key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()),
         "{key}"
@@ -163,14 +165,14 @@ fn a_last_line_cut_off_by_a_crash_does_not_stop_the_next_run() {
     let worker = Worker::new("worker", Mode::Echo);
     Rig::new()
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
-    let mut text = std::fs::read_to_string(&path).unwrap();
+        .expect("run operation");
+    let mut text = std::fs::read_to_string(&path).expect("read file to string");
     text.push_str("{\"key\":\"ab");
-    std::fs::write(&path, text).unwrap();
+    std::fs::write(&path, text).expect("write test file");
     let worker = Worker::new("worker", Mode::Echo);
     let summary = Rig::new()
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(summary["skipped"], 3);
     assert_eq!(worker.total(), 0);
 }
@@ -178,7 +180,7 @@ fn a_last_line_cut_off_by_a_crash_does_not_stop_the_next_run() {
 #[test]
 fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
     let (_dir, path) = scratch("foreign");
-    std::fs::write(&path, "this is not a resume file\nnor is this\n").unwrap();
+    std::fs::write(&path, "this is not a resume file\nnor is this\n").expect("write test file");
     let worker = Worker::new("worker", Mode::Echo);
     let rig = Rig::new();
     let error = rig
@@ -186,7 +188,7 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
             &set_with(&options(&path, "worker"), &[&worker]),
             &jobs(2, 0),
         )
-        .unwrap_err();
+        .expect_err("run should fail");
     assert!(
         error.is_config()
             && error
@@ -208,7 +210,7 @@ fn a_file_that_is_not_ours_stops_the_run_before_any_context_is_made() {
             &set_with(&options(folder.path(), "worker"), &[&worker]),
             &jobs(2, 0),
         )
-        .unwrap_err();
+        .expect_err("run should fail");
     assert!(error.is_config(), "{error:?}");
 }
 
@@ -232,7 +234,7 @@ fn a_job_is_written_down_only_after_its_record_was_written() {
             &input,
             &FullDisk,
         )
-        .unwrap_err();
+        .expect_err("run with should fail");
     assert_eq!(error.to_string(), "disk full");
     assert_eq!(entries(&path), 0, "no record, so no entry");
     assert_eq!(rig.browser.live_contexts(), 0);
@@ -241,7 +243,7 @@ fn a_job_is_written_down_only_after_its_record_was_written() {
     let worker = Worker::new("worker", Mode::Echo);
     let summary = Rig::new()
         .run(&set_with(&options(&path, "worker"), &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(
         (summary["ok"].as_u64(), summary["skipped"].as_u64()),
         (Some(3), Some(0))
@@ -257,11 +259,13 @@ fn chunks_are_counted_over_the_jobs_that_run_not_the_jobs_skipped() {
     let worker = Worker::new("worker", Mode::FailOdd);
     let first = Rig::new()
         .run(&set_with(&config, &[&worker]), &input)
-        .unwrap();
+        .expect("run operation");
     assert_eq!(first["chunks"], 3);
     let worker = Worker::new("worker", Mode::FailOdd);
     let rig = Rig::new();
-    let second = rig.run(&set_with(&config, &[&worker]), &input).unwrap();
+    let second = rig
+        .run(&set_with(&config, &[&worker]), &input)
+        .expect("run operation");
     assert_eq!(second["chunks"], 2);
     assert_eq!(rig.browser.contexts_made(), 2);
 }

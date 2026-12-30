@@ -107,8 +107,8 @@ fn async_ptk_agent_export_plan_and_target_url_task_run() {
         }),
     );
 
-    let plugin = OwaspPlugin::new(OwaspConfig::default()).unwrap();
-    let report = block_on(plugin.audit_page(&page)).unwrap();
+    let plugin = OwaspPlugin::new(OwaspConfig::default()).expect("construct instance");
+    let report = block_on(plugin.audit_page(&page)).expect("audit page should succeed");
     assert!(
         page.calls()
             .iter()
@@ -132,14 +132,17 @@ fn async_ptk_agent_export_plan_and_target_url_task_run() {
         Some("retrieval-plan")
     );
 
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::builder().contexts().build();
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({ "target_url": "https://portal.example.com/login" });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let out = block_on(set.task(NAME).unwrap().run(&cx)).unwrap();
-    let task_report: OwaspAuditReport = serde_json::from_value(out).unwrap();
+    let out = block_on(set.task(NAME).expect("run plugin task").run(&cx)).expect("run operation");
+    let task_report: OwaspAuditReport =
+        serde_json::from_value(out).expect("deserialize JSON value");
     assert_eq!(
         task_report.target_url.as_deref(),
         Some("https://portal.example.com/login")

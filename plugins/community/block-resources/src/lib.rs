@@ -245,17 +245,19 @@ mod tests {
     fn it_configures_from_options_and_presets() {
         use seleniumbase_rs_plugin::{BrowserFamily, Engine, LaunchContext};
 
-        let media = BlockResources::configure(&json!({"preset": "media"})).unwrap();
+        let media =
+            BlockResources::configure(&json!({"preset": "media"})).expect("configure plugin");
         assert_eq!(media, BlockResources::media());
 
-        let all = BlockResources::configure(&json!({"preset": "all"})).unwrap();
+        let all = BlockResources::configure(&json!({"preset": "all"})).expect("configure plugin");
         assert_eq!(all, BlockResources::all());
 
-        let custom = BlockResources::configure(&json!({"patterns": ["*://a/*"]})).unwrap();
+        let custom =
+            BlockResources::configure(&json!({"patterns": ["*://a/*"]})).expect("configure plugin");
         assert_eq!(custom, BlockResources::patterns(["*://a/*"]));
 
-        let stripped =
-            BlockResources::configure(&json!({"strip": ["image", "font", "css"]})).unwrap();
+        let stripped = BlockResources::configure(&json!({"strip": ["image", "font", "css"]}))
+            .expect("configure plugin");
         assert_eq!(
             stripped.blocked_kinds(),
             &[
@@ -268,14 +270,16 @@ mod tests {
         assert!(BlockResources::configure(&json!({"preset": "invalid"})).is_err());
         assert!(BlockResources::configure(&json!({"strip": ["not_a_kind"]})).is_err());
 
-        let set = PluginSet::strict().with(custom).unwrap();
+        let set = PluginSet::strict()
+            .with(custom)
+            .expect("register plugin in PluginSet");
         set.check(&LaunchContext {
             engine: Engine::Cdp,
             family: BrowserFamily::Chromium,
             headless: true,
             connecting: false,
         })
-        .unwrap();
+        .expect("plugin compatibility check should succeed");
     }
 
     #[test]
@@ -311,8 +315,8 @@ mod tests {
         let page = RecordingPage::new();
         let set = PluginSet::new()
             .with(BlockResources::patterns(["*.png"]))
-            .unwrap();
-        block_on(set.on_page_created(&page)).unwrap();
+            .expect("register plugin in PluginSet");
+        block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
         assert_eq!(
             page.calls(),
             [
@@ -325,9 +329,11 @@ mod tests {
     #[test]
     fn a_failed_command_stops_the_tab_and_names_the_plugin() {
         let page = RecordingPage::new().failing("block_urls");
-        let set = PluginSet::new().with(BlockResources::media()).unwrap();
+        let set = PluginSet::new()
+            .with(BlockResources::media())
+            .expect("register plugin in PluginSet");
         let error = block_on(set.on_page_created(&page))
-            .unwrap_err()
+            .expect_err("on page created should fail")
             .to_string();
         assert!(
             error.contains("block-resources") && error.contains("on_page_created"),

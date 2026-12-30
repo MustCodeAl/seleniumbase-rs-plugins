@@ -17,8 +17,8 @@ fn the_readme_shows_the_example_module_as_it_is() {
 
 #[test]
 fn the_example_module_is_a_working_plugin() {
-    let wasm = wat::parse_str(HELLO).unwrap();
-    let plugin = WasmPlugin::from_bytes(&wasm).unwrap();
+    let wasm = wat::parse_str(HELLO).expect("compile WAT test module");
+    let plugin = WasmPlugin::from_bytes(&wasm).expect("load from bytes");
     assert_eq!(plugin.name(), "hello");
     assert_eq!(
         plugin.packages(),

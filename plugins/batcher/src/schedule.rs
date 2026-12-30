@@ -288,12 +288,13 @@ mod tests {
     #[test]
     fn parses_epoch_seconds_and_millis() {
         assert_eq!(
-            RunAt::from_job(&json!({"url": "https://a.test", "run_at": 1_800_000_000})).unwrap(),
+            RunAt::from_job(&json!({"url": "https://a.test", "run_at": 1_800_000_000}))
+                .expect("RunAt::from_job should succeed"),
             Some(RunAt::EpochMs(1_800_000_000_000))
         );
         assert_eq!(
             RunAt::from_job(&json!({"url": "https://a.test", "run_at": 1_800_000_000_123_u64}))
-                .unwrap(),
+                .expect("RunAt::from_job should succeed"),
             Some(RunAt::EpochMs(1_800_000_000_123))
         );
     }
@@ -301,7 +302,7 @@ mod tests {
     #[test]
     fn parses_cron_and_computes_next_utc_tick() {
         let run_at = RunAt::from_job(&json!({"url": "https://a.test", "run_at": "*/15 * * * *"}))
-            .unwrap()
+            .expect("RunAt::from_job should succeed")
             .expect("cron");
         let now_ms = 1_767_225_900_000_u64;
         assert_eq!(run_at.target_epoch_ms(now_ms), now_ms + 600_000);

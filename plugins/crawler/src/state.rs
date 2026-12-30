@@ -187,9 +187,15 @@ mod tests {
     fn a_saved_state_resumes_when_the_hash_matches() {
         let scratch = Scratch::new("resume");
         let path = scratch.file("crawl.json");
-        assert_eq!(load(&path, "abc").unwrap(), Loaded::Missing);
-        save(&path, &sample("abc")).unwrap();
-        assert_eq!(load(&path, "abc").unwrap(), Loaded::Resume(sample("abc")));
+        assert_eq!(
+            load(&path, "abc").expect("load state or data"),
+            Loaded::Missing
+        );
+        save(&path, &sample("abc")).expect("save state or data");
+        assert_eq!(
+            load(&path, "abc").expect("load state or data"),
+            Loaded::Resume(sample("abc"))
+        );
         assert!(
             !temp_path(&path).exists(),
             "the temporary file is renamed away"
@@ -200,23 +206,28 @@ mod tests {
     fn a_state_of_other_options_or_another_version_is_ignored_not_mixed_in() {
         let scratch = Scratch::new("mismatch");
         let path = scratch.file("crawl.json");
-        save(&path, &sample("abc")).unwrap();
+        save(&path, &sample("abc")).expect("save state or data");
         assert!(matches!(
-            load(&path, "different").unwrap(),
+            load(&path, "different").expect("load state or data"),
             Loaded::Other(_)
         ));
         let mut old = sample("abc");
         old.version = 0;
-        save(&path, &old).unwrap();
-        assert!(matches!(load(&path, "abc").unwrap(), Loaded::Other(_)));
+        save(&path, &old).expect("save state or data");
+        assert!(matches!(
+            load(&path, "abc").expect("load state or data"),
+            Loaded::Other(_)
+        ));
     }
 
     #[test]
     fn the_file_has_the_documented_keys() {
         let scratch = Scratch::new("keys");
         let path = scratch.file("crawl.json");
-        save(&path, &sample("abc")).unwrap();
-        let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        save(&path, &sample("abc")).expect("save state or data");
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read file to string"))
+                .expect("parse JSON string");
         assert_eq!(value["version"], 1);
         assert_eq!(value["config_hash"], "abc");
         assert_eq!(value["visited"], json!(["https://a.test/"]));
@@ -231,17 +242,24 @@ mod tests {
     fn a_file_that_is_not_a_state_is_an_error_and_is_left_alone() {
         let scratch = Scratch::new("corrupt");
         let path = scratch.file("crawl.json");
-        std::fs::write(&path, "not json").unwrap();
-        let error = load(&path, "abc").unwrap_err().to_string();
+        std::fs::write(&path, "not json").expect("write test file");
+        let error = load(&path, "abc")
+            .expect_err("load should fail")
+            .to_string();
         assert!(error.contains("cannot parse the state file"), "{error}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read file to string"),
+            "not json"
+        );
     }
 
     #[test]
     fn a_folder_that_does_not_exist_is_an_error_naming_the_file() {
         let scratch = Scratch::new("nofolder");
         let path = scratch.file("missing-dir/crawl.json");
-        let error = save(&path, &sample("abc")).unwrap_err().to_string();
+        let error = save(&path, &sample("abc"))
+            .expect_err("save should fail")
+            .to_string();
         assert!(error.contains("cannot write the state file"), "{error}");
         assert!(error.contains("crawl.json"), "{error}");
     }

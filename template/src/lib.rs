@@ -37,20 +37,29 @@ mod tests {
 
     #[test]
     fn a_strict_set_accepts_it() {
-        let set = PluginSet::strict().with(Hello).unwrap();
+        let set = PluginSet::strict()
+            .with(Hello)
+            .expect("register plugin in PluginSet");
         let context = LaunchContext {
             engine: Engine::Cdp,
             family: BrowserFamily::Chromium,
             headless: true,
             connecting: false,
         };
-        set.check(&context).unwrap();
+        set.check(&context)
+            .expect("plugin compatibility check should succeed");
     }
 
     #[test]
     fn every_page_says_hello() {
         let page = RecordingPage::new();
-        block_on(PluginSet::new().with(Hello).unwrap().on_page_created(&page)).unwrap();
+        block_on(
+            PluginSet::new()
+                .with(Hello)
+                .expect("register plugin in PluginSet")
+                .on_page_created(&page),
+        )
+        .expect("on_page_created hook should succeed");
         assert_eq!(
             page.calls(),
             [Call::InitScript(

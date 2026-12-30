@@ -104,7 +104,7 @@ mod tests {
 
     fn names(nodes: &[Node]) -> Vec<String> {
         resolve(nodes)
-            .unwrap()
+            .expect("resolve dependency order")
             .into_iter()
             .map(|i| nodes[i].name.clone())
             .collect()

@@ -22,12 +22,17 @@ fn cdp_ctx() -> LaunchContext {
 
 #[test]
 fn one_line_container_and_country_constructors_build_strict_sets() {
-    let container_plugin = BrowserSession::container("acct-1").unwrap();
-    let set = PluginSet::strict().with(container_plugin).unwrap();
-    set.check(&cdp_ctx()).unwrap();
+    let container_plugin =
+        BrowserSession::container("acct-1").expect("BrowserSession::container should succeed");
+    let set = PluginSet::strict()
+        .with(container_plugin)
+        .expect("register plugin in PluginSet");
+    set.check(&cdp_ctx())
+        .expect("plugin compatibility check should succeed");
     assert_eq!(set.names(), ["browser"]);
 
-    let country_plugin = BrowserSession::for_country("acct-de", "de").unwrap();
+    let country_plugin = BrowserSession::for_country("acct-de", "de")
+        .expect("BrowserSession::for_country should succeed");
     assert_eq!(country_plugin.config().country.as_deref(), Some("DE"));
     assert_eq!(country_plugin.config().effective_locale(), Some("de-DE"));
     assert_eq!(
@@ -39,7 +44,7 @@ fn one_line_container_and_country_constructors_build_strict_sets() {
 
 #[test]
 fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let cfg = SessionConfig::builder()
         .container("shop-user")
         .session_dir(dir.path())
@@ -48,11 +53,11 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
         .country("DE")
         .user_agent("Mozilla/5.0 TestAgent")
         .build()
-        .unwrap();
+        .expect("build instance");
 
-    let plugin1 = BrowserSession::new(cfg.clone()).unwrap();
+    let plugin1 = BrowserSession::new(cfg.clone()).expect("construct instance");
     let mut launch1 = LaunchSettings::default();
-    block_on(plugin1.before_launch(&mut launch1)).unwrap();
+    block_on(plugin1.before_launch(&mut launch1)).expect("before_launch hook should succeed");
     assert!(launch1.args.iter().any(|a| a == "--lang=de-DE"));
 
     let browser1 = RecordingBrowser::new().replying(
@@ -80,24 +85,24 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
             }),
         );
 
-    block_on(plugin1.on_browser(&browser1)).unwrap();
-    block_on(plugin1.on_page_created(&page1)).unwrap();
+    block_on(plugin1.on_browser(&browser1)).expect("on_browser hook should succeed");
+    block_on(plugin1.on_page_created(&page1)).expect("on_page_created hook should succeed");
     block_on(plugin1.after_navigate(
         &page1,
         &NavOutcome::new("https://shop.example/cart").status(200),
     ))
-    .unwrap();
-    block_on(plugin1.before_close(&browser1)).unwrap();
+    .expect("after_navigate hook should succeed");
+    block_on(plugin1.before_close(&browser1)).expect("before_close hook should succeed");
 
     let saved_file = dir.path().join("shop-user.json");
     assert!(saved_file.is_file());
 
-    let plugin2 = BrowserSession::new(cfg).unwrap();
+    let plugin2 = BrowserSession::new(cfg).expect("construct instance");
     let mut launch2 = LaunchSettings::default();
-    block_on(plugin2.before_launch(&mut launch2)).unwrap();
+    block_on(plugin2.before_launch(&mut launch2)).expect("before_launch hook should succeed");
 
     let browser2 = RecordingBrowser::new();
-    block_on(plugin2.on_browser(&browser2)).unwrap();
+    block_on(plugin2.on_browser(&browser2)).expect("on_browser hook should succeed");
     let calls = browser2.calls();
     assert!(
         calls
@@ -107,7 +112,7 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
     );
 
     let page2 = RecordingPage::new();
-    block_on(plugin2.on_page_created(&page2)).unwrap();
+    block_on(plugin2.on_page_created(&page2)).expect("on_page_created hook should succeed");
     let page_calls = page2.calls();
     assert!(
         page_calls.iter().any(|c| matches!(
@@ -140,7 +145,7 @@ fn container_persists_and_restores_cookies_storage_tabs_and_identity() {
 
 #[test]
 fn expired_container_ttl_does_not_restore_stale_state() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let expired_json = json!({
         "version": 2,
         "saved_at_ms": 1_000,
@@ -157,19 +162,19 @@ fn expired_container_ttl_does_not_restore_stale_state() {
     });
     std::fs::write(
         dir.path().join("ephemeral.json"),
-        serde_json::to_vec(&expired_json).unwrap(),
+        serde_json::to_vec(&expired_json).expect("serialize JSON to bytes"),
     )
-    .unwrap();
+    .expect("serialize JSON to bytes");
 
     let cfg = SessionConfig::builder()
         .session("ephemeral")
         .session_dir(dir.path())
         .ttl_secs(60)
         .build()
-        .unwrap();
-    let plugin = BrowserSession::new(cfg).unwrap();
+        .expect("build instance");
+    let plugin = BrowserSession::new(cfg).expect("construct instance");
     let browser = RecordingBrowser::new();
-    block_on(plugin.on_browser(&browser)).unwrap();
+    block_on(plugin.on_browser(&browser)).expect("on_browser hook should succeed");
     assert!(
         !browser
             .calls()
@@ -181,7 +186,7 @@ fn expired_container_ttl_does_not_restore_stale_state() {
 
 #[test]
 fn legacy_v1_cookie_file_loads_cleanly() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let legacy = json!({
         "version": 1,
         "saved_at_ms": 1_700_000_000_000u64,
@@ -196,18 +201,18 @@ fn legacy_v1_cookie_file_loads_cleanly() {
     });
     std::fs::write(
         dir.path().join("legacy.json"),
-        serde_json::to_vec(&legacy).unwrap(),
+        serde_json::to_vec(&legacy).expect("serialize JSON to bytes"),
     )
-    .unwrap();
+    .expect("serialize JSON to bytes");
 
     let cfg = SessionConfig::builder()
         .session("legacy")
         .session_dir(dir.path())
         .build()
-        .unwrap();
-    let plugin = BrowserSession::new(cfg).unwrap();
+        .expect("build instance");
+    let plugin = BrowserSession::new(cfg).expect("construct instance");
     let browser = RecordingBrowser::new();
-    block_on(plugin.on_browser(&browser)).unwrap();
+    block_on(plugin.on_browser(&browser)).expect("on_browser hook should succeed");
     assert!(
         browser
             .calls()
@@ -225,7 +230,7 @@ fn proxy_rotation_rotates_and_redacts_credentials() {
         ])
         .rotation(RotationMode::RoundRobin)
         .build()
-        .unwrap();
+        .expect("build instance");
 
     let debug_text = format!("{cfg:?}");
     assert!(
@@ -238,23 +243,23 @@ fn proxy_rotation_rotates_and_redacts_credentials() {
     );
     assert!(debug_text.contains("***@p1.example:8080"));
 
-    let plugin = BrowserSession::new(cfg).unwrap();
+    let plugin = BrowserSession::new(cfg).expect("construct instance");
     let mut launch = LaunchSettings::default();
-    block_on(plugin.before_launch(&mut launch)).unwrap();
+    block_on(plugin.before_launch(&mut launch)).expect("before_launch hook should succeed");
     assert_eq!(
         launch.proxy.as_deref(),
         Some("http://alice:hunter2@p1.example:8080")
     );
 
     let mut ctx1 = ContextSettings::new();
-    block_on(plugin.before_context(&mut ctx1)).unwrap();
+    block_on(plugin.before_context(&mut ctx1)).expect("before_context hook should succeed");
     assert_eq!(
         ctx1.proxy.as_deref(),
         Some("http://bob:secret9@p2.example:8080")
     );
 
     let mut ctx2 = ContextSettings::new();
-    block_on(plugin.before_context(&mut ctx2)).unwrap();
+    block_on(plugin.before_context(&mut ctx2)).expect("before_context hook should succeed");
     assert_eq!(
         ctx2.proxy.as_deref(),
         Some("http://alice:hunter2@p1.example:8080")
@@ -263,7 +268,8 @@ fn proxy_rotation_rotates_and_redacts_credentials() {
 
 #[test]
 fn configure_accepts_null_and_rejects_bad_options() {
-    let default_plugin = BrowserSession::configure(&serde_json::Value::Null).unwrap();
+    let default_plugin =
+        BrowserSession::configure(&serde_json::Value::Null).expect("configure plugin");
     assert_eq!(default_plugin.name(), "browser");
 
     for bad in [
@@ -283,9 +289,15 @@ fn configure_accepts_null_and_rejects_bad_options() {
 
 #[test]
 fn checks_cleanly_against_cdp_host_info() {
-    let plugin = Arc::new(BrowserSession::for_country("acct-us", "US").unwrap());
-    let set = PluginSet::strict().with_shared(plugin).unwrap();
-    set.check_with(&cdp_ctx(), &HostInfo::cdp()).unwrap();
+    let plugin = Arc::new(
+        BrowserSession::for_country("acct-us", "US")
+            .expect("BrowserSession::for_country should succeed"),
+    );
+    let set = PluginSet::strict()
+        .with_shared(plugin)
+        .expect("register shared plugin in PluginSet");
+    set.check_with(&cdp_ctx(), &HostInfo::cdp())
+        .expect("plugin compatibility check should succeed");
 }
 
 fn encrypted_profile_config(dir: &Path, user_data: &Path, key: [u8; 32]) -> SessionConfig {
@@ -468,18 +480,18 @@ fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
     use seleniumbase_rs_plugin_browser::ProfileSet;
     use std::collections::BTreeSet;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let set = ProfileSet::provision("drop", 8, 9001)
-        .unwrap()
+        .expect("ProfileSet::provision should succeed")
         .with_proxies([
             "http://u1:pass1@p1.example:8080",
             "http://u2:pass2@p2.example:8080",
         ])
-        .unwrap()
+        .expect("with proxies should succeed")
         .with_user_data_dirs(dir.path())
-        .unwrap()
+        .expect("with user data dirs should succeed")
         .with_session_dir(dir.path())
-        .unwrap()
+        .expect("with session dir should succeed")
         .with_encryption_key([0x55_u8; 32]);
 
     assert_eq!(set.entries().len(), 8);
@@ -500,9 +512,9 @@ fn profile_set_provisions_distinct_anti_collision_buckets_and_proxies() {
         set.entries()[1].config.proxies,
         vec!["http://u2:pass2@p2.example:8080"]
     );
-    let saved_paths = set.save_all().unwrap();
+    let saved_paths = set.save_all().expect("save all should succeed");
     assert_eq!(saved_paths.len(), 8);
-    let plugins = set.into_plugins().unwrap();
+    let plugins = set.into_plugins().expect("into plugins should succeed");
     assert_eq!(plugins.len(), 8);
 }
 
@@ -645,14 +657,17 @@ fn firefox_browser_session_persists_and_restores_web_storage_via_init_script() {
 fn safari_and_chromium_fork_aliases_configure_cleanly() {
     use seleniumbase_rs_plugin_browser::TargetBrowser;
 
-    let safari = BrowserSession::for_safari("safari-acct").unwrap();
+    let safari = BrowserSession::for_safari("safari-acct")
+        .expect("BrowserSession::for_safari should succeed");
     let safari_ctx = LaunchContext {
         engine: Engine::WebDriver,
         family: BrowserFamily::Safari,
         headless: false,
         connecting: false,
     };
-    let set = PluginSet::strict().with(safari).unwrap();
+    let set = PluginSet::strict()
+        .with(safari)
+        .expect("register plugin in PluginSet");
     set.check_with(&safari_ctx, &HostInfo::webdriver(BrowserFamily::Safari))
         .expect("Safari BrowserSession must pass strict WebDriver host checks");
 
@@ -662,11 +677,11 @@ fn safari_and_chromium_fork_aliases_configure_cleanly() {
             .country("US")
             .proxy("http://proxy.example:8080")
             .build()
-            .unwrap(),
+            .expect("build instance"),
     )
-    .unwrap();
+    .expect("construct instance");
     let mut launch = LaunchSettings::default();
-    block_on(safari_geo.before_launch(&mut launch)).unwrap();
+    block_on(safari_geo.before_launch(&mut launch)).expect("before_launch hook should succeed");
     assert!(
         launch.args.is_empty(),
         "Safari launch should add no Chromium args"
@@ -678,19 +693,20 @@ fn safari_and_chromium_fork_aliases_configure_cleanly() {
     assert!(launch.proxy.is_none());
 
     for alias in ["chrome", "chromium", "edge", "brave", "opera", "vivaldi"] {
-        let configured = BrowserSession::configure(&json!({ "browser": alias })).unwrap();
+        let configured =
+            BrowserSession::configure(&json!({ "browser": alias })).expect("configure plugin");
         assert_eq!(configured.config().browser, TargetBrowser::Chromium);
     }
     assert_eq!(
         BrowserSession::configure(&json!({ "browser": "firefox" }))
-            .unwrap()
+            .expect("configure plugin")
             .config()
             .browser,
         TargetBrowser::Firefox
     );
     assert_eq!(
         BrowserSession::configure(&json!({ "browser": "safari" }))
-            .unwrap()
+            .expect("configure plugin")
             .config()
             .browser,
         TargetBrowser::Safari

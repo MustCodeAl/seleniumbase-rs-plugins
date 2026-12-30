@@ -269,14 +269,14 @@ mod tests {
             </table>
         "#;
 
-        let table = TableData::from_html(html).unwrap();
+        let table = TableData::from_html(html).expect("TableData::from_html should succeed");
         assert_eq!(table.headers(), &["name", "score"]);
         assert_eq!(table.len(), 2);
         assert!(!table.is_empty());
         assert_eq!(table.rows()[0], vec!["Alice", "100"]);
         assert_eq!(table.rows()[1], vec!["Bob", "95"]);
 
-        let records: Vec<ScoreRow> = table.to_records().unwrap();
+        let records: Vec<ScoreRow> = table.to_records().expect("to records should succeed");
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].name, "Alice");
         assert_eq!(records[0].score, "100");
@@ -304,10 +304,10 @@ mod tests {
             </table>
         "#;
 
-        let table = TableData::from_html(html).unwrap();
+        let table = TableData::from_html(html).expect("TableData::from_html should succeed");
         assert_eq!(table.headers(), &["metric", "value"]);
         assert_eq!(table.rows(), &[vec!["CPU", "42%"], vec!["MEM", "64%"]]);
-        let records: Vec<MetricRow> = table.to_records().unwrap();
+        let records: Vec<MetricRow> = table.to_records().expect("to records should succeed");
         assert_eq!(
             records,
             vec![
@@ -344,7 +344,7 @@ mod tests {
             </table>
         "#;
 
-        let table = TableData::from_html(html).unwrap();
+        let table = TableData::from_html(html).expect("TableData::from_html should succeed");
         assert_eq!(table.headers(), &["item", "details"]);
         assert_eq!(table.len(), 1);
         assert_eq!(table.rows()[0].len(), 2);
@@ -360,7 +360,7 @@ mod tests {
                 <tr><td>Ada</td><td>99</td></tr>
             </table>
         ";
-        let table = TableData::from_html(html).unwrap();
+        let table = TableData::from_html(html).expect("TableData::from_html should succeed");
         assert_eq!(table.headers(), &["name", "score"]);
         assert_eq!(table.rows(), &[vec!["Ada", "99"]]);
     }

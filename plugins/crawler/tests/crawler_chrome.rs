@@ -350,8 +350,10 @@ fn a_local_site_with_a_broken_link_fails_the_test_with_the_summary_and_never_lea
         "delay_ms": 0,
         "max_depth": 3,
     }))
-    .unwrap();
-    let set = PluginSet::strict().with(crawler).unwrap();
+    .expect("configure plugin");
+    let set = PluginSet::strict()
+        .with(crawler)
+        .expect("register plugin in PluginSet");
     let browser = ChromeBrowser {
         tab: ChromeTab {
             expression,
@@ -362,7 +364,8 @@ fn a_local_site_with_a_broken_link_fails_the_test_with_the_summary_and_never_lea
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({});
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let summary = block_on(set.task("crawler").unwrap().run(&cx)).unwrap();
+    let summary =
+        block_on(set.task("crawler").expect("run plugin task").run(&cx)).expect("run operation");
 
     let base = main.base();
     assert_eq!(

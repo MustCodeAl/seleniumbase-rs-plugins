@@ -300,9 +300,12 @@ mod tests {
 
     #[test]
     fn hosts_are_lowered_and_trimmed() {
-        assert_eq!(normalize_host(" Example.COM. ").unwrap(), "example.com");
         assert_eq!(
-            normalize_host("xn--bcher-kva.example").unwrap(),
+            normalize_host(" Example.COM. ").expect("normalize host should succeed"),
+            "example.com"
+        );
+        assert_eq!(
+            normalize_host("xn--bcher-kva.example").expect("normalize host should succeed"),
             "xn--bcher-kva.example"
         );
     }
@@ -311,7 +314,10 @@ mod tests {
     fn duplicates_are_dropped_in_order() {
         let config = ShieldConfig::new().block_hosts(["b.example", "a.example", "B.example"]);
         assert_eq!(
-            config.normalized().unwrap().extra_block_hosts,
+            config
+                .normalized()
+                .expect("normalized should succeed")
+                .extra_block_hosts,
             ["b.example", "a.example"]
         );
     }
@@ -319,19 +325,19 @@ mod tests {
     #[cfg(feature = "tor")]
     #[test]
     fn tor_deserializes_from_bool_object_or_flat_cli_options() {
-        let off: ShieldConfig =
-            serde_json::from_value(serde_json::json!({ "tor": false })).unwrap();
+        let off: ShieldConfig = serde_json::from_value(serde_json::json!({ "tor": false }))
+            .expect("deserialize JSON value");
         assert!(off.tor.is_none());
 
-        let default_on: ShieldConfig =
-            serde_json::from_value(serde_json::json!({ "tor": true })).unwrap();
+        let default_on: ShieldConfig = serde_json::from_value(serde_json::json!({ "tor": true }))
+            .expect("deserialize JSON value");
         assert_eq!(default_on.tor, Some(TorConfig::default()));
 
         let custom: ShieldConfig = serde_json::from_value(serde_json::json!({
             "tor": { "socks": "127.0.0.1:9150", "isolation": "browser" }
         }))
-        .unwrap();
-        let tor = custom.tor.unwrap();
+        .expect("deserialize JSON value");
+        let tor = custom.tor.expect("tor should succeed");
         assert_eq!(tor.socks.port(), 9150);
         assert_eq!(tor.isolation, Isolation::Browser);
 
@@ -342,8 +348,8 @@ mod tests {
             "tor_control_password_env": "TOR_CONTROL_PW",
             "tor_require_bootstrapped": false
         }))
-        .unwrap();
-        let flat_tor = flat.tor.unwrap();
+        .expect("deserialize JSON value");
+        let flat_tor = flat.tor.expect("tor should succeed");
         assert_eq!(flat_tor.socks.port(), 9150);
         assert_eq!(flat_tor.isolation, Isolation::Browser);
         assert_eq!(

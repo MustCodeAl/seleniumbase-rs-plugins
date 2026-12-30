@@ -106,7 +106,7 @@
 //!
 //! let page = RecordingPage::new();
 //! let error = block_on(set.before_navigate(&page, &Navigation::program("https://prod.example/pay")))
-//!     .unwrap_err();
+//!     .expect_err("navigation to production should be cancelled");
 //! assert_eq!(
 //!     error.to_string(),
 //!     "navigation to https://prod.example/pay cancelled by plugin fence: tests must not touch production"

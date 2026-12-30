@@ -91,10 +91,10 @@ mod tests {
     use super::*;
 
     fn matcher(config: serde_json::Value, starts: &[&str]) -> Matcher {
-        let config: CrawlerConfig = serde_json::from_value(config).unwrap();
+        let config: CrawlerConfig = serde_json::from_value(config).expect("deserialize JSON value");
         let starts: Vec<String> = starts
             .iter()
-            .map(|s| crate::url::normalise(s).unwrap())
+            .map(|s| crate::url::normalise(s).expect("url::normalise should succeed"))
             .collect();
         Matcher::new(&config, &starts)
     }

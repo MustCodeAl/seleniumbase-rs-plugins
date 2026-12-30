@@ -138,7 +138,7 @@ fn the_plugin_declares_what_the_design_table_says() {
     }
     assert!(!metadata.seals.contains(Seals::HEADLESS));
 
-    let tor = Tor::new(TorConfig::new()).unwrap();
+    let tor = Tor::new(TorConfig::new()).expect("construct instance");
     assert_eq!(tor.name(), "tor");
     let requirements = tor.requirements();
     assert!(requirements.contains(Requirements::CHROMIUM_ONLY));
@@ -150,10 +150,12 @@ fn the_plugin_declares_what_the_design_table_says() {
 fn a_cookie_file_makes_the_plugin_declare_that_one_file() {
     let path = std::path::PathBuf::from("/run/tor/control.authcookie");
     let config = TorConfig::new().control(
-        "127.0.0.1:9051".parse().unwrap(),
+        "127.0.0.1:9051".parse().expect("parse value"),
         ControlAuth::cookie(&path),
     );
-    let with_cookie = Tor::new(config.clone()).unwrap().metadata();
+    let with_cookie = Tor::new(config.clone())
+        .expect("construct instance")
+        .metadata();
     assert!(
         with_cookie
             .capabilities
@@ -169,7 +171,7 @@ fn a_cookie_file_makes_the_plugin_declare_that_one_file() {
     );
     // Nothing is read without `require_bootstrapped`, so nothing is declared.
     let without = Tor::new(config.require_bootstrapped(false))
-        .unwrap()
+        .expect("construct instance")
         .metadata();
     assert!(
         !without
@@ -179,10 +181,10 @@ fn a_cookie_file_makes_the_plugin_declare_that_one_file() {
     );
     // A password needs no file.
     let by_password = Tor::new(TorConfig::new().control(
-        "127.0.0.1:9051".parse().unwrap(),
+        "127.0.0.1:9051".parse().expect("parse value"),
         ControlAuth::password_env("TOR_CONTROL_PASSWORD"),
     ))
-    .unwrap()
+    .expect("construct instance")
     .metadata();
     assert!(
         !by_password
@@ -196,13 +198,19 @@ fn a_cookie_file_makes_the_plugin_declare_that_one_file() {
 fn configure_reads_the_options_and_refuses_unknown_and_invalid_ones() {
     let tor = Tor::configure(&json!({ "socks": "127.0.0.1:9150", "isolation": "browser" }))
         .expect("valid options");
-    assert_eq!(tor.config().socks, "127.0.0.1:9150".parse().unwrap());
+    assert_eq!(
+        tor.config().socks,
+        "127.0.0.1:9150".parse().expect("parse value")
+    );
     assert_eq!(tor.config().isolation, Isolation::Browser);
     assert_eq!(
-        Tor::configure(&serde_json::Value::Null).unwrap().config(),
+        Tor::configure(&serde_json::Value::Null)
+            .expect("configure plugin")
+            .config(),
         &TorConfig::default()
     );
-    let error = Tor::configure(&json!({ "sock": "127.0.0.1:9150" })).unwrap_err();
+    let error = Tor::configure(&json!({ "sock": "127.0.0.1:9150" }))
+        .expect_err("Tor::configure should fail");
     assert_eq!(
         error.to_string(),
         "plugin configuration: tor: unknown option `sock`"
@@ -211,14 +219,18 @@ fn configure_reads_the_options_and_refuses_unknown_and_invalid_ones() {
         Tor::configure(&json!({ "socks": "8.8.8.8:9050" })),
         Err(ref error) if error.is_config()
     ));
-    assert!(Tor::new(TorConfig::new().socks("0.0.0.0:9050".parse().unwrap())).is_err());
+    assert!(
+        Tor::new(TorConfig::new().socks("0.0.0.0:9050".parse().expect("parse value"))).is_err()
+    );
 }
 
 #[test]
 fn before_launch_points_the_browser_at_a_forwarder_and_shuts_local_dns_off() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
-        let plugins = PluginSet::strict().with(tor_at(upstream.addr())).unwrap();
+        let plugins = PluginSet::strict()
+            .with(tor_at(upstream.addr()))
+            .expect("register plugin in PluginSet");
         let launch = launched(&plugins).await;
 
         let proxy = launch.proxy.clone().expect("a proxy");
@@ -272,7 +284,9 @@ fn a_resolver_rule_another_plugin_added_is_kept_and_ours_follows_it() {
         launch
             .host_resolver_rules
             .push("MAP ads.example ^NOTFOUND".to_owned());
-        tor.before_launch(&mut launch).await.unwrap();
+        tor.before_launch(&mut launch)
+            .await
+            .expect("before_launch hook should succeed");
         tor.before_launch(&mut launch)
             .await
             .expect_err("a proxy is set now");
@@ -287,11 +301,16 @@ fn a_resolver_rule_another_plugin_added_is_kept_and_ours_follows_it() {
 fn a_proxy_that_is_already_set_is_refused_and_nothing_changes() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
-        let plugins = PluginSet::strict().with(tor_at(upstream.addr())).unwrap();
+        let plugins = PluginSet::strict()
+            .with(tor_at(upstream.addr()))
+            .expect("register plugin in PluginSet");
         let mut launch = LaunchSettings::default();
         launch.proxy = Some("http://127.0.0.1:8080".to_owned());
         let before = launch.clone();
-        let error = plugins.before_launch(&mut launch).await.unwrap_err();
+        let error = plugins
+            .before_launch(&mut launch)
+            .await
+            .expect_err("before launch should fail");
         assert!(
             error.to_string().contains(
                 "tor: a proxy is already set; remove it (Python parity: --proxy), or chain it in \
@@ -318,7 +337,10 @@ fn a_proxy_set_through_the_arguments_is_refused_too() {
             let mut launch = LaunchSettings::default();
             launch.args.push(arg.to_owned());
             let before = launch.clone();
-            let error = tor.before_launch(&mut launch).await.unwrap_err();
+            let error = tor
+                .before_launch(&mut launch)
+                .await
+                .expect_err("before launch should fail");
             assert!(error.to_string().contains(arg), "{error}");
             assert_eq!(launch, before, "{arg}");
         }
@@ -334,9 +356,14 @@ fn a_proxy_set_through_the_arguments_is_refused_too() {
 fn without_a_tor_daemon_the_launch_fails_closed_and_changes_nothing() {
     run(async {
         let dead = dead_address();
-        let plugins = PluginSet::strict().with(tor_at(dead)).unwrap();
+        let plugins = PluginSet::strict()
+            .with(tor_at(dead))
+            .expect("register plugin in PluginSet");
         let mut launch = LaunchSettings::default();
-        let error = plugins.before_launch(&mut launch).await.unwrap_err();
+        let error = plugins
+            .before_launch(&mut launch)
+            .await
+            .expect_err("before launch should fail");
         let text = error.to_string();
         assert!(
             text.contains(&format!("tor: no SOCKS listener at {dead}")),
@@ -351,7 +378,9 @@ fn without_a_tor_daemon_the_launch_fails_closed_and_changes_nothing() {
 fn each_pooled_browser_gets_a_forwarder_of_its_own() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
-        let template = PluginSet::strict().with(tor_at(upstream.addr())).unwrap();
+        let template = PluginSet::strict()
+            .with(tor_at(upstream.addr()))
+            .expect("register plugin in PluginSet");
         let first = template.for_launch();
         let second = template.for_launch();
         let proxy_first = launched(&first).await.proxy.expect("a proxy");
@@ -374,10 +403,14 @@ fn on_close_stops_every_forwarder() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let tor = Arc::new(tor_at(upstream.addr()));
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
         let proxy = launched(&plugins).await.proxy.expect("a proxy");
         let browser = RecordingBrowser::builder().contexts().build();
-        let (_, context_proxy) = make_context(&plugins, &browser).await.unwrap();
+        let (_, context_proxy) = make_context(&plugins, &browser)
+            .await
+            .expect("make context should succeed");
         assert_eq!(tor.live_forwarders(), 2);
 
         assert!(plugins.on_close().await.is_empty());
@@ -392,12 +425,18 @@ fn per_context_isolation_gives_every_context_forwarder_circuits_of_its_own() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let tor = Arc::new(tor_at(upstream.addr()));
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
         let browser_proxy = launched(&plugins).await.proxy.expect("a proxy");
         let browser = RecordingBrowser::builder().contexts().build();
 
-        let (id_a, proxy_a) = make_context(&plugins, &browser).await.unwrap();
-        let (_id_b, proxy_b) = make_context(&plugins, &browser).await.unwrap();
+        let (id_a, proxy_a) = make_context(&plugins, &browser)
+            .await
+            .expect("make context should succeed");
+        let (_id_b, proxy_b) = make_context(&plugins, &browser)
+            .await
+            .expect("make context should succeed");
         let (proxy_a, proxy_b) = (proxy_a.expect("a proxy"), proxy_b.expect("a proxy"));
         assert_ne!(proxy_a, proxy_b);
         assert_ne!(proxy_a, browser_proxy);
@@ -438,7 +477,11 @@ fn contexts_made_at_the_same_time_each_keep_their_own_forwarder() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let tor = Arc::new(tor_at(upstream.addr()));
-        let plugins = Arc::new(PluginSet::strict().with_shared(shared(&tor)).unwrap());
+        let plugins = Arc::new(
+            PluginSet::strict()
+                .with_shared(shared(&tor))
+                .expect("register shared plugin in PluginSet"),
+        );
         let browser = Arc::new(RecordingBrowser::builder().contexts().build());
 
         // A stays in flight while B starts: B must wait on A's admission gate
@@ -469,8 +512,14 @@ fn contexts_made_at_the_same_time_each_keep_their_own_forwarder() {
                 );
                 release_tx.send(()).expect("release first context");
                 (
-                    first_handle.await.unwrap().unwrap(),
-                    second_handle.await.unwrap().unwrap(),
+                    first_handle
+                        .await
+                        .expect("first handle should succeed")
+                        .expect("spawned task should return Ok"),
+                    second_handle
+                        .await
+                        .expect("second handle should succeed")
+                        .expect("spawned task should return Ok"),
                 )
             })
             .await;
@@ -495,12 +544,17 @@ fn contexts_made_at_the_same_time_each_keep_their_own_forwarder() {
 fn a_context_that_never_reports_in_does_not_block_the_next_one() {
     run_paused(async {
         let tor = Arc::new(tor_at(dead_address()));
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
 
         // The browser failed to make this context, so `on_context_created`
         // never comes.
         let mut abandoned = ContextSettings::new();
-        plugins.before_context(&mut abandoned).await.unwrap();
+        plugins
+            .before_context(&mut abandoned)
+            .await
+            .expect("before_context hook should succeed");
 
         let mut next = ContextSettings::new();
         {
@@ -514,7 +568,7 @@ fn a_context_that_never_reports_in_does_not_block_the_next_one() {
             tokio::time::timeout(Duration::from_secs(6), second)
                 .await
                 .expect("it finishes in less than a hook's time limit (10s total)")
-                .unwrap();
+                .expect("operation should complete before timeout");
         }
         assert!(next.proxy.is_some());
         assert_ne!(abandoned.proxy, next.proxy);
@@ -530,9 +584,14 @@ fn a_context_that_never_reports_in_does_not_block_the_next_one() {
 fn a_context_with_a_proxy_of_its_own_is_refused() {
     run(async {
         let tor = Arc::new(tor_at(dead_address()));
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
         let mut settings = ContextSettings::new().proxy("http://127.0.0.1:8080");
-        let error = plugins.before_context(&mut settings).await.unwrap_err();
+        let error = plugins
+            .before_context(&mut settings)
+            .await
+            .expect_err("before context should fail");
         assert!(
             error
                 .to_string()
@@ -550,11 +609,15 @@ fn with_browser_isolation_contexts_are_left_alone() {
         let config = TorConfig::new()
             .socks(upstream.addr())
             .isolation(Isolation::Browser);
-        let tor = Arc::new(Tor::new(config).unwrap());
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let tor = Arc::new(Tor::new(config).expect("construct instance"));
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
         let _ = launched(&plugins).await;
         let browser = RecordingBrowser::builder().contexts().build();
-        let (_, proxy) = make_context(&plugins, &browser).await.unwrap();
+        let (_, proxy) = make_context(&plugins, &browser)
+            .await
+            .expect("make context should succeed");
         assert_eq!(proxy, None, "the context uses the browser's proxy");
         assert_eq!(tor.live_forwarders(), 1);
     });
@@ -564,18 +627,26 @@ fn with_browser_isolation_contexts_are_left_alone() {
 fn the_number_of_live_contexts_is_bounded() {
     run(async {
         let tor = Arc::new(tor_at(dead_address()));
-        let plugins = PluginSet::strict().with_shared(shared(&tor)).unwrap();
+        let plugins = PluginSet::strict()
+            .with_shared(shared(&tor))
+            .expect("register shared plugin in PluginSet");
         let browser = RecordingBrowser::builder().contexts().build();
         let mut first = None;
         for _ in 0..Tor::MAX_CONTEXT_FORWARDERS {
-            let (id, _) = make_context(&plugins, &browser).await.unwrap();
+            let (id, _) = make_context(&plugins, &browser)
+                .await
+                .expect("make context should succeed");
             first.get_or_insert(id);
         }
-        let error = make_context(&plugins, &browser).await.unwrap_err();
+        let error = make_context(&plugins, &browser)
+            .await
+            .expect_err("make context should fail");
         assert!(error.to_string().contains("too many"), "{error}");
         assert_eq!(tor.live_forwarders(), Tor::MAX_CONTEXT_FORWARDERS);
 
-        plugins.on_context_closed(&first.unwrap()).await;
+        plugins
+            .on_context_closed(&first.expect("slice should be non-empty"))
+            .await;
         make_context(&plugins, &browser).await.expect("room again");
     });
 }
@@ -618,12 +689,15 @@ fn a_later_plugin_cannot_change_the_proxy_the_webrtc_policy_or_a_context_proxy()
         for (what, field) in [("proxy", "proxy"), ("webrtc", "webrtc_policy")] {
             let plugins = PluginSet::strict()
                 .with(Meddler(what))
-                .unwrap()
+                .expect("register plugin in PluginSet")
                 .with(tor_at(upstream.addr()))
-                .unwrap();
+                .expect("register plugin in PluginSet");
             assert_eq!(plugins.names(), ["tor", "meddler"], "tor runs first");
             let mut launch = LaunchSettings::default();
-            let error = plugins.before_launch(&mut launch).await.unwrap_err();
+            let error = plugins
+                .before_launch(&mut launch)
+                .await
+                .expect_err("before launch should fail");
             assert!(
                 matches!(&error, PluginError::Sealed { field: sealed_field, a: owner, b: offender }
                     if *sealed_field == field && owner == "tor" && offender == "meddler"),
@@ -632,11 +706,14 @@ fn a_later_plugin_cannot_change_the_proxy_the_webrtc_policy_or_a_context_proxy()
         }
         let plugins = PluginSet::strict()
             .with(Meddler("proxy"))
-            .unwrap()
+            .expect("register plugin in PluginSet")
             .with(tor_at(upstream.addr()))
-            .unwrap();
+            .expect("register plugin in PluginSet");
         let mut settings = ContextSettings::new();
-        let error = plugins.before_context(&mut settings).await.unwrap_err();
+        let error = plugins
+            .before_context(&mut settings)
+            .await
+            .expect_err("before context should fail");
         assert!(
             matches!(&error, PluginError::Sealed { field, a: owner, .. } if *field == "context.proxy" && owner == "tor"),
             "{error:?}"

@@ -40,7 +40,7 @@ fn a_plain_message_gives_its_code_and_link() {
     assert!(
         mail.date
             .as_deref()
-            .unwrap()
+            .expect("expected Some value")
             .starts_with("2026-10-24T10:00:00")
     );
     assert_eq!(mail.code().as_deref(), Some("482910"));
@@ -178,7 +178,9 @@ fn extract_decides_what_must_be_there() {
         ..Query::default()
     };
 
-    let code = only(Extract::Code).matches(&plain, now).unwrap();
+    let code = only(Extract::Code)
+        .matches(&plain, now)
+        .expect("matches should succeed");
     assert_eq!(code.code.as_deref(), Some("482910"));
     assert_eq!(code.link, None);
     let line = code.to_json();
@@ -186,30 +188,52 @@ fn extract_decides_what_must_be_there() {
     assert!(line.get("link").is_none());
     assert_eq!(line["from"], "no-reply@example.com");
     assert_eq!(line["subject"], "Verify your email address");
-    assert!(line["date"].as_str().unwrap().starts_with("2026-10-24"));
-    assert!(line["text"].as_str().unwrap().contains("verification code"));
+    assert!(
+        line["date"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .starts_with("2026-10-24")
+    );
+    assert!(
+        line["text"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .contains("verification code")
+    );
 
-    let matched_link = only(Extract::Link).matches(&plain, now).unwrap();
+    let matched_link = only(Extract::Link)
+        .matches(&plain, now)
+        .expect("matches should succeed");
     assert_eq!(matched_link.code, None);
     assert!(matched_link.to_json().get("code").is_none());
 
-    let both = only(Extract::Both).matches(&plain, now).unwrap();
+    let both = only(Extract::Both)
+        .matches(&plain, now)
+        .expect("matches should succeed");
     assert!(both.code.is_some() && both.link.is_some());
 
-    let link_only =
-        Mail::parse(b"From: a@b.example\nSubject: Hi\n\nVisit https://x.example/y\n").unwrap();
+    let link_only = Mail::parse(b"From: a@b.example\nSubject: Hi\n\nVisit https://x.example/y\n")
+        .expect("parse value");
     assert!(only(Extract::Code).matches(&link_only, now).is_none());
     assert!(only(Extract::Link).matches(&link_only, now).is_some());
     assert!(only(Extract::Both).matches(&link_only, now).is_some());
-    let neither = Mail::parse(b"From: a@b.example\nSubject: Hi\n\nNothing to see.\n").unwrap();
+    let neither =
+        Mail::parse(b"From: a@b.example\nSubject: Hi\n\nNothing to see.\n").expect("parse value");
     assert!(only(Extract::Both).matches(&neither, now).is_none());
 }
 
 #[test]
 fn the_task_input_is_checked() {
-    assert_eq!(Query::parse(&Value::Null).unwrap(), Query::default());
-    assert_eq!(Query::parse(&json!({})).unwrap(), Query::default());
-    let query = Query::parse(&json!({ "from": "a", "since_secs": 30, "extract": "link" })).unwrap();
+    assert_eq!(
+        Query::parse(&Value::Null).expect("parse value"),
+        Query::default()
+    );
+    assert_eq!(
+        Query::parse(&json!({})).expect("parse value"),
+        Query::default()
+    );
+    let query = Query::parse(&json!({ "from": "a", "since_secs": 30, "extract": "link" }))
+        .expect("parse value");
     assert_eq!(query.since_secs, 30);
     assert_eq!(query.extract, Extract::Link);
     for (input, needle) in [
@@ -309,7 +333,7 @@ fn the_wait_looks_again_until_a_message_matches() {
         Duration::from_secs(5),
         Duration::from_secs(60),
     ))
-    .unwrap();
+    .expect("wait for should succeed");
     assert_eq!(found.code.as_deref(), Some("482910"));
     assert_eq!(source.seen_per_look.len(), 3);
     assert!(source.seen_per_look[2].contains(&5));
@@ -333,7 +357,7 @@ fn the_wait_gives_up_at_the_timeout_and_says_what_it_waited_for() {
         Duration::from_secs(5),
         Duration::from_secs(12),
     ))
-    .unwrap_err()
+    .expect_err("wait for should fail")
     .to_string();
     assert!(error.contains("imap: no email"), "{error}");
     assert!(error.contains("from `bank`"), "{error}");

@@ -38,13 +38,20 @@ fn a_select_map_becomes_a_schema_with_each_form_of_field() {
         "link": { "selector": "a.buy", "attr": "href", "type": "url" },
         "tags": { "selector": ".tag", "all": true },
     }))
-    .unwrap();
-    let schema = Schema::selectors(Some(".card".into()), &select, 64).unwrap();
+    .expect("deserialize JSON value");
+    let schema = Schema::selectors(Some(".card".into()), &select, 64)
+        .expect("Schema::selectors should succeed");
     assert_eq!(schema.source, Source::Selectors);
     assert_eq!(schema.item.as_deref(), Some(".card"));
     let names: Vec<_> = schema.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["link", "price", "tags", "title"]);
-    let by = |name: &str| schema.fields.iter().find(|f| f.name == name).unwrap();
+    let by = |name: &str| {
+        schema
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .expect("matching item should exist")
+    };
     assert_eq!(by("title").kind, FieldType::Text);
     assert_eq!(by("price").kind, FieldType::Money);
     assert!(by("price").required);
@@ -61,7 +68,12 @@ fn a_field_spec_with_an_unknown_key_is_refused() {
 
 #[test]
 fn a_bad_schema_says_what_is_wrong() {
-    let message = |value: Value, max: usize| schema(value).validate(max).unwrap_err().to_string();
+    let message = |value: Value, max: usize| {
+        schema(value)
+            .validate(max)
+            .expect_err("validate should fail")
+            .to_string()
+    };
     let field = json!({ "name": "a", "selector": "p" });
     assert!(
         message(json!({ "source": "selectors", "fields": [] }), 64).contains("at least one field")
@@ -120,7 +132,9 @@ fn a_bad_schema_says_what_is_wrong() {
 #[test]
 fn a_schema_round_trips_and_refuses_unknown_keys() {
     let original = product();
-    let again: Schema = serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+    let again: Schema =
+        serde_json::from_value(serde_json::to_value(&original).expect("serialize to JSON value"))
+            .expect("deserialize JSON value");
     assert_eq!(original, again);
     let result: Result<Schema, _> = serde_json::from_value(
         json!({ "source": "repeat", "item": ".c", "fields": [], "extra": 1 }),
@@ -288,7 +302,10 @@ fn the_json_schema_rejects_records_of_the_wrong_shape() {
     extra["surprise"] = json!(1);
     assert!(!valid(&json_schema, &extra), "extra keys are refused");
     let mut missing = good;
-    missing.as_object_mut().unwrap().remove("sku");
+    missing
+        .as_object_mut()
+        .expect("JSON value should be a mutable object")
+        .remove("sku");
     assert!(
         !valid(&json_schema, &missing),
         "every field is always present"

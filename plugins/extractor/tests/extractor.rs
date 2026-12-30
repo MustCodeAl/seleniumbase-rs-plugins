@@ -73,7 +73,7 @@ fn scripts(page: &RecordingPage) -> Vec<String> {
 
 #[test]
 fn defaults_and_bounds() {
-    let plugin = Extractor::configure(&Value::Null).unwrap();
+    let plugin = Extractor::configure(&Value::Null).expect("configure plugin");
     assert_eq!(*plugin.config(), ExtractorConfig::default());
     assert_eq!(plugin.config().min_repeats, 3);
     assert_eq!(plugin.config().max_nodes, 20_000);
@@ -83,7 +83,7 @@ fn defaults_and_bounds() {
         "extractor: unknown option `bogus`"
     );
     assert!(!plugin.config().auto_save);
-    let saved = Extractor::configure(&json!({ "auto_save": true })).unwrap();
+    let saved = Extractor::configure(&json!({ "auto_save": true })).expect("configure plugin");
     assert!(saved.config().auto_save);
     for (option, value) in [
         ("min_repeats", json!(1)),
@@ -123,14 +123,16 @@ fn it_declares_what_it_needs_and_optional_artifacts_write() {
         auto_save: true,
         ..ExtractorConfig::default()
     })
-    .unwrap();
+    .expect("construct instance");
     assert!(
         auto.metadata()
             .capabilities
             .covers(&Capability::ArtifactsWrite)
     );
     assert_eq!(extractor().requirements(), Requirements::empty());
-    let set = PluginSet::strict().with(extractor()).unwrap();
+    let set = PluginSet::strict()
+        .with(extractor())
+        .expect("register plugin in PluginSet");
     assert_eq!(set.task_names(), ["extractor"]);
     assert!(set.job_runner("extractor").is_ok());
     set.check(&LaunchContext {
@@ -148,7 +150,7 @@ fn discovery_types_each_candidate_from_its_samples() {
         DISCOVER,
         discovered(&[product_candidate(), cards_candidate()]),
     );
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     assert_eq!(schemas.len(), 2);
 
     let product = &schemas[0];
@@ -196,11 +198,14 @@ fn a_candidate_the_page_made_up_badly_is_dropped_not_trusted() {
     let mut no_count = cards_candidate();
     no_count["fields"][1]
         .as_object_mut()
-        .unwrap()
+        .expect("JSON value should be a mutable object")
         .remove("present");
     let mut table_without_item = cards_candidate();
     table_without_item["source"] = json!("table");
-    table_without_item.as_object_mut().unwrap().remove("item");
+    table_without_item
+        .as_object_mut()
+        .expect("JSON value should be a mutable object")
+        .remove("item");
     let page = RecordingPage::new().evaluating(
         DISCOVER,
         discovered(&[
@@ -211,7 +216,7 @@ fn a_candidate_the_page_made_up_badly_is_dropped_not_trusted() {
             cards_candidate(),
         ]),
     );
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     assert_eq!(schemas.len(), 1);
     assert_eq!(schemas[0].source, Source::Repeat);
 }
@@ -220,7 +225,7 @@ fn a_candidate_the_page_made_up_badly_is_dropped_not_trusted() {
 fn an_odd_reply_to_discovery_is_an_error() {
     for reply in [json!("nonsense"), json!({ "nothing": 1 }), Value::Null] {
         let page = RecordingPage::new().evaluating(DISCOVER, reply);
-        let error = block_on(extractor().discover(&page)).unwrap_err();
+        let error = block_on(extractor().discover(&page)).expect_err("discover should fail");
         assert!(error.to_string().contains("unexpected reply"), "{error}");
     }
 }
@@ -244,7 +249,7 @@ fn extraction_types_the_records_and_reports_the_scripts_own_errors() {
     );
     reply["errors"] = json!(["field title: invalid selector"]);
     let page = RecordingPage::new().evaluating(EXTRACT, reply);
-    let found = block_on(extractor().extract(&page, &schema)).unwrap();
+    let found = block_on(extractor().extract(&page, &schema)).expect("extract content");
     assert_eq!(
         found.records[0]["price"],
         json!({ "amount": 5, "currency": "USD" })
@@ -269,8 +274,8 @@ fn a_schema_is_checked_before_the_page_is_touched() {
         "source": "selectors",
         "fields": [{ "name": "a", "selector": "p\nq" }],
     }))
-    .unwrap();
-    let error = block_on(extractor().extract(&page, &schema)).unwrap_err();
+    .expect("deserialize JSON value");
+    let error = block_on(extractor().extract(&page, &schema)).expect_err("extract should fail");
     assert!(error.is_config(), "{error}");
     assert!(
         page.calls().is_empty(),
@@ -296,7 +301,7 @@ fn a_job_with_a_url_opens_it_discovers_and_extracts() {
                 &json!({ "url": "https://shop.test/p/1", "title": "Widget" }),
             ),
         );
-    let out = run(&page, &json!({ "url": "https://shop.test/p/1" })).unwrap();
+    let out = run(&page, &json!({ "url": "https://shop.test/p/1" })).expect("run operation");
     assert_eq!(out["url"], "https://shop.test/p/1");
     assert_eq!(out["title"], "Widget");
     assert_eq!(out["schema"]["source"], "json-ld");
@@ -323,12 +328,12 @@ fn source_prefers_one_kind_of_structure() {
             discovered(&[product_candidate(), cards_candidate()]),
         )
         .evaluating(EXTRACT, read(&json!([]), &Value::Null));
-    let out = run(&page, &json!({ "source": "repeat" })).unwrap();
+    let out = run(&page, &json!({ "source": "repeat" })).expect("run operation");
     assert_eq!(out["schema"]["source"], "repeat");
     let page = RecordingPage::new()
         .evaluating(DISCOVER, discovered(&[product_candidate()]))
         .evaluating(EXTRACT, read(&json!([]), &Value::Null));
-    let out = run(&page, &json!({ "source": "table" })).unwrap();
+    let out = run(&page, &json!({ "source": "table" })).expect("run operation");
     assert_eq!(
         out["schema"]["source"], "json-ld",
         "falls back to the best there is"
@@ -343,7 +348,7 @@ fn a_page_with_no_structure_gives_no_records_and_says_so() {
             EXTRACT,
             read(&json!([]), &json!({ "url": "u", "title": "t" })),
         );
-    let out = run(&page, &json!({})).unwrap();
+    let out = run(&page, &json!({})).expect("run operation");
     assert_eq!(out["records"], json!([]));
     assert!(out.get("schema").is_none());
     assert_eq!(
@@ -371,7 +376,7 @@ fn a_select_map_reads_exactly_those_selectors_without_discovering() {
             },
         }),
     )
-    .unwrap();
+    .expect("run operation");
     assert_eq!(
         out["records"][0]["price"],
         json!({ "amount": 5.25, "currency": "USD" })
@@ -386,9 +391,9 @@ fn a_select_map_reads_exactly_those_selectors_without_discovering() {
 fn selectors_travel_as_json_and_cannot_leave_their_string() {
     let page = RecordingPage::new().evaluating(EXTRACT, read(&json!([{ "x": "y" }]), &Value::Null));
     let selector = "a[title=\"</script>\"]'));alert(1);//";
-    run(&page, &json!({ "select": { "x": selector } })).unwrap();
+    run(&page, &json!({ "select": { "x": selector } })).expect("run operation");
     let script = &scripts(&page)[0];
-    let literal = serde_json::to_string(selector).unwrap();
+    let literal = serde_json::to_string(selector).expect("serialize JSON to string");
     assert!(script.contains(&literal), "{script}");
     assert!(!script.replace(&literal, "").contains("alert(1);//"));
 }
@@ -412,7 +417,7 @@ fn page_parts_alone_need_no_schema_and_come_back_as_asked() {
         &page,
         &json!({ "links": true, "tables": true, "meta": true, "text": true }),
     )
-    .unwrap();
+    .expect("run operation");
     assert_eq!(out["links"][0]["href"], "https://s.test/a");
     assert_eq!(out["tables"][0]["rows"], json!([["1"]]));
     assert_eq!(out["meta"]["description"], "d");
@@ -429,7 +434,7 @@ fn page_parts_alone_need_no_schema_and_come_back_as_asked() {
 
 #[test]
 fn a_given_schema_is_applied_as_it_is() {
-    let schema = serde_json::to_value(cards_schema()).unwrap();
+    let schema = serde_json::to_value(cards_schema()).expect("serialize to JSON value");
     let page = RecordingPage::new().evaluating(
         EXTRACT,
         read(
@@ -437,7 +442,7 @@ fn a_given_schema_is_applied_as_it_is() {
             &Value::Null,
         ),
     );
-    let out = run(&page, &json!({ "schema": schema })).unwrap();
+    let out = run(&page, &json!({ "schema": schema })).expect("run operation");
     assert_eq!(out["schema"]["item"], ".card");
     assert_eq!(scripts(&page).len(), 1);
 }
@@ -456,7 +461,7 @@ fn a_bad_job_fails_before_the_page_is_touched() {
         json!("https://a.test/"),
         json!({ "schema": { "source": "repeat", "fields": [] } }),
     ] {
-        let error = run(&page, &job).unwrap_err();
+        let error = run(&page, &job).expect_err("run should fail");
         assert!(error.is_config(), "{job}: {error}");
     }
     assert!(page.calls().is_empty(), "{:?}", page.calls());
@@ -465,7 +470,7 @@ fn a_bad_job_fails_before_the_page_is_touched() {
 #[test]
 fn an_odd_reply_to_the_read_is_an_error_not_a_panic() {
     let page = RecordingPage::new().evaluating(EXTRACT, json!("nonsense"));
-    let error = run(&page, &json!({ "select": { "a": "p" } })).unwrap_err();
+    let error = run(&page, &json!({ "select": { "a": "p" } })).expect_err("run should fail");
     assert!(error.to_string().contains("unexpected reply"), "{error}");
 }
 
@@ -474,7 +479,7 @@ fn a_truncated_page_says_so() {
     let mut reply = read(&json!([]), &Value::Null);
     reply["truncated"] = json!(true);
     let page = RecordingPage::new().evaluating(EXTRACT, reply);
-    let out = run(&page, &json!({ "select": { "a": "p" } })).unwrap();
+    let out = run(&page, &json!({ "select": { "a": "p" } })).expect("run operation");
     assert_eq!(out["truncated"], true);
 }
 
@@ -544,7 +549,9 @@ fn shop_page() -> RecordingPage {
 
 #[test]
 fn the_task_reads_each_url_in_one_tab_and_records_a_line_per_page() {
-    let set = PluginSet::strict().with(extractor()).unwrap();
+    let set = PluginSet::strict()
+        .with(extractor())
+        .expect("register plugin in PluginSet");
     let browser = OneTab::new(shop_page());
     let input = json!({
         "urls": ["https://shop.test/1", "https://shop.test/2"],
@@ -552,7 +559,7 @@ fn the_task_reads_each_url_in_one_tab_and_records_a_line_per_page() {
     });
     let (summary, lines) = run_task(&set, &browser, &input);
     assert_eq!(
-        summary.unwrap(),
+        summary.expect("build summary"),
         json!({ "total": 2, "ok": 2, "failed": 0, "records": 4 })
     );
     assert_eq!(lines.len(), 2);
@@ -582,7 +589,9 @@ fn the_task_reads_each_url_in_one_tab_and_records_a_line_per_page() {
 
 #[test]
 fn a_page_that_fails_does_not_stop_the_others() {
-    let set = PluginSet::strict().with(extractor()).unwrap();
+    let set = PluginSet::strict()
+        .with(extractor())
+        .expect("register plugin in PluginSet");
     let browser = OneTab::new(shop_page());
     // The second job navigates, but its read gets no usable answer: a select
     // map asks for a schema the canned page accepts, so make it fail instead
@@ -594,7 +603,7 @@ fn a_page_that_fails_does_not_stop_the_others() {
     ]});
     let (summary, lines) = run_task(&set, &browser, &input);
     assert_eq!(
-        summary.unwrap(),
+        summary.expect("build summary"),
         json!({ "total": 3, "ok": 2, "failed": 1, "records": 4 })
     );
     assert_eq!(lines[1]["index"], 1);
@@ -602,7 +611,7 @@ fn a_page_that_fails_does_not_stop_the_others() {
     assert!(
         lines[1]["error"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("`item` needs a `select` map")
     );
     assert!(lines[2]["records"].is_array());
@@ -610,7 +619,9 @@ fn a_page_that_fails_does_not_stop_the_others() {
 
 #[test]
 fn the_task_input_is_checked_before_a_tab_is_opened() {
-    let set = PluginSet::strict().with(extractor()).unwrap();
+    let set = PluginSet::strict()
+        .with(extractor())
+        .expect("register plugin in PluginSet");
     let many: Vec<String> = (0..10_001).map(|n| format!("https://a.test/{n}")).collect();
     for input in [
         json!({}),
@@ -644,11 +655,11 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
     grants.insert(Capability::PageEvaluate);
     let set = PluginSet::strict()
         .with_grants(extractor(), grants)
-        .unwrap();
+        .expect("register plugin with grants");
     let browser = OneTab::new(shop_page());
     let input = json!({ "urls": ["https://shop.test/1", "https://shop.test/2"] });
     let (summary, lines) = run_task(&set, &browser, &input);
-    let error = summary.unwrap_err();
+    let error = summary.expect_err("summary should fail");
     assert!(
         matches!(error, PluginError::Capability { .. })
             && error.to_string().contains("page.navigate"),
@@ -663,21 +674,23 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
 
 #[test]
 fn the_task_extracts_markdown_and_waits_for_selector() {
-    let set = PluginSet::new().with(extractor()).unwrap();
+    let set = PluginSet::new()
+        .with(extractor())
+        .expect("register plugin in PluginSet");
     let page = RecordingPage::new()
         .evaluating(EXTRACT, read(&json!([]), &Value::Null))
         .evaluating(
             "const article",
             json!("# Headline\n\nArticle body content."),
         );
-    let runner = set.job_runner("extractor").unwrap();
+    let runner = set.job_runner("extractor").expect("build job runner");
     let job = json!({
         "url": "https://a.test/article",
         "wait_for": "article",
         "scroll_y": true,
         "markdown": true,
     });
-    let result = block_on(runner.run_job(&page, &job)).unwrap();
+    let result = block_on(runner.run_job(&page, &job)).expect("run batcher job");
     assert_eq!(result["markdown"], "# Headline\n\nArticle body content.");
     assert!(
         page.calls()
@@ -691,8 +704,10 @@ fn auto_save_writes_artifacts_when_granted_and_fails_without_capability() {
         auto_save: true,
         ..ExtractorConfig::default()
     })
-    .unwrap();
-    let set = PluginSet::strict().with(plugin.clone()).unwrap();
+    .expect("construct instance");
+    let set = PluginSet::strict()
+        .with(plugin.clone())
+        .expect("register plugin in PluginSet");
     let browser = OneTab::new(shop_page());
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -704,10 +719,13 @@ fn auto_save_writes_artifacts_when_granted_and_fails_without_capability() {
     let artifacts_clone = Arc::clone(&artifacts);
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt)
         .with_artifacts(artifacts_clone);
-    let summary = block_on(set.task("extractor").unwrap().run(&cx)).unwrap();
+    let summary =
+        block_on(set.task("extractor").expect("run plugin task").run(&cx)).expect("run operation");
     assert_eq!(summary["ok"], 1);
-    let saved_bytes = artifacts.get("extractor/page-0000.json").unwrap();
-    let saved: Value = serde_json::from_slice(&saved_bytes).unwrap();
+    let saved_bytes = artifacts
+        .get("extractor/page-0000.json")
+        .expect("entry should be present");
+    let saved: Value = serde_json::from_slice(&saved_bytes).expect("parse JSON bytes");
     assert_eq!(saved["index"], 0);
     assert_eq!(
         saved["records"],
@@ -718,10 +736,18 @@ fn auto_save_writes_artifacts_when_granted_and_fails_without_capability() {
     grants.insert(Capability::Task);
     grants.insert(Capability::PageEvaluate);
     grants.insert(Capability::PageNavigate);
-    let denied_set = PluginSet::new().with_grants(plugin, grants).unwrap();
+    let denied_set = PluginSet::new()
+        .with_grants(plugin, grants)
+        .expect("register plugin with grants");
     let denied_cx = TaskContext::new(&browser, &input, &sink, &denied_set, &clock, &NoPrompt)
         .with_artifacts(artifacts);
-    let err = block_on(denied_set.task("extractor").unwrap().run(&denied_cx)).unwrap_err();
+    let err = block_on(
+        denied_set
+            .task("extractor")
+            .expect("run plugin task")
+            .run(&denied_cx),
+    )
+    .expect_err("run should fail");
     assert!(
         matches!(err, PluginError::Capability { ref capability, .. } if capability == "artifacts.write"),
         "{err:?}"

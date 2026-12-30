@@ -309,10 +309,14 @@ fn context(engine: Engine, family: BrowserFamily) -> LaunchContext {
 
 #[test]
 fn the_set_passes_the_check_on_the_cdp_engine() {
-    let set = PluginSet::strict().with(with_password(config())).unwrap();
+    let set = PluginSet::strict()
+        .with(with_password(config()))
+        .expect("register plugin in PluginSet");
     let launch = context(Engine::Cdp, BrowserFamily::Chromium);
-    set.check(&launch).unwrap();
-    set.check_with(&launch, &HostInfo::cdp()).unwrap();
+    set.check(&launch)
+        .expect("plugin compatibility check should succeed");
+    set.check_with(&launch, &HostInfo::cdp())
+        .expect("plugin compatibility check should succeed");
 }
 
 #[test]
@@ -320,12 +324,14 @@ fn a_webdriver_host_refuses_the_task_like_every_other_task_plugin() {
     // `HostInfo::supports` offers no tasks on WebDriver yet, so the set is
     // refused there for `task`, before any browser starts. Nothing else of
     // the plugin is a problem: it asks for no browser capability.
-    let set = PluginSet::strict().with(with_password(config())).unwrap();
+    let set = PluginSet::strict()
+        .with(with_password(config()))
+        .expect("register plugin in PluginSet");
     for family in [BrowserFamily::Chromium, BrowserFamily::Firefox] {
         let launch = context(Engine::WebDriver, family);
         let error = set
             .check_with(&launch, &HostInfo::webdriver(family))
-            .unwrap_err();
+            .expect_err("check with should fail");
         assert!(
             matches!(&error, PluginError::Unsupported { capability, .. } if capability == "task"),
             "{family:?}: {error:?}"
@@ -342,13 +348,18 @@ fn it_registers_and_its_options_are_checked_when_the_set_is_built() {
         "user": "me@example.com",
         "password_env": UNSET,
     }));
-    let error = registry.plugin_set(&[spec]).unwrap_err().to_string();
+    let error = registry
+        .plugin_set(&[spec])
+        .expect_err("plugin set should fail")
+        .to_string();
     assert!(error.contains(UNSET), "{error}");
 }
 
 #[test]
 fn the_set_offers_the_task() {
-    let set = PluginSet::strict().with(with_password(config())).unwrap();
+    let set = PluginSet::strict()
+        .with(with_password(config()))
+        .expect("register plugin in PluginSet");
     assert_eq!(set.names(), ["imap"]);
     assert_eq!(set.task_names(), ["imap"]);
     assert!(set.task("imap").is_ok());
@@ -356,14 +367,16 @@ fn the_set_offers_the_task() {
 
 #[test]
 fn a_bad_task_input_fails_before_any_connection() {
-    let set = PluginSet::strict().with(with_password(config())).unwrap();
+    let set = PluginSet::strict()
+        .with(with_password(config()))
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::default();
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({ "since_secs": 0 });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let error = block_on(set.task("imap").unwrap().run(&cx))
-        .unwrap_err()
+    let error = block_on(set.task("imap").expect("run plugin task").run(&cx))
+        .expect_err("run should fail")
         .to_string();
     assert!(error.contains("since_secs"), "{error}");
     assert!(

@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(raw[0]["headline"], "Rust Concurrency Revolution");
         assert_eq!(raw[1]["headline"], "Zero-Cost Browser Automation");
 
-        let articles: Vec<Article> = extract_json_ld(html).unwrap();
+        let articles: Vec<Article> = extract_json_ld(html).expect("extract json ld should succeed");
         assert_eq!(articles.len(), 2);
         assert_eq!(articles[0].author, "Alice");
         assert_eq!(articles[1].author, "Bob");

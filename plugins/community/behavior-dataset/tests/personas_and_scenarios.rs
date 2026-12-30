@@ -11,7 +11,7 @@ use seleniumbase_rs_plugin_behavior_dataset::{
 fn all_personas_and_scenarios_enumerate_parse_and_roundtrip() {
     assert_eq!(PersonaKind::ALL.len(), 6);
     for kind in PersonaKind::ALL {
-        let parsed: PersonaKind = kind.to_string().parse().unwrap();
+        let parsed: PersonaKind = kind.to_string().parse().expect("parse value");
         assert_eq!(parsed, kind);
         let profile = PersonaProfile::sample(kind, 7);
         assert!(profile.to_behavior().is_ok());
@@ -19,13 +19,13 @@ fn all_personas_and_scenarios_enumerate_parse_and_roundtrip() {
 
     assert_eq!(ScenarioKind::ALL.len(), 5);
     for scenario in ScenarioKind::ALL {
-        let parsed: ScenarioKind = scenario.to_string().parse().unwrap();
+        let parsed: ScenarioKind = scenario.to_string().parse().expect("parse value");
         assert_eq!(parsed, scenario);
     }
 
     assert_eq!(ExportFormat::ALL.len(), 5);
     for fmt in ExportFormat::ALL {
-        let parsed: ExportFormat = fmt.to_string().parse().unwrap();
+        let parsed: ExportFormat = fmt.to_string().parse().expect("parse value");
         assert_eq!(parsed, fmt);
     }
 
@@ -68,7 +68,8 @@ fn every_persona_and_scenario_combination_simulates_cleanly() {
     for persona in PersonaKind::ALL {
         for scenario in ScenarioKind::ALL {
             let profile = PersonaProfile::sample(persona, 42);
-            let out = simulate_scenario(&profile, scenario, 42).unwrap();
+            let out = simulate_scenario(&profile, scenario, 42)
+                .expect("simulate scenario should succeed");
             assert!(
                 !out.events.is_empty(),
                 "simulation should emit events for {persona:?}/{scenario:?}"
@@ -111,7 +112,8 @@ fn typos_and_backspaces_reconstruct_exact_original_text() {
     for seed in 1..=30 {
         let mut profile = PersonaProfile::sample(PersonaKind::DistractedBrowser, seed);
         profile.typo_rate = 0.2;
-        let out = simulate_scenario(&profile, ScenarioKind::FormEntry, seed).unwrap();
+        let out = simulate_scenario(&profile, ScenarioKind::FormEntry, seed)
+            .expect("simulate scenario should succeed");
         let reconstructed = reconstruct_field_texts(&out.events);
         assert_eq!(reconstructed, out.expected_texts, "seed {seed}");
 
@@ -151,26 +153,34 @@ fn generation_is_deterministic_per_seed_and_diverse_across_seeds() {
     };
 
     let batch_a1 = DatasetBatchGenerator::new(cfg_a.clone())
-        .unwrap()
+        .expect("construct instance")
         .generate()
-        .unwrap();
+        .expect("generate output");
     let batch_a2 = DatasetBatchGenerator::new(cfg_a)
-        .unwrap()
+        .expect("construct instance")
         .generate()
-        .unwrap();
+        .expect("generate output");
     let batch_b = DatasetBatchGenerator::new(cfg_b)
-        .unwrap()
+        .expect("construct instance")
         .generate()
-        .unwrap();
+        .expect("generate output");
 
     assert_eq!(batch_a1, batch_a2);
     assert_eq!(
-        batch_a1.to_jsonl_events().unwrap(),
-        batch_a2.to_jsonl_events().unwrap()
+        batch_a1
+            .to_jsonl_events()
+            .expect("to jsonl events should succeed"),
+        batch_a2
+            .to_jsonl_events()
+            .expect("to jsonl events should succeed")
     );
     assert_eq!(
-        batch_a1.to_csv_features().unwrap(),
-        batch_a2.to_csv_features().unwrap()
+        batch_a1
+            .to_csv_features()
+            .expect("to csv features should succeed"),
+        batch_a2
+            .to_csv_features()
+            .expect("to csv features should succeed")
     );
 
     assert_ne!(batch_a1.samples[0].events, batch_b.samples[0].events);

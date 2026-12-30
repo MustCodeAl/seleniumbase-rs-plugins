@@ -352,7 +352,8 @@ mod tests {
 
     #[test]
     fn a_per_launch_instance_starts_with_no_origins_and_the_same_options() {
-        let shield = Shield::new(ShieldConfig::new().block_hosts(["a.example"])).unwrap();
+        let shield = Shield::new(ShieldConfig::new().block_hosts(["a.example"]))
+            .expect("construct instance");
         shield.remember_origin("https://seen.example/");
         assert_eq!(shield.per_launch().expect("an instance").name(), "shield");
         let fresh = shield.fresh();
@@ -366,7 +367,7 @@ mod tests {
     #[cfg(feature = "tor")]
     #[test]
     fn tor_option_adds_proxy_and_context_capabilities_only_when_enabled() {
-        let plain = Shield::new(ShieldConfig::new()).unwrap();
+        let plain = Shield::new(ShieldConfig::new()).expect("construct instance");
         assert!(
             !plain
                 .metadata()
@@ -375,7 +376,7 @@ mod tests {
         );
         assert!(!plain.metadata().capabilities.covers(&Capability::Contexts));
 
-        let with_tor = Shield::new(ShieldConfig::new().with_tor()).unwrap();
+        let with_tor = Shield::new(ShieldConfig::new().with_tor()).expect("construct instance");
         assert!(
             with_tor
                 .metadata()

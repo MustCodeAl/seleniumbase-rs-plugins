@@ -267,30 +267,31 @@ mod tests {
     fn sweeps_dead_profiles_and_spares_active_unrelated_and_symlinks() {
         use std::os::unix::fs::symlink;
 
-        let root = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().expect("create temp directory");
         let dead_dir = root.path().join("sb-cdp-dead01");
-        fs::create_dir(&dead_dir).unwrap();
-        symlink("localhost-999999999", dead_dir.join("SingletonLock")).unwrap();
+        fs::create_dir(&dead_dir).expect("create directory");
+        symlink("localhost-999999999", dead_dir.join("SingletonLock"))
+            .expect("symlink should succeed");
 
         let live_dir = root.path().join("sb-cdp-live01");
-        fs::create_dir(&live_dir).unwrap();
+        fs::create_dir(&live_dir).expect("create directory");
         symlink(
             format!("localhost-{}", std::process::id()),
             live_dir.join("SingletonLock"),
         )
-        .unwrap();
+        .expect("symlink should succeed");
 
         let unlocked_recent = root.path().join("sb-cdp-recent01");
-        fs::create_dir(&unlocked_recent).unwrap();
+        fs::create_dir(&unlocked_recent).expect("create directory");
 
         let unrelated = root.path().join("user-notes");
-        fs::create_dir(&unrelated).unwrap();
+        fs::create_dir(&unrelated).expect("create directory");
 
-        let target_root = tempfile::tempdir().unwrap();
+        let target_root = tempfile::tempdir().expect("create temp directory");
         let target_dir = target_root.path().join("real-target");
-        fs::create_dir(&target_dir).unwrap();
+        fs::create_dir(&target_dir).expect("create directory");
         let symlink_profile = root.path().join("sb-cdp-symlink01");
-        symlink(&target_dir, &symlink_profile).unwrap();
+        symlink(&target_dir, &symlink_profile).expect("symlink should succeed");
 
         let report = sweep_stale_profiles(root.path(), Duration::from_secs(3_600));
         assert_eq!(report.removed, 1);

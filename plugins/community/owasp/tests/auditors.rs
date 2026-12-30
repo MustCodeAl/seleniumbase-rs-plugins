@@ -222,7 +222,7 @@ fn cors_auditor_flags_wildcard_with_credentials_null_and_reflected_origin() {
 fn cookie_auditor_checks_flags_prefixes_broad_domain_and_redaction() {
     let parsed =
         SetCookie::parse("JSESSIONID=secret123; Path=/; SameSite=None; Domain=.example.com")
-            .unwrap();
+            .expect("parse value");
     assert_eq!(parsed.name, "JSESSIONID");
     assert_eq!(parsed.same_site, Some(SameSite::None));
     assert!(!parsed.http_only);
@@ -291,7 +291,7 @@ fn jwt_auditor_decodes_passively_and_flags_alg_none_missing_exp_and_pii() {
         Some("localStorage:auth"),
         Some(1_700_000_000),
     )
-    .unwrap();
+    .expect("audit jwt should succeed");
     assert_eq!(res.decoded.alg.as_deref(), Some("none"));
     let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
     for expected in [
@@ -315,7 +315,8 @@ fn jwt_auditor_decodes_passively_and_flags_alg_none_missing_exp_and_pii() {
         r#"{"iss":"https://auth.example.com","sub":"user-99","aud":"api","iat":1700000000,"exp":1700003600}"#,
         "c2lnbmF0dXJl",
     );
-    let ok = audit_jwt(&valid_jwt, Some("Authorization"), Some(1_700_000_100)).unwrap();
+    let ok = audit_jwt(&valid_jwt, Some("Authorization"), Some(1_700_000_100))
+        .expect("audit jwt should succeed");
     assert!(
         ok.findings.is_empty(),
         "expected clean JWT, got {:?}",
@@ -419,10 +420,18 @@ fn sca_auditor_identifies_eol_and_current_client_libraries() {
         assert!(names.contains(&lib), "missing {lib} in {names:?}");
     }
 
-    let react = sca.components.iter().find(|c| c.name == "react").unwrap();
+    let react = sca
+        .components
+        .iter()
+        .find(|c| c.name == "react")
+        .expect("matching item should exist");
     assert_eq!(react.status, ComponentStatus::Current);
 
-    let lodash = sca.components.iter().find(|c| c.name == "lodash").unwrap();
+    let lodash = sca
+        .components
+        .iter()
+        .find(|c| c.name == "lodash")
+        .expect("matching item should exist");
     assert_eq!(lodash.status, ComponentStatus::VulnerableOrEol);
 
     assert!(sca.findings.iter().all(|f| {

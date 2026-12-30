@@ -30,7 +30,7 @@ fn cdp() -> LaunchContext {
 
 #[test]
 fn no_options_means_the_defaults() {
-    let plugin = Batcher::configure(&Value::Null).unwrap();
+    let plugin = Batcher::configure(&Value::Null).expect("configure plugin");
     let config = plugin.config();
     assert_eq!(*config, BatcherConfig::default());
     assert_eq!(config.concurrency, 2);
@@ -77,12 +77,12 @@ fn every_limit_is_checked_at_both_ends() {
         "concurrency": 32, "chunk_size": 10_000, "job_timeout_secs": 3600, "retries": 3,
         "backoff_ms": 60_000, "max_jobs": 1_000_000,
     }))
-    .unwrap();
+    .expect("configure plugin");
     Batcher::configure(
         &json!({ "concurrency": 1, "chunk_size": 1, "job_timeout_secs": 1,
         "retries": 0, "backoff_ms": 0, "max_jobs": 1 }),
     )
-    .unwrap();
+    .expect("configure plugin");
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn a_runner_name_must_be_a_plugin_name() {
         let message = config_error(&json!({ "runner": runner }));
         assert!(message.contains("`runner`"), "{runner:?}: {message}");
     }
-    Batcher::configure(&json!({ "runner": "extractor" })).unwrap();
+    Batcher::configure(&json!({ "runner": "extractor" })).expect("configure plugin");
 }
 
 #[test]
@@ -144,11 +144,13 @@ fn it_declares_its_category_and_capabilities() {
 
 #[test]
 fn a_named_runner_becomes_a_dependency() {
-    let plugin = Batcher::configure(&json!({ "runner": "fetcher" })).unwrap();
+    let plugin = Batcher::configure(&json!({ "runner": "fetcher" })).expect("configure plugin");
     let meta = plugin.metadata();
     assert_eq!(meta.requires, ["fetcher"]);
-    let set = PluginSet::strict().with(plugin).unwrap();
-    let error = set.check(&cdp()).unwrap_err();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    let error = set.check(&cdp()).expect_err("check should fail");
     assert!(
         matches!(&error, PluginError::MissingDependency { plugin, missing }
             if plugin == "batcher" && missing == "fetcher"),
@@ -158,7 +160,8 @@ fn a_named_runner_becomes_a_dependency() {
 
 #[test]
 fn a_resume_file_is_declared_as_a_file_the_plugin_reads_and_writes() {
-    let plugin = Batcher::configure(&json!({ "resume_file": "out/done.jsonl" })).unwrap();
+    let plugin =
+        Batcher::configure(&json!({ "resume_file": "out/done.jsonl" })).expect("configure plugin");
     let scope = PathScope::Declared(vec![PathBuf::from("out/done.jsonl")]);
     let meta = plugin.metadata();
     assert!(
@@ -166,7 +169,9 @@ fn a_resume_file_is_declared_as_a_file_the_plugin_reads_and_writes() {
             .covers(&Capability::HostFsRead(scope.clone()))
     );
     assert!(meta.capabilities.covers(&Capability::HostFsWrite(scope)));
-    let plain = Batcher::configure(&Value::Null).unwrap().metadata();
+    let plain = Batcher::configure(&Value::Null)
+        .expect("configure plugin")
+        .metadata();
     assert!(
         !plain
             .capabilities
@@ -178,8 +183,11 @@ fn a_resume_file_is_declared_as_a_file_the_plugin_reads_and_writes() {
 fn it_registers_and_runs_on_chromium_over_cdp_only() {
     let registry = Registry::new().with(Descriptor::of::<Batcher>());
     assert_eq!(registry.names(), ["batcher"]);
-    let set = registry.plugin_set(&[PluginSpec::new("batcher")]).unwrap();
-    set.check(&cdp()).unwrap();
+    let set = registry
+        .plugin_set(&[PluginSpec::new("batcher")])
+        .expect("build plugin set");
+    set.check(&cdp())
+        .expect("plugin compatibility check should succeed");
     let firefox = LaunchContext {
         family: BrowserFamily::Firefox,
         ..cdp()

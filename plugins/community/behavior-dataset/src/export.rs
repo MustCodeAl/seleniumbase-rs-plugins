@@ -304,9 +304,27 @@ mod tests {
             config: crate::dataset::DatasetConfig::default(),
             samples: Vec::new(),
         };
-        assert_eq!(empty.to_jsonl_samples().unwrap(), "");
-        assert_eq!(empty.to_jsonl_events().unwrap(), "");
-        assert_eq!(empty.to_csv_events().unwrap(), CSV_EVENTS_HEADER);
-        assert_eq!(empty.to_csv_features().unwrap(), CSV_FEATURES_HEADER);
+        assert_eq!(
+            empty
+                .to_jsonl_samples()
+                .expect("to jsonl samples should succeed"),
+            ""
+        );
+        assert_eq!(
+            empty
+                .to_jsonl_events()
+                .expect("to jsonl events should succeed"),
+            ""
+        );
+        assert_eq!(
+            empty.to_csv_events().expect("to csv events should succeed"),
+            CSV_EVENTS_HEADER
+        );
+        assert_eq!(
+            empty
+                .to_csv_features()
+                .expect("to csv features should succeed"),
+            CSV_FEATURES_HEADER
+        );
     }
 }

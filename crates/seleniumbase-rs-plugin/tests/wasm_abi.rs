@@ -52,7 +52,7 @@ fn a_module_with_every_export_becomes_a_working_plugin() {
             r#"[{"code":"window.demo = 1","hosts":["example.com","example.org"]},{"code":"window.all = 1","hosts":"everywhere"}]"#,
         )
         .json("sbrs_blocked_urls", r#"["*.png","*://ads.example.com/*"]"#);
-    let plugin = load(&module).unwrap();
+    let plugin = load(&module).expect("load state or data");
 
     assert_eq!(plugin.name(), "demo");
     assert_eq!(plugin.requirements(), Requirements::CHROMIUM_ONLY);
@@ -62,37 +62,43 @@ fn a_module_with_every_export_becomes_a_working_plugin() {
     assert_eq!(plugin.launch_args(), ["--lang=de", "--mute-audio"]);
     assert_eq!(plugin.blocked_urls(), ["*.png", "*://ads.example.com/*"]);
 
-    let set = PluginSet::new().with(plugin).unwrap();
-    set.check(&chromium()).unwrap();
+    let set = PluginSet::new()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    set.check(&chromium())
+        .expect("plugin compatibility check should succeed");
 
     let mut settings = LaunchSettings::default();
     settings.args.push("--existing".into());
-    block_on(set.before_launch(&mut settings)).unwrap();
+    block_on(set.before_launch(&mut settings)).expect("before_launch hook should succeed");
     assert_eq!(settings.args, ["--existing", "--lang=de", "--mute-audio"]);
 
     let page = RecordingPage::new();
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
     assert_eq!(
         page.calls(),
         [
-            Call::InitScript(demo.init_script().unwrap()),
-            Call::InitScript(all.init_script().unwrap()),
+            Call::InitScript(demo.init_script().expect("init script should succeed")),
+            Call::InitScript(all.init_script().expect("init script should succeed")),
             Call::Send("Network.enable".into(), json!({})),
             Call::BlockUrls(vec!["*.png".into(), "*://ads.example.com/*".into()]),
         ]
     );
 
     let browser = RecordingBrowser::new();
-    block_on(set.on_browser(&browser)).unwrap();
+    block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
     assert_eq!(browser.calls(), Vec::<Call>::new());
 }
 
 #[test]
 fn a_module_that_blocks_urls_needs_a_chromium_browser() {
     let module = Module::named("blocker").json("sbrs_blocked_urls", r#"["*.png"]"#);
-    let set = PluginSet::new().with(load(&module).unwrap()).unwrap();
-    set.check(&chromium()).unwrap();
-    let error = set.check(&firefox()).unwrap_err();
+    let set = PluginSet::new()
+        .with(load(&module).expect("load state or data"))
+        .expect("register plugin in PluginSet");
+    set.check(&chromium())
+        .expect("plugin compatibility check should succeed");
+    let error = set.check(&firefox()).expect_err("check should fail");
     assert!(
         matches!(&error, PluginError::Requirement { plugin, .. } if plugin == "blocker"),
         "{error}"
@@ -101,20 +107,23 @@ fn a_module_that_blocks_urls_needs_a_chromium_browser() {
 
 #[test]
 fn a_module_with_only_a_name_is_a_plugin_that_does_nothing() {
-    let plugin = load(&Module::named("quiet")).unwrap();
+    let plugin = load(&Module::named("quiet")).expect("load state or data");
     assert_eq!(plugin.name(), "quiet");
     assert_eq!(plugin.requirements(), Requirements::empty());
     assert_eq!(plugin.packages(), Vec::<Package>::new());
     assert!(plugin.launch_args().is_empty(), "expected no launch args");
     assert!(plugin.blocked_urls().is_empty(), "expected no blocked URLs");
 
-    let set = PluginSet::new().with(plugin).unwrap();
-    set.check(&firefox()).unwrap();
+    let set = PluginSet::new()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
+    set.check(&firefox())
+        .expect("plugin compatibility check should succeed");
     let mut settings = LaunchSettings::default();
-    block_on(set.before_launch(&mut settings)).unwrap();
+    block_on(set.before_launch(&mut settings)).expect("before_launch hook should succeed");
     assert_eq!(settings, LaunchSettings::default());
     let page = RecordingPage::new();
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
     assert_eq!(page.calls(), Vec::<Call>::new());
 }
 
@@ -124,7 +133,7 @@ fn empty_lists_are_the_same_as_missing_exports() {
         .json("sbrs_launch_args", "[]")
         .json("sbrs_scripts", "[]")
         .json("sbrs_blocked_urls", "[]");
-    let plugin = load(&module).unwrap();
+    let plugin = load(&module).expect("load state or data");
     assert_eq!(plugin.requirements(), Requirements::empty());
     assert!(plugin.packages().is_empty(), "expected no packages");
 }
@@ -135,7 +144,7 @@ fn a_string_that_ends_at_the_last_byte_of_the_memory_is_read() {
         .version(1)
         .bytes_at(65_532, b"\"ab\"")
         .packed("sbrs_name", 65_532, 4);
-    assert_eq!(load(&module).unwrap().name(), "ab");
+    assert_eq!(load(&module).expect("load state or data").name(), "ab");
 }
 
 #[test]
@@ -143,34 +152,36 @@ fn json_whitespace_around_the_value_is_fine() {
     let module = Module::bare()
         .version(1)
         .json("sbrs_name", " \n\"spaced\"\t ");
-    assert_eq!(load(&module).unwrap().name(), "spaced");
+    assert_eq!(load(&module).expect("load state or data").name(), "spaced");
 }
 
 #[test]
 fn exports_that_do_not_start_with_sbrs_are_ignored() {
     let module = Module::named("tidy").fields(r#"(func (export "helper"))"#);
-    assert_eq!(load(&module).unwrap().name(), "tidy");
+    assert_eq!(load(&module).expect("load state or data").name(), "tidy");
 }
 
 #[test]
 fn a_plugin_from_a_module_joins_a_set_like_any_other() {
-    let first = load(&Module::named("twin")).unwrap();
-    let second = load(&Module::named("twin")).unwrap();
+    let first = load(&Module::named("twin")).expect("load state or data");
+    let second = load(&Module::named("twin")).expect("load state or data");
     let error = PluginSet::new()
         .with(first)
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(second)
-        .unwrap_err();
+        .expect_err("with should fail");
     assert!(matches!(error, PluginError::DuplicateName(name) if name == "twin"));
 }
 
 #[test]
 fn a_failing_command_names_the_plugin_and_the_hook() {
     let module = Module::named("blocker").json("sbrs_blocked_urls", r#"["*.png"]"#);
-    let set = PluginSet::new().with(load(&module).unwrap()).unwrap();
+    let set = PluginSet::new()
+        .with(load(&module).expect("load state or data"))
+        .expect("register plugin in PluginSet");
     let page = RecordingPage::new().failing("block_urls");
     let error = block_on(set.on_page_created(&page))
-        .unwrap_err()
+        .expect_err("on page created should fail")
         .to_string();
     assert!(
         error.contains("blocker") && error.contains("on_page_created"),
@@ -297,7 +308,7 @@ fn an_unknown_sbrs_export_is_an_error_not_silence() {
 #[test]
 fn bytes_that_are_not_a_module_are_refused() {
     for bytes in [&b""[..], b"hello", b"\0asm", b"\0asm\x01\0\0\0\xff\xff\xff"] {
-        let error = WasmPlugin::from_bytes(bytes).unwrap_err();
+        let error = WasmPlugin::from_bytes(bytes).expect_err("WasmPlugin::from_bytes should fail");
         assert!(matches!(error, WasmError::InvalidModule(_)), "{error}");
     }
 }
@@ -305,7 +316,8 @@ fn bytes_that_are_not_a_module_are_refused() {
 #[test]
 fn the_text_format_is_not_accepted() {
     // Reject text format because the host must not run a WAT parser on untrusted input.
-    let error = WasmPlugin::from_bytes(b"(module)").unwrap_err();
+    let error =
+        WasmPlugin::from_bytes(b"(module)").expect_err("WasmPlugin::from_bytes should fail");
     assert!(matches!(error, WasmError::InvalidModule(_)), "{error}");
 }
 
@@ -313,7 +325,8 @@ fn the_text_format_is_not_accepted() {
 fn a_module_larger_than_the_limit_is_refused() {
     let wasm = Module::named("big").build();
     let limits = Limits::builder().max_module_bytes(wasm.len() - 1).build();
-    let error = WasmPlugin::from_bytes_with(&wasm, &limits).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&wasm, &limits)
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(matches!(error, WasmError::ModuleTooLarge { .. }), "{error}");
     let limits = Limits::builder().max_module_bytes(wasm.len()).build();
     assert!(WasmPlugin::from_bytes_with(&wasm, &limits).is_ok());
@@ -356,7 +369,8 @@ fn a_module_that_starts_with_too_much_memory_is_refused() {
     assert!(matches!(error, WasmError::MemoryTooLarge { .. }), "{error}");
 
     let limits = Limits::builder().max_memory_bytes(1000 * 65_536).build();
-    let error = WasmPlugin::from_bytes_with(&module.build(), &limits).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&module.build(), &limits)
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(
         !matches!(error, WasmError::MemoryTooLarge { .. }),
         "the limit was raised, but: {error}"
@@ -371,7 +385,7 @@ fn a_memory_of_the_biggest_allowed_size_is_fine() {
            (func (export "sbrs_abi_version") (result i32) (i32.const 1))
            (func (export "sbrs_name") (result i64) (i64.const 4))"#,
     );
-    assert_eq!(load(&module).unwrap().name(), "ok");
+    assert_eq!(load(&module).expect("load state or data").name(), "ok");
 }
 
 #[test]
@@ -395,7 +409,7 @@ fn growing_the_memory_past_the_limit_fails_and_does_not_trap() {
                (then (i64.const 0x0000_0010_0000_0004))
                (else (i64.const -1))))"#,
     );
-    assert_eq!(load(&denied).unwrap().name(), "ok");
+    assert_eq!(load(&denied).expect("load state or data").name(), "ok");
 
     let allowed = Module::bare().version(1).bytes_at(16, b"\"ok\"").fields(
         r#"(func (export "sbrs_name") (result i64)
@@ -403,7 +417,7 @@ fn growing_the_memory_past_the_limit_fails_and_does_not_trap() {
                (then (i64.const 0x0000_0010_0000_0004))
                (else (i64.const -1))))"#,
     );
-    assert_eq!(load(&allowed).unwrap().name(), "ok");
+    assert_eq!(load(&allowed).expect("load state or data").name(), "ok");
 }
 
 #[test]
@@ -460,7 +474,7 @@ fn a_table_that_starts_too_big_is_refused_and_one_cannot_grow_past_the_limit() {
                (then (i64.const 0x0000_0010_0000_0004))
                (else (i64.const -1))))"#,
     );
-    assert_eq!(load(&growing).unwrap().name(), "ok");
+    assert_eq!(load(&growing).expect("load state or data").name(), "ok");
 }
 
 const FOREVER: &str = "(loop $again (br $again))";
@@ -470,7 +484,8 @@ fn a_function_that_never_returns_runs_out_of_fuel() {
     let module = Module::bare().version(1).fields(&format!(
         r#"(func (export "sbrs_name") (result i64) {FOREVER} (i64.const 0))"#
     ));
-    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel()).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel())
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(
         matches!(
             error,
@@ -488,7 +503,8 @@ fn the_default_fuel_also_stops_a_runaway_function() {
     let module = Module::bare().version(1).fields(&format!(
         r#"(func (export "sbrs_name") (result i64) {FOREVER} (i64.const 0))"#
     ));
-    let error = WasmPlugin::from_bytes(&module.build()).unwrap_err();
+    let error =
+        WasmPlugin::from_bytes(&module.build()).expect_err("WasmPlugin::from_bytes should fail");
     assert!(matches!(error, WasmError::OutOfFuel { .. }), "{error}");
 }
 
@@ -512,7 +528,8 @@ fn every_export_runs_out_of_fuel_on_its_own() {
             module = module.version(1).json("sbrs_name", "\"x\"");
         }
         let module = module.fields(&spinner);
-        let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel()).unwrap_err();
+        let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel())
+            .expect_err("WasmPlugin::from_bytes_with should fail");
         assert!(
             matches!(&error, WasmError::OutOfFuel { export: seen, .. } if *seen == export),
             "{export}: {error}"
@@ -523,7 +540,8 @@ fn every_export_runs_out_of_fuel_on_its_own() {
 #[test]
 fn a_start_function_that_never_returns_runs_out_of_fuel() {
     let module = Module::named("x").fields(&format!("(func $spin {FOREVER})\n(start $spin)"));
-    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel()).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel())
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(
         matches!(&error, WasmError::OutOfFuel { export, .. } if export.contains("start")),
         "{error}"
@@ -603,7 +621,8 @@ fn endless_recursion_is_a_trap_and_not_a_crash() {
     let module = Module::bare()
         .version(1)
         .fields(r#"(func $deeper (export "sbrs_name") (result i64) (call $deeper))"#);
-    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel()).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&module.build(), &small_fuel())
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(
         matches!(&error, WasmError::Trapped { export: "sbrs_name", message } if message.contains("stack")),
         "{error}"
@@ -671,7 +690,8 @@ fn a_length_over_the_limit_is_refused_before_the_memory_is_read() {
     let long = format!("\"{}\"", "a".repeat(40));
     let module = Module::bare().version(1).json("sbrs_name", &long);
     let limits = Limits::builder().max_value_bytes(16).build();
-    let error = WasmPlugin::from_bytes_with(&module.build(), &limits).unwrap_err();
+    let error = WasmPlugin::from_bytes_with(&module.build(), &limits)
+        .expect_err("WasmPlugin::from_bytes_with should fail");
     assert!(matches!(error, WasmError::TooLong { .. }), "{error}");
 }
 
@@ -753,8 +773,19 @@ fn a_name_that_is_not_a_plugin_name_is_refused() {
         );
     }
     let longest = format!("\"{}\"", "a".repeat(64));
-    assert_eq!(load(&name_module(&longest)).unwrap().name().len(), 64);
-    assert_eq!(load(&name_module("\"0-a_b-9\"")).unwrap().name(), "0-a_b-9");
+    assert_eq!(
+        load(&name_module(&longest))
+            .expect("load state or data")
+            .name()
+            .len(),
+        64
+    );
+    assert_eq!(
+        load(&name_module("\"0-a_b-9\""))
+            .expect("load state or data")
+            .name(),
+        "0-a_b-9"
+    );
 }
 
 #[test]
@@ -797,7 +828,7 @@ fn launch_args_that_are_not_a_list_of_switches_are_refused() {
     let most = format!("[{}]", vec!["\"--lang=de\""; 256].join(","));
     assert_eq!(
         load(&with_optional("sbrs_launch_args", &most))
-            .unwrap()
+            .expect("load state or data")
             .launch_args()
             .len(),
         256
@@ -821,7 +852,7 @@ fn switches_that_run_programs_or_switch_protections_off_are_refused() {
         "--proxy-server=http://evil:8080",
         "--user-data-dir=/Users/someone/Library/Application Support/Google/Chrome",
     ] {
-        let json = serde_json::to_string(&[flag]).unwrap();
+        let json = serde_json::to_string(&[flag]).expect("serialize JSON to string");
         let error = refused(&with_optional("sbrs_launch_args", &json));
         assert!(
             matches!(
@@ -842,7 +873,7 @@ fn switches_that_run_programs_or_switch_protections_off_are_refused() {
         "sbrs_launch_args",
         r#"["--lang=de","--mute-audio","--window-size=800,600","--disable-gpu","--no-first-run"]"#,
     ))
-    .unwrap();
+    .expect("load state or data");
     assert_eq!(plugin.launch_args().len(), 5);
 }
 
@@ -900,7 +931,7 @@ fn scripts_that_are_right_are_accepted() {
             {"code":"c()","hosts":"everywhere"}
         ]"#,
     ))
-    .unwrap();
+    .expect("load state or data");
     assert_eq!(
         plugin.packages(),
         [
@@ -914,8 +945,9 @@ fn scripts_that_are_right_are_accepted() {
         ]
     );
     let code = "console.log(\"hi\\n\", '\u{1F600}')\n// end";
-    let json = serde_json::to_string(&[json!({"code": code, "hosts": "everywhere"})]).unwrap();
-    let plugin = load(&with_optional("sbrs_scripts", &json)).unwrap();
+    let json = serde_json::to_string(&[json!({"code": code, "hosts": "everywhere"})])
+        .expect("serialize JSON to string");
+    let plugin = load(&with_optional("sbrs_scripts", &json)).expect("load state or data");
     assert_eq!(plugin.packages(), [Package::script(code).everywhere()]);
 }
 
@@ -944,35 +976,39 @@ fn blocked_urls_that_are_wrong_are_refused() {
 
 #[test]
 fn a_module_is_loaded_from_a_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let path = dir.path().join("demo.wasm");
-    std::fs::write(&path, Module::named("from-file").build()).unwrap();
-    assert_eq!(WasmPlugin::from_file(&path).unwrap().name(), "from-file");
+    std::fs::write(&path, Module::named("from-file").build()).expect("write test file");
+    assert_eq!(
+        WasmPlugin::from_file(&path).expect("load from file").name(),
+        "from-file"
+    );
 }
 
 #[test]
 fn a_missing_file_is_a_read_error_that_names_the_path() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let path = dir.path().join("nothing.wasm");
-    let error = WasmPlugin::from_file(&path).unwrap_err();
+    let error = WasmPlugin::from_file(&path).expect_err("WasmPlugin::from_file should fail");
     assert!(matches!(error, WasmError::Read { .. }), "{error}");
     assert!(error.to_string().contains("nothing.wasm"), "{error}");
 }
 
 #[test]
 fn a_directory_is_a_read_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let error = WasmPlugin::from_file(dir.path()).unwrap_err();
+    let dir = tempfile::tempdir().expect("create temp directory");
+    let error = WasmPlugin::from_file(dir.path()).expect_err("WasmPlugin::from_file should fail");
     assert!(matches!(error, WasmError::Read { .. }), "{error}");
 }
 
 #[test]
 fn a_file_over_the_limit_is_refused_without_being_read_whole() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().expect("create temp directory");
     let path = dir.path().join("big.wasm");
-    std::fs::write(&path, vec![0u8; 1024 * 1024]).unwrap();
+    std::fs::write(&path, vec![0u8; 1024 * 1024]).expect("write test file");
     let limits = Limits::builder().max_module_bytes(1024).build();
-    let error = WasmPlugin::from_file_with(&path, &limits).unwrap_err();
+    let error = WasmPlugin::from_file_with(&path, &limits)
+        .expect_err("WasmPlugin::from_file_with should fail");
     assert!(matches!(error, WasmError::ModuleTooLarge { .. }), "{error}");
 }
 
@@ -1003,10 +1039,15 @@ fn the_error_messages_say_what_is_wrong() {
 #[test]
 fn a_loaded_plugin_can_be_shared_between_sets_and_threads() {
     use std::sync::Arc;
-    let plugin: Arc<dyn Plugin> = Arc::new(load(&Module::named("shared")).unwrap());
-    let first = PluginSet::new().with_shared(Arc::clone(&plugin)).unwrap();
-    let second = PluginSet::new().with_shared(plugin).unwrap();
+    let plugin: Arc<dyn Plugin> =
+        Arc::new(load(&Module::named("shared")).expect("load state or data"));
+    let first = PluginSet::new()
+        .with_shared(Arc::clone(&plugin))
+        .expect("register shared plugin in PluginSet");
+    let second = PluginSet::new()
+        .with_shared(plugin)
+        .expect("register shared plugin in PluginSet");
     let handle = std::thread::spawn(move || second.names().len());
     assert_eq!(first.names(), ["shared"]);
-    assert_eq!(handle.join().unwrap(), 1);
+    assert_eq!(handle.join().expect("join worker thread"), 1);
 }
