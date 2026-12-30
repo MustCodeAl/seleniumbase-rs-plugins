@@ -210,7 +210,7 @@ unsloppy:
   script:
     - |
       if [ ! -x "$CI_PROJECT_DIR/.unsloppy-bin/bin/unsloppy" ] || ! "$CI_PROJECT_DIR/.unsloppy-bin/bin/unsloppy" --version | grep -q "${UNSLOPPY_VERSION#v}"; then
-        cargo install --git https://github.com/MustCodeAl/unsloppy.git --tag "$UNSLOPPY_VERSION" --locked --root "$CI_PROJECT_DIR/.unsloppy-bin" cli-app
+        cargo install --git https://github.com/MustCodeAl/unsloppy.git --tag "$UNSLOPPY_VERSION" --locked --root "$CI_PROJECT_DIR/.unsloppy-bin" unsloppy-cli
       fi
     - export PATH="$CI_PROJECT_DIR/.unsloppy-bin/bin:$PATH"
     - unsloppy --version
