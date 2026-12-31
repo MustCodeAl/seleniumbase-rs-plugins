@@ -41,7 +41,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/MustCodeAl/seleniumbase-rs-plugins"
 
 [workspace.dependencies]
-seleniumbase-rs = { version = "0.19.1", git = "https://github.com/MustCodeAl/seleniumbase-rs", tag = "v0.19.1", default-features = false }
+seleniumbase-rs = { version = "0.20.0", git = "https://github.com/MustCodeAl/seleniumbase-rs", tag = "v0.20.0", default-features = false }
 antibot-detector = { path = "plugins/community/antibot-detector", version = "0.20.0", default-features = false }
 seleniumbase-rs-cert-trust = { path = "crates/cert-trust", version = "0.20.0" }
 seleniumbase-rs-security-common = { path = "crates/security-common", version = "0.20.0" }
