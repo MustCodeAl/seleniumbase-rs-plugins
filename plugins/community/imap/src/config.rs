@@ -50,7 +50,8 @@ const PASSWORD_ENV_PREFIXES: [&str; 3] = ["IMAP_", "MAIL_", "SB_"];
 ///     password_env: "GITHUB_TOKEN".into(),
 ///     ..ImapConfig::default()
 /// };
-/// let error = Imap::new_with(config, &|_name| Some("never read".into())).unwrap_err();
+/// let error = Imap::new_with(config, &|_name| Some("never read".into()))
+///     .expect_err("non-IMAP password env var should be rejected");
 /// assert_eq!(
 ///     error.to_string(),
 ///     "plugin configuration: imap: `password_env` must name a variable starting with IMAP_, MAIL_ or SB_ (got `GITHUB_TOKEN`)"
@@ -237,7 +238,7 @@ mod tests {
             password_env: "GITHUB_TOKEN".into(),
             ..ImapConfig::default()
         };
-        let message = config.check().unwrap_err().to_string();
+        let message = config.check().expect_err("check should fail").to_string();
         for prefix in PASSWORD_ENV_PREFIXES {
             assert!(message.contains(prefix), "{message}");
         }

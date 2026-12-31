@@ -302,12 +302,13 @@ mod tests {
     #[test]
     fn configurable_loads_wasm_module_and_enforces_limits_and_capabilities() {
         let wat_src = include_str!("../../examples/hello.wat");
-        let wasm_bytes = wat::parse_str(wat_src).unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let wasm_bytes = wat::parse_str(wat_src).expect("compile WAT test module");
+        let dir = tempfile::tempdir().expect("create temp directory");
         let wasm_path = dir.path().join("hello.wasm");
-        std::fs::write(&wasm_path, &wasm_bytes).unwrap();
+        std::fs::write(&wasm_path, &wasm_bytes).expect("write test file");
 
-        let missing = WasmPlugin::configure(&Value::Null).unwrap_err();
+        let missing =
+            WasmPlugin::configure(&Value::Null).expect_err("WasmPlugin::configure should fail");
         assert!(missing.is_config(), "{missing:?}");
 
         let configured = WasmPlugin::configure(&json!({
@@ -316,7 +317,7 @@ mod tests {
             "fuel_per_call": 20_000_000,
             "max_memory_bytes": 16 * 1024 * 1024,
         }))
-        .unwrap();
+        .expect("configure plugin");
         assert_eq!(configured.name(), "hello");
         assert_eq!(configured.packages().len(), 1);
 
@@ -324,7 +325,7 @@ mod tests {
             "path": wasm_path,
             "allowed_capabilities": ["launch.args"],
         }))
-        .unwrap_err();
+        .expect_err("WasmPlugin::configure should fail");
         assert!(
             matches!(denied, PluginError::Capability { .. }),
             "{denied:?}"
@@ -334,14 +335,14 @@ mod tests {
             "path": wasm_path,
             "allowed_capabilities": ["raw:cdp"],
         }))
-        .unwrap_err();
+        .expect_err("WasmPlugin::configure should fail");
         assert!(non_grantable.is_config(), "{non_grantable:?}");
 
         let too_small = WasmPlugin::configure(&json!({
             "path": wasm_path,
             "max_module_bytes": 4,
         }))
-        .unwrap_err();
+        .expect_err("WasmPlugin::configure should fail");
         assert!(
             too_small.to_string().contains("more than the limit"),
             "{too_small}"
@@ -351,7 +352,7 @@ mod tests {
             "path": wasm_path,
             "fuel_per_call": 1,
         }))
-        .unwrap_err();
+        .expect_err("WasmPlugin::configure should fail");
         assert!(out_of_fuel.to_string().contains("fuel"), "{out_of_fuel}");
     }
 }

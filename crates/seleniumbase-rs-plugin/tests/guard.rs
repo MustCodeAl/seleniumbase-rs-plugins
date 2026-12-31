@@ -187,7 +187,7 @@ fn a_panic_in_a_hook_becomes_panicked_and_names_the_plugin_and_the_hook() {
     let set = set_of([Probe::new("boomer", Mode::Panic, &log)]);
     let page = RecordingPage::new();
 
-    let error = block_on(set.on_page_created(&page)).unwrap_err();
+    let error = block_on(set.on_page_created(&page)).expect_err("on page created should fail");
 
     assert!(
         matches!(&error, PluginError::Panicked { plugin, hook }
@@ -208,8 +208,10 @@ fn a_panic_stops_the_launch_hooks_like_any_error() {
         Probe::new("after", Mode::Quiet, &log),
     ]);
 
-    let launch = block_on(set.before_launch(&mut LaunchSettings::default())).unwrap_err();
-    let browser = block_on(set.on_browser(&RecordingBrowser::new())).unwrap_err();
+    let launch = block_on(set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
+    let browser =
+        block_on(set.on_browser(&RecordingBrowser::new())).expect_err("on browser should fail");
 
     assert!(matches!(
         launch,
@@ -241,7 +243,7 @@ fn a_panic_in_before_navigate_cancels_the_navigation() {
         &RecordingPage::new(),
         &Navigation::program("https://a.test/"),
     ))
-    .unwrap_err();
+    .expect_err("before navigate should fail");
 
     assert!(matches!(
         error,
@@ -326,9 +328,11 @@ fn a_panic_is_caught_when_the_set_has_a_timer_too() {
     let set = set_of([Probe::new("boomer", Mode::Panic, &log)])
         .into_builder()
         .timer(Arc::new(ManualTimer::new()))
-        .build();
+        .build()
+        .expect("build plugin set with timer");
 
-    let error = block_on(set.on_page_created(&RecordingPage::new())).unwrap_err();
+    let error = block_on(set.on_page_created(&RecordingPage::new()))
+        .expect_err("on page created should fail");
 
     assert!(matches!(error, PluginError::Panicked { .. }), "{error:?}");
 }
@@ -533,7 +537,7 @@ fn the_commands_the_host_owns_are_refused_even_to_a_plugin_with_raw_cdp() {
         let seen = Seen::default();
         let page = RecordingPage::new();
         let set = raw_cdp(Actor::new("raw", Act::PageSend(method, json!({})), &seen));
-        block_on(set.on_page_created(&page)).unwrap();
+        block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
         let error = attempt_err(&seen);
         assert!(is_refusal(&error, "raw", method), "{method}: {error:?}");
         assert!(page.calls().is_empty(), "{method} reached the tab");
@@ -544,7 +548,7 @@ fn the_commands_the_host_owns_are_refused_even_to_a_plugin_with_raw_cdp() {
             Act::BrowserSend(method, json!({})),
             &seen,
         ));
-        block_on(set.on_browser(&browser)).unwrap();
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
         let error = attempt_err(&seen);
         assert!(is_refusal(&error, "raw", method), "{method}: {error:?}");
         assert!(browser.calls().is_empty(), "{method} reached the browser");
@@ -607,7 +611,7 @@ fn a_command_needs_the_capability_the_table_names() {
             actor = actor.with(capability);
         }
         let page = RecordingPage::new();
-        block_on(one(actor).on_page_created(&page)).unwrap();
+        block_on(one(actor).on_page_created(&page)).expect("on_page_created hook should succeed");
         match refused {
             None => {
                 attempt_ok(&seen);
@@ -628,7 +632,7 @@ fn a_plugin_with_raw_cdp_may_send_what_the_table_would_refuse_others() {
         let seen = Seen::default();
         let page = RecordingPage::new();
         let set = raw_cdp(Actor::new("raw", Act::PageSend(method, json!({})), &seen));
-        block_on(set.on_page_created(&page)).unwrap();
+        block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
         attempt_ok(&seen);
         assert_eq!(page.calls(), [Call::Send(method.into(), json!({}))]);
     }
@@ -693,7 +697,7 @@ fn a_raw_set_blocked_urls_becomes_block_urls() {
     )
     .with(Capability::Cdp("Network".into())));
 
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
 
     assert_eq!(attempt_ok(&seen), json!({}));
     assert_eq!(
@@ -714,7 +718,7 @@ fn a_malformed_set_blocked_urls_is_an_error_and_sends_nothing() {
     )
     .with(Capability::Cdp("Network".into())));
 
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
 
     let error = attempt_err(&seen);
     assert!(
@@ -765,11 +769,11 @@ fn a_tab_without_block_urls_gets_the_command_as_before() {
     )
     .with(Capability::Cdp("Network".into())));
 
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
 
     attempt_ok(&seen);
     assert_eq!(
-        *page.sent.lock().unwrap(),
+        *page.sent.lock().expect("acquire mutex lock"),
         [("Network.setBlockedURLs".to_owned(), params)]
     );
 }
@@ -824,7 +828,7 @@ fn the_typed_page_methods_need_their_capabilities() {
             actor = actor.with(capability);
         }
         let page = RecordingPage::new();
-        block_on(one(actor).on_page_created(&page)).unwrap();
+        block_on(one(actor).on_page_created(&page)).expect("on_page_created hook should succeed");
         if allowed {
             attempt_ok(&seen);
             assert_eq!(
@@ -861,7 +865,8 @@ fn navigate_inside_before_navigate_is_reentrant_and_nothing_is_sent() {
         let set = one(Actor::new("nav", act, &seen).with(Capability::PageNavigate));
 
         let navigation =
-            block_on(set.before_navigate(&page, &Navigation::program("https://a.test/"))).unwrap();
+            block_on(set.before_navigate(&page, &Navigation::program("https://a.test/")))
+                .expect("before_navigate hook should succeed");
 
         assert_eq!(navigation.url, "https://a.test/");
         let error = attempt_err(&seen);
@@ -882,7 +887,7 @@ fn navigate_is_fine_in_a_hook_that_does_not_run_before_navigate() {
         one(Actor::new("nav", Act::Navigate("https://b.test/"), &seen)
             .with(Capability::PageNavigate));
 
-    block_on(set.on_page_created(&page)).unwrap();
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
 
     attempt_ok(&seen);
     assert_eq!(page.calls(), [Call::Navigate("https://b.test/".into())]);
@@ -892,10 +897,11 @@ fn navigate_is_fine_in_a_hook_that_does_not_run_before_navigate() {
 fn opening_a_tab_inside_a_context_hook_is_reentrant() {
     let seen = Seen::default();
     let browser = RecordingBrowser::builder().contexts().build();
-    let context = block_on(browser.new_context(ContextSettings::new())).unwrap();
+    let context =
+        block_on(browser.new_context(ContextSettings::new())).expect("create browser context");
     let set = one(Actor::new("opener", Act::NewPage, &seen).with(Capability::Contexts));
 
-    block_on(set.on_context_created(&*context)).unwrap();
+    block_on(set.on_context_created(&*context)).expect("on_context_created hook should succeed");
 
     let error = attempt_err(&seen);
     assert!(
@@ -916,7 +922,7 @@ fn a_browser_hook_may_open_contexts_with_the_capability_and_not_without() {
             actor = actor.with(Capability::Contexts);
         }
 
-        block_on(one(actor).on_browser(&browser)).unwrap();
+        block_on(one(actor).on_browser(&browser)).expect("on_browser hook should succeed");
 
         if granted {
             attempt_ok(&seen);
@@ -947,21 +953,22 @@ fn a_raw_context_with_a_proxy_needs_launch_proxy_and_yields_to_a_seal() {
 
     let seen = Seen::default();
     let browser = RecordingBrowser::new();
-    block_on(one(actor(&seen, false)).on_browser(&browser)).unwrap();
+    block_on(one(actor(&seen, false)).on_browser(&browser))
+        .expect("on_browser hook should succeed");
     assert!(is_refusal(&attempt_err(&seen), "creator", "launch.proxy"));
 
-    block_on(one(actor(&seen, true)).on_browser(&browser)).unwrap();
+    block_on(one(actor(&seen, true)).on_browser(&browser)).expect("on_browser hook should succeed");
     attempt_ok(&seen);
     assert_eq!(browser.calls().len(), 1);
 
     let sealer = Actor::new("tor", Act::Nothing, &seen).sealing_context_proxies();
     let set = PluginSet::new()
         .with(sealer)
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(actor(&seen, true))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::new();
-    block_on(set.on_browser(&browser)).unwrap();
+    block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
     let error = attempt_err(&seen);
     assert!(
         matches!(&error, PluginError::Sealed { field: "context.proxy", a, b }
@@ -980,7 +987,7 @@ fn what_a_guarded_handle_opens_is_guarded_too() {
     let browser = RecordingBrowser::builder().contexts().build();
     let set = one(Actor::new("deep", Act::ContextThenFetch, &seen).with(Capability::Contexts));
 
-    block_on(set.on_browser(&browser)).unwrap();
+    block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
 
     let error = attempt_err(&seen);
     assert!(is_refusal(&error, "deep", "Fetch.enable"), "{error:?}");
@@ -1029,9 +1036,11 @@ fn a_host_can_guard_a_handle_for_work_outside_the_hooks() {
     let set = one(Actor::new("task", Act::Nothing, &seen).with(Capability::PageNavigate));
     let page = RecordingPage::new();
 
-    let guarded = set.guarded_page("task", &page).unwrap();
-    let denied = block_on(guarded.send("Fetch.enable", json!({}))).unwrap_err();
-    block_on(guarded.navigate("https://a.test/")).unwrap();
+    let guarded = set
+        .guarded_page("task", &page)
+        .expect("guarded page should succeed");
+    let denied = block_on(guarded.send("Fetch.enable", json!({}))).expect_err("send should fail");
+    block_on(guarded.navigate("https://a.test/")).expect("navigate page");
 
     assert!(is_refusal(&denied, "task", "Fetch.enable"), "{denied:?}");
     assert_eq!(page.calls(), [Call::Navigate("https://a.test/".into())]);
@@ -1153,7 +1162,8 @@ fn on_request_that_takes_two_seconds_fails_the_request() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::NetIntercept)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let request = request();
 
     let mut decision = pin!(set.on_request(&request));
@@ -1177,7 +1187,8 @@ fn a_fast_on_request_is_not_cut_short_by_the_timer() {
     let set = set_of([Probe::new("quick", Mode::Quiet, &log).with(Capability::NetIntercept)])
         .into_builder()
         .timer(Arc::new(ManualTimer::new()))
-        .build();
+        .build()
+        .expect("build plugin set with timer");
 
     assert_eq!(
         block_on(set.on_request(&request())),
@@ -1193,7 +1204,8 @@ fn a_slow_before_navigate_times_out_after_five_seconds() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let page = RecordingPage::new();
     let navigation = Navigation::program("https://a.test/");
 
@@ -1217,7 +1229,8 @@ fn a_slow_on_test_end_times_out_after_thirty_seconds_and_keeps_the_verdict() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::TestHooks)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let test = TestInfo::new("t");
 
     let mut result = pin!(set.on_test_end(&test, &TestOutcome::Passed, None));
@@ -1246,7 +1259,11 @@ fn the_other_hooks_get_ten_seconds_and_a_plugin_can_lower_its_own_limit() {
     ] {
         let timer = Arc::new(ManualTimer::new());
         let timer_clone = Arc::clone(&timer);
-        let set = set_of([probe]).into_builder().timer(timer_clone).build();
+        let set = set_of([probe])
+            .into_builder()
+            .timer(timer_clone)
+            .build()
+            .expect("build plugin set with timer");
         let page = RecordingPage::new();
 
         let mut result = pin!(set.on_page_created(&page));
@@ -1274,12 +1291,13 @@ fn without_a_timer_nothing_times_out() {
     let log = log();
     let set = set_of([Probe::new("quick", Mode::Quiet, &log)]);
 
-    block_on(set.on_page_created(&RecordingPage::new())).unwrap();
+    block_on(set.on_page_created(&RecordingPage::new()))
+        .expect("on_page_created hook should succeed");
     block_on(set.before_navigate(
         &RecordingPage::new(),
         &Navigation::program("https://a.test/"),
     ))
-    .unwrap();
+    .expect("before_navigate hook should succeed");
 
     assert_eq!(
         entries(&log),
@@ -1371,16 +1389,22 @@ mod host_queries {
     #[test]
     fn a_plugin_that_loads_extensions_gets_the_hosts_workers() {
         let (asker, seen) = Asker::new(vec![Capability::LaunchExtensions]);
-        let set = PluginSet::new().with(asker).unwrap();
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
         let browser = RecordingBrowser::builder()
             .workers(vec![vec![worker()]])
             .build();
 
-        block_on(set.on_browser(&browser)).unwrap();
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
 
-        let seen = seen.lock().unwrap();
+        let seen = seen.lock().expect("acquire mutex lock");
         assert_eq!(
-            seen.workers.as_ref().unwrap().as_ref().unwrap(),
+            seen.workers
+                .as_ref()
+                .expect("expected Some value")
+                .as_ref()
+                .expect("expected Some value"),
             &[worker()]
         );
         assert_eq!(browser.calls(), [Call::ExtensionWorkers]);
@@ -1389,15 +1413,22 @@ mod host_queries {
     #[test]
     fn a_plugin_that_does_not_load_extensions_is_refused_before_the_host_is_asked() {
         let (asker, seen) = Asker::new(Vec::new());
-        let set = PluginSet::new().with(asker).unwrap();
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
         let browser = RecordingBrowser::builder()
             .workers(vec![vec![worker()]])
             .build();
 
-        block_on(set.on_browser(&browser)).unwrap();
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
 
-        let seen = seen.lock().unwrap();
-        let error = seen.workers.as_ref().unwrap().as_ref().unwrap_err();
+        let seen = seen.lock().expect("acquire mutex lock");
+        let error = seen
+            .workers
+            .as_ref()
+            .expect("expected Some value")
+            .as_ref()
+            .expect_err("as ref should fail");
         assert!(
             matches!(error, PluginError::Capability { capability, .. } if capability == "launch.extensions"),
             "{error:?}"
@@ -1411,13 +1442,20 @@ mod host_queries {
     #[test]
     fn a_host_without_the_query_says_it_is_not_supported() {
         let (asker, seen) = Asker::new(vec![Capability::LaunchExtensions]);
-        let set = PluginSet::new().with(asker).unwrap();
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
         let browser = RecordingBrowser::new();
 
-        block_on(set.on_browser(&browser)).unwrap();
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
 
-        let seen = seen.lock().unwrap();
-        let error = seen.workers.as_ref().unwrap().as_ref().unwrap_err();
+        let seen = seen.lock().expect("acquire mutex lock");
+        let error = seen
+            .workers
+            .as_ref()
+            .expect("expected Some value")
+            .as_ref()
+            .expect_err("as ref should fail");
         assert!(
             matches!(error, PluginError::NotSupported(what) if what == "extension_workers"),
             "{error:?}"
@@ -1430,11 +1468,19 @@ mod host_queries {
             .workers(vec![Vec::new(), vec![worker()]])
             .build();
         assert!(
-            block_on(browser.extension_workers()).unwrap().is_empty(),
+            block_on(browser.extension_workers())
+                .expect("extension workers should succeed")
+                .is_empty(),
             "expected empty initial worker snapshot"
         );
-        assert_eq!(block_on(browser.extension_workers()).unwrap(), [worker()]);
-        assert_eq!(block_on(browser.extension_workers()).unwrap(), [worker()]);
+        assert_eq!(
+            block_on(browser.extension_workers()).expect("extension workers should succeed"),
+            [worker()]
+        );
+        assert_eq!(
+            block_on(browser.extension_workers()).expect("extension workers should succeed"),
+            [worker()]
+        );
         assert_eq!(browser.calls(), vec![Call::ExtensionWorkers; 3]);
     }
 
@@ -1445,14 +1491,15 @@ mod host_queries {
         let timer_clone = Arc::clone(&timer);
         let set = PluginSet::new()
             .with(asker)
-            .unwrap()
+            .expect("register plugin in PluginSet")
             .into_builder()
             .timer(timer_clone)
-            .build();
+            .build()
+            .expect("build plugin set with timer");
 
-        block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
+        block_on(set.on_browser(&RecordingBrowser::new())).expect("on_browser hook should succeed");
 
-        let seen = seen.lock().unwrap();
+        let seen = seen.lock().expect("acquire mutex lock");
         let clock = seen.clock.recorded().expect("a clock");
         assert_eq!(clock.now_ms(), seen_timer_ms(&timer));
         timer.advance(Duration::from_secs(2));
@@ -1469,17 +1516,32 @@ mod host_queries {
         let (asker, seen) = Asker::new(Vec::new());
         let set = PluginSet::new()
             .with(asker)
-            .unwrap()
+            .expect("register plugin in PluginSet")
             .into_builder()
             .timer(Arc::new(ManualTimer::new()))
-            .build();
-        block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
-        assert!(seen.lock().unwrap().clock.recorded().is_none());
+            .build()
+            .expect("build plugin set with timer");
+        block_on(set.on_browser(&RecordingBrowser::new())).expect("on_browser hook should succeed");
+        assert!(
+            seen.lock()
+                .expect("acquire mutex lock")
+                .clock
+                .recorded()
+                .is_none()
+        );
 
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
-        let set = PluginSet::new().with(asker).unwrap();
-        block_on(set.on_browser(&RecordingBrowser::new())).unwrap();
-        assert!(seen.lock().unwrap().clock.recorded().is_none());
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
+        block_on(set.on_browser(&RecordingBrowser::new())).expect("on_browser hook should succeed");
+        assert!(
+            seen.lock()
+                .expect("acquire mutex lock")
+                .clock
+                .recorded()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1488,15 +1550,31 @@ mod host_queries {
         let host_clock = Clock::new(timer);
 
         let (asker, seen) = Asker::new(vec![Capability::Clock]);
-        let set = PluginSet::new().with(asker).unwrap();
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
         let browser = RecordingBrowser::builder().clock(host_clock).build();
-        block_on(set.on_browser(&browser)).unwrap();
-        assert!(seen.lock().unwrap().clock.recorded().is_some());
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
+        assert!(
+            seen.lock()
+                .expect("acquire mutex lock")
+                .clock
+                .recorded()
+                .is_some()
+        );
 
         let (asker, seen) = Asker::new(Vec::new());
-        let set = PluginSet::new().with(asker).unwrap();
-        block_on(set.on_browser(&browser)).unwrap();
-        assert!(seen.lock().unwrap().clock.recorded().is_none());
+        let set = PluginSet::new()
+            .with(asker)
+            .expect("register plugin in PluginSet");
+        block_on(set.on_browser(&browser)).expect("on_browser hook should succeed");
+        assert!(
+            seen.lock()
+                .expect("acquire mutex lock")
+                .clock
+                .recorded()
+                .is_none()
+        );
     }
 
     #[test]

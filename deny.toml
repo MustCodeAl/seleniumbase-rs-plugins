@@ -38,6 +38,8 @@ allow = [
     "CDLA-Permissive-2.0",
     "CC0-1.0",
     "BSL-1.0",
+    "OpenSSL",
+    "NCSA",
     "Unlicense",
 ]
 confidence-threshold = 0.9
@@ -53,5 +55,8 @@ wildcards = "warn"
 unknown-registry = "deny"
 unknown-git = "deny"
 # Community plugins (`behavior-dataset`, `langchain`) depend on `seleniumbase-rs` by git
-# until it is published on crates.io.
-allow-git = ["https://github.com/MustCodeAl/seleniumbase-rs"]
+# (which in turn pins `seleniumbase-rs-cert-trust` from this repo) until crates.io publish.
+allow-git = [
+    "https://github.com/MustCodeAl/seleniumbase-rs",
+    "https://github.com/MustCodeAl/seleniumbase-rs-plugins",
+]

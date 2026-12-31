@@ -14,7 +14,7 @@ use crate::launch::{
 };
 use crate::metadata::Metadata;
 #[cfg(doc)]
-use crate::metadata::{Budgets, Phase};
+use crate::metadata::Phase;
 use crate::network::{NetworkInterest, ProtocolEvent, RequestDecision, RequestView, ResponseView};
 use crate::timer::{Clock, Timer};
 
@@ -38,7 +38,7 @@ pub struct TaskContext<'a> {
     pub clock: &'a Clock,
     /// How to ask a person for help.
     pub prompt: &'a dyn Prompt,
-    artifacts: Option<Arc<dyn ArtifactWriter>>,
+    pub(super) artifacts: Option<Arc<dyn ArtifactWriter>>,
 }
 
 impl<'a> TaskContext<'a> {
@@ -63,54 +63,19 @@ impl<'a> TaskContext<'a> {
             artifacts,
         }
     }
-    /// Browser handle for this task.
-    #[must_use]
-    pub fn browser(&self) -> &'a dyn BrowserHandle {
-        self.browser
-    }
-    /// JSON input supplied to this task.
-    #[must_use]
-    pub fn input(&self) -> &'a Value {
-        self.input
-    }
-    /// Result sink for this task.
-    #[must_use]
-    pub fn sink(&self) -> &'a dyn Sink {
-        self.sink
-    }
     /// Active [`PluginSet`] for this run.
     #[must_use]
     pub fn plugins(&self) -> &'a PluginSet {
         self.plugins
     }
-    /// Clock for sleeps and timeouts.
-    #[must_use]
-    pub fn clock(&self) -> &'a Clock {
-        self.clock
-    }
-    /// Interactive prompt handle.
-    #[must_use]
-    pub fn prompt(&self) -> &'a dyn Prompt {
-        self.prompt
-    }
-    /// Attaches a scoped [`ArtifactWriter`] for tasks granted [`Capability::ArtifactsWrite`].
-    #[must_use]
-    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
-        self.artifacts = Some(artifacts);
-        self
-    }
-    /// Whether the host attached an [`ArtifactWriter`] to this task context.
-    #[must_use]
-    pub fn has_artifacts(&self) -> bool {
-        self.artifacts.is_some()
-    }
     fn checked_artifacts(&self, plugin: &str) -> Result<&Arc<dyn ArtifactWriter>> {
         let entry = &self.plugins.entries[self.plugins.named_index(plugin)?];
         if !entry.grants.covers(&Capability::ArtifactsWrite) {
+            let reason = "it wrote an artifact without the capability";
             return Err(crate::error::denied(
                 plugin,
                 Capability::ArtifactsWrite,
-                "it wrote an artifact without the capability",
+                reason,
             ));
         }
         self.artifacts
@@ -130,7 +95,6 @@ impl<'a> TaskContext<'a> {
         self.checked_artifacts(plugin).map(Arc::clone)
     }
 }
-
 impl fmt::Debug for TaskContext<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TaskContext")
@@ -313,24 +277,14 @@ pub struct PluginSet {
     pub(super) order: OnceLock<Vec<usize>>,
 }
 
-impl fmt::Debug for PluginSet {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PluginSet")
-            .field("plugins", &self.debug_names())
-            .field("strict", &self.strict)
-            .finish_non_exhaustive()
-    }
-}
-
 impl PluginSet {
     pub(super) fn debug_names(&self) -> Vec<&str> {
-        if let Some(order) = self.order.get() {
-            order
+        match self.order.get() {
+            Some(order) => order
                 .iter()
                 .map(|&i| self.entries[i].plugin.name())
-                .collect()
-        } else {
-            self.entries.iter().map(|e| e.plugin.name()).collect()
+                .collect(),
+            None => self.entries.iter().map(|e| e.plugin.name()).collect(),
         }
     }
     pub(super) fn named_index(&self, name: &str) -> Result<usize> {
@@ -339,15 +293,34 @@ impl PluginSet {
             .position(|entry| entry.plugin.name() == name)
             .ok_or_else(|| PluginError::Config(format!("no plugin named `{name}` is in the set")))
     }
+
+    /// The task of the plugin called `name`.
+    /// # Errors
+    /// [`PluginError::Config`] or [`PluginError::Capability`] if missing [`Capability::Task`].
+    pub fn task(&self, name: &str) -> Result<&dyn Task> {
+        let entry = &self.entries[self.named_index(name)?];
+        let task = entry
+            .plugin
+            .task()
+            .ok_or_else(|| PluginError::Config(format!("plugin `{name}` offers no task")))?;
+        if !entry.grants.covers(&Capability::Task) {
+            let reason = "it offers a task without the capability";
+            return Err(crate::error::denied(name, Capability::Task, reason));
+        }
+        Ok(task)
+    }
+
     /// An empty builder: no plugins, and not strict.
-    #[must_use = "a builder does nothing until `build` is called"]
     pub fn builder() -> PluginSetBuilder {
         PluginSetBuilder::default()
     }
+
     /// A builder that starts from this set.
-    #[must_use = "a builder does nothing until `build` is called"]
     pub fn into_builder(self) -> PluginSetBuilder {
-        PluginSetBuilder { set: self }
+        PluginSetBuilder {
+            set: self,
+            error: None,
+        }
     }
     /// Adds a plugin with default non-Critical grants.
     /// # Errors
@@ -365,18 +338,23 @@ impl PluginSet {
     /// Adds a plugin with default grants plus `trusted` (may include Critical).
     /// # Errors
     /// [`PluginError::DuplicateName`] on name collision.
-    pub fn with_trusted(self, plugin: impl Plugin, trusted: &[Capability]) -> Result<Self> {
-        let mut grants = default_grants(&plugin.metadata());
-        for cap in trusted {
-            grants.insert(cap.clone());
-        }
+    pub fn with_trusted(
+        self,
+        plugin: impl Plugin,
+        trusted: impl Into<CapabilitySet>,
+    ) -> Result<Self> {
+        let grants = default_grants(&plugin.metadata()).union(&trusted.into());
         self.with_grants_shared(Arc::new(plugin), grants)
     }
     /// Adds a plugin with explicit `grants`.
     /// # Errors
     /// [`PluginError::DuplicateName`] on name collision.
-    pub fn with_grants(self, plugin: impl Plugin, grants: CapabilitySet) -> Result<Self> {
-        self.with_grants_shared(Arc::new(plugin), grants)
+    pub fn with_grants(
+        self,
+        plugin: impl Plugin,
+        grants: impl Into<CapabilitySet>,
+    ) -> Result<Self> {
+        self.with_grants_shared(Arc::new(plugin), grants.into())
     }
     /// Adds a shared plugin with explicit `grants`.
     /// # Errors
@@ -384,8 +362,12 @@ impl PluginSet {
     pub fn with_grants_shared(
         mut self,
         plugin: Arc<dyn Plugin>,
-        grants: CapabilitySet,
+        grants: impl Into<CapabilitySet>,
     ) -> Result<Self> {
+        self.push_entry(plugin, grants.into())?;
+        Ok(self)
+    }
+    fn push_entry(&mut self, plugin: Arc<dyn Plugin>, grants: CapabilitySet) -> Result<()> {
         let name = plugin.name();
         if self.entries.iter().any(|k| k.plugin.name() == name) {
             return Err(PluginError::DuplicateName(name.to_owned()));
@@ -394,22 +376,7 @@ impl PluginSet {
         self.order = OnceLock::new();
         self.entries
             .push(Entry::new(plugin, grants, interest, budgets));
-        Ok(self)
-    }
-    /// The task of the plugin called `name`.
-    /// # Errors
-    /// [`PluginError::Config`] or [`PluginError::Capability`] if missing [`Capability::Task`].
-    pub fn task(&self, name: &str) -> Result<&dyn Task> {
-        let entry = &self.entries[self.named_index(name)?];
-        let task = entry
-            .plugin
-            .task()
-            .ok_or_else(|| PluginError::Config(format!("plugin `{name}` offers no task")))?;
-        if !entry.grants.covers(&Capability::Task) {
-            let reason = "it offers a task without the capability";
-            return Err(crate::error::denied(name, Capability::Task, reason));
-        }
-        Ok(task)
+        Ok(())
     }
 }
 
@@ -418,6 +385,7 @@ impl PluginSet {
 #[must_use = "a builder does nothing until `build` is called"]
 pub struct PluginSetBuilder {
     set: PluginSet,
+    error: Option<PluginError>,
 }
 
 impl fmt::Debug for PluginSetBuilder {
@@ -426,20 +394,57 @@ impl fmt::Debug for PluginSetBuilder {
             .field("plugins", &self.set.debug_names())
             .field("strict", &self.set.strict)
             .field("has_timer", &self.set.timer.is_some())
+            .field("has_error", &self.error.is_some())
             .finish()
     }
 }
 
 impl PluginSetBuilder {
-    /// Gives the set a timer for [`PluginSet::clock`] and [`Budgets`].
-    #[must_use = "a builder does nothing until `build` is called"]
+    /// Marks the set strict, refusing plugins that declare no metadata.
+    pub fn strict(mut self) -> Self {
+        self.set.strict = true;
+        self
+    }
+    /// Gives the set a timer for [`PluginSet::clock`] and budgets.
     pub fn timer(mut self, timer: Arc<dyn Timer>) -> Self {
         self.set.timer = Some(timer);
         self
     }
-    /// The set, timer included. This does not fail.
-    #[must_use]
-    pub fn build(self) -> PluginSet {
-        self.set
+    /// Adds a plugin with default non-Critical grants. Errors surface in [`build`](Self::build).
+    pub fn with(self, plugin: impl Plugin) -> Self {
+        self.shared(Arc::new(plugin))
+    }
+    /// Adds a shared plugin with default non-Critical grants. Errors surface in [`build`](Self::build).
+    pub fn shared(self, plugin: Arc<dyn Plugin>) -> Self {
+        let grants = default_grants(&plugin.metadata());
+        self.grants_shared(plugin, grants)
+    }
+    /// Adds a plugin with default grants plus `trusted` (may include Critical).
+    pub fn trusted(self, plugin: impl Plugin, trusted: impl Into<CapabilitySet>) -> Self {
+        let grants = default_grants(&plugin.metadata()).union(&trusted.into());
+        self.grants_shared(Arc::new(plugin), grants)
+    }
+    /// Adds a plugin with explicit `grants`. Errors surface in [`build`](Self::build).
+    pub fn grants(self, plugin: impl Plugin, grants: impl Into<CapabilitySet>) -> Self {
+        self.grants_shared(Arc::new(plugin), grants.into())
+    }
+    /// Adds a shared plugin with explicit `grants`. Errors surface in [`build`](Self::build).
+    pub fn grants_shared(
+        mut self,
+        plugin: Arc<dyn Plugin>,
+        grants: impl Into<CapabilitySet>,
+    ) -> Self {
+        if self.error.is_none()
+            && let Err(error) = self.set.push_entry(plugin, grants.into())
+        {
+            self.error = Some(error);
+        }
+        self
+    }
+    /// Finalizes the [`PluginSet`], surfacing the first deferred registration error if any.
+    /// # Errors
+    /// Returns the first [`PluginError`] recorded while adding plugins.
+    pub fn build(self) -> Result<PluginSet> {
+        self.error.map_or(Ok(self.set), Err)
     }
 }

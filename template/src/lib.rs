@@ -1,8 +1,6 @@
 //! A seleniumbase-rs plugin. Rename the crate to `seleniumbase-rs-plugin-<name>`.
 
-use seleniumbase_rs_plugin::{
-    Capability, Category, Metadata, PageHandle, Plugin, Result, async_trait,
-};
+use seleniumbase_rs_plugin::prelude::*;
 
 /// Says hello in the console of every page.
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,7 +18,9 @@ impl Plugin for Hello {
         Metadata::new(Category::Testing)
             .version(env!("CARGO_PKG_VERSION"))
             .summary("Says hello in the console of every page")
-            .capability(Capability::PageEvaluate)
+            .capability(Capability::PageScript(
+                seleniumbase_rs_plugin::HostScope::Everywhere,
+            ))
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
@@ -32,25 +32,27 @@ impl Plugin for Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seleniumbase_rs_plugin::{BrowserFamily, Engine, LaunchContext, PluginSet};
     use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on};
 
     #[test]
     fn a_strict_set_accepts_it() {
-        let set = PluginSet::strict().with(Hello).unwrap();
-        let context = LaunchContext {
-            engine: Engine::Cdp,
-            family: BrowserFamily::Chromium,
-            headless: true,
-            connecting: false,
-        };
-        set.check(&context).unwrap();
+        let set = PluginSet::strict()
+            .with(Hello)
+            .expect("register plugin in PluginSet");
+        set.check(&LaunchContext::cdp())
+            .expect("plugin compatibility check should succeed");
     }
 
     #[test]
     fn every_page_says_hello() {
         let page = RecordingPage::new();
-        block_on(PluginSet::new().with(Hello).unwrap().on_page_created(&page)).unwrap();
+        block_on(
+            PluginSet::new()
+                .with(Hello)
+                .expect("register plugin in PluginSet")
+                .on_page_created(&page),
+        )
+        .expect("on_page_created hook should succeed");
         assert_eq!(
             page.calls(),
             [Call::InitScript(

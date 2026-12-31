@@ -97,7 +97,8 @@ fn refused_switches_still_block_raw_ignore_cert_flags_even_with_cert_trust_capab
         },
     };
     let set = PluginSet::strict().with(sneaky).expect("valid strict set");
-    let err = block_on(set.before_launch(&mut LaunchSettings::default())).unwrap_err();
+    let err = block_on(set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
     assert!(
         matches!(
             err,
@@ -116,7 +117,8 @@ fn trusted_ca_spkis_requires_declared_and_granted_launch_cert_trust() {
         mutate: |launch| launch.trusted_ca_spkis.push(EC_PIN.to_owned()),
     };
     let legacy_set = PluginSet::new().with(undeclared).expect("legacy set");
-    let err = block_on(legacy_set.before_launch(&mut LaunchSettings::default())).unwrap_err();
+    let err = block_on(legacy_set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
     assert!(
         matches!(
             err,
@@ -134,7 +136,8 @@ fn trusted_ca_spkis_requires_declared_and_granted_launch_cert_trust() {
         mutate: |launch| launch.trusted_ca_spkis.push(EC_PIN.to_owned()),
     };
     let strict_set = PluginSet::strict().with(without_cap).expect("strict set");
-    let err = block_on(strict_set.before_launch(&mut LaunchSettings::default())).unwrap_err();
+    let err = block_on(strict_set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
     assert!(
         matches!(
             err,
@@ -174,7 +177,8 @@ fn invalid_pin_and_pin_removal_are_rejected_even_when_granted() {
     let set = PluginSet::strict()
         .with(bad_pin_plugin)
         .expect("strict set");
-    let err = block_on(set.before_launch(&mut LaunchSettings::default())).unwrap_err();
+    let err = block_on(set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
     assert!(
         matches!(
             err,
@@ -192,7 +196,7 @@ fn invalid_pin_and_pin_removal_are_rejected_even_when_granted() {
     let set = PluginSet::strict().with(remover).expect("strict set");
     let mut launch = LaunchSettings::default();
     launch.trust_ca_spki(EC_PIN).expect("host pin");
-    let err = block_on(set.before_launch(&mut launch)).unwrap_err();
+    let err = block_on(set.before_launch(&mut launch)).expect_err("before launch should fail");
     assert!(
         matches!(
             err,

@@ -328,12 +328,12 @@ mod tests {
         ]);
         let registry = Registry::new().with(Descriptor::of::<JsonCapture>());
         assert_eq!(registry.names(), ["json-capture"]);
-        let built = registry
-            .build(
-                &PluginSpec::new("json-capture")
-                    .options(serde_json::to_value(&plugin.config).unwrap()),
-            )
-            .unwrap();
+        let built =
+            registry
+                .build(&PluginSpec::new("json-capture").options(
+                    serde_json::to_value(&plugin.config).expect("serialize to JSON value"),
+                ))
+                .expect("serialize to JSON value");
         assert_eq!(built.name(), "json-capture");
 
         let req = RequestView::new(
@@ -344,7 +344,9 @@ mod tests {
         let resp = ResponseView::new(&req, 200, "application/json; charset=utf-8")
             .body(br#"{"items":[1,2,3]}"#);
         let errors = drive_response(
-            &PluginSet::new().with_grants(plugin, caps.clone()).unwrap(),
+            &PluginSet::new()
+                .with_grants(plugin, caps.clone())
+                .expect("register plugin with grants"),
             resp,
         );
         assert!(errors.is_empty(), "{errors:?}");
@@ -363,7 +365,9 @@ mod tests {
                 .map(|s| s.body),
             Some(json!({"cached": true}))
         );
-        let denied_set = PluginSet::new().with_grants(replay, caps).unwrap();
+        let denied_set = PluginSet::new()
+            .with_grants(replay, caps)
+            .expect("register plugin with grants");
         let denied = drive_request(&denied_set, req.clone());
         assert!(
             matches!(&denied, RequestDecision::Block(msg) if msg.contains("net.fulfill")),
@@ -376,7 +380,9 @@ mod tests {
             ..JsonCaptureConfig::default()
         });
         replay_strict.register_stub("https://api.example.com/v1/*", 200, json!({"cached": true}));
-        let strict_set = PluginSet::strict().with(replay_strict).unwrap();
+        let strict_set = PluginSet::strict()
+            .with(replay_strict)
+            .expect("register plugin in PluginSet");
         let decision = drive_request(&strict_set, req);
         match decision {
             RequestDecision::Fulfill(fulfilled) => {
@@ -385,7 +391,8 @@ mod tests {
                     fulfilled.headers,
                     vec![("content-type".to_owned(), "application/json".to_owned())]
                 );
-                let parsed: Value = serde_json::from_slice(&fulfilled.body).unwrap();
+                let parsed: Value =
+                    serde_json::from_slice(&fulfilled.body).expect("parse JSON bytes");
                 assert_eq!(parsed, json!({"cached": true}));
             }
             other => panic!("expected Fulfill decision, got {other:?}"),

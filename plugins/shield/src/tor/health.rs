@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn the_message_names_the_address_and_says_that_sbrs_never_starts_tor() {
         assert_eq!(
-            no_listener_message("127.0.0.1:9050".parse().unwrap()),
+            no_listener_message("127.0.0.1:9050".parse().expect("parse value")),
             "tor: no SOCKS listener at 127.0.0.1:9050; start a local Tor daemon (sbrs never \
              installs or starts Tor)"
         );

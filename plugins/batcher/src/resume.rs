@@ -165,38 +165,43 @@ mod tests {
     #[test]
     fn marks_survive_reopening_and_a_torn_last_line_is_dropped() {
         let (_dir, path) = scratch("torn");
-        let mut log = ResumeLog::open(&path).unwrap();
+        let mut log = ResumeLog::open(&path).expect("open file or resource");
         assert_eq!(log.len(), 0);
-        log.mark(&key(1), 0).unwrap();
-        log.mark(&key(2), 1).unwrap();
+        log.mark(&key(1), 0).expect("mark should succeed");
+        log.mark(&key(2), 1).expect("mark should succeed");
         drop(log);
 
         // Append a line without a newline so reopening exercises torn-write recovery.
-        let mut text = std::fs::read_to_string(&path).unwrap();
+        let mut text = std::fs::read_to_string(&path).expect("read file to string");
         text.push_str("{\"key\":\"000");
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, text).expect("write test file");
 
-        let log = ResumeLog::open(&path).unwrap();
+        let log = ResumeLog::open(&path).expect("open file or resource");
         assert_eq!(log.len(), 2);
         assert!(log.is_done(&key(1)));
         assert!(log.is_done(&key(2)));
         assert!(!log.is_done(&key(3)));
-        assert!(std::fs::read_to_string(&path).unwrap().ends_with('\n'));
+        assert!(
+            std::fs::read_to_string(&path)
+                .expect("read file to string")
+                .ends_with('\n')
+        );
     }
 
     #[test]
     fn a_corrupt_complete_line_stops_the_run() {
         let (_dir, path) = scratch("corrupt");
-        std::fs::write(&path, "not json at all\n").unwrap();
-        let error = ResumeLog::open(&path).unwrap_err();
+        std::fs::write(&path, "not json at all\n").expect("write test file");
+        let error = ResumeLog::open(&path).expect_err("ResumeLog::open should fail");
         assert!(error.to_string().contains("line 1"), "{error}");
     }
 
     #[test]
     fn empty_and_whitespace_lines_are_ignored() {
         let (_dir, path) = scratch("blanks");
-        std::fs::write(&path, format!("\n{{\"key\":\"{}\"}}\n   \n", key(7))).unwrap();
-        let log = ResumeLog::open(&path).unwrap();
+        std::fs::write(&path, format!("\n{{\"key\":\"{}\"}}\n   \n", key(7)))
+            .expect("write test file");
+        let log = ResumeLog::open(&path).expect("open file or resource");
         assert_eq!(log.len(), 1);
         assert!(log.is_done(&key(7)));
     }
@@ -204,7 +209,7 @@ mod tests {
     #[test]
     fn missing_and_unwritable_paths_report_cleanly() {
         let (_dir, path) = scratch("absent");
-        let log = ResumeLog::open(&path).unwrap();
+        let log = ResumeLog::open(&path).expect("open file or resource");
         assert_eq!(log.len(), 0);
         drop(log);
 
@@ -216,13 +221,21 @@ mod tests {
     fn async_open_and_mark_persist_off_worker_thread() {
         let (_dir, path) = scratch("async_persist");
         seleniumbase_rs_plugin_testing::block_on(async {
-            let mut log = ResumeLog::open_async(path.clone()).await.unwrap();
+            let mut log = ResumeLog::open_async(path.clone())
+                .await
+                .expect("ResumeLog::open_async should succeed");
             assert_eq!(log.len(), 0);
-            log.mark_async(&key(11), 0).await.unwrap();
-            log.mark_async(&key(12), 1).await.unwrap();
+            log.mark_async(&key(11), 0)
+                .await
+                .expect("mark async should succeed");
+            log.mark_async(&key(12), 1)
+                .await
+                .expect("mark async should succeed");
             drop(log);
 
-            let reopened = ResumeLog::open_async(path.clone()).await.unwrap();
+            let reopened = ResumeLog::open_async(path.clone())
+                .await
+                .expect("ResumeLog::open_async should succeed");
             assert_eq!(reopened.len(), 2);
             assert!(reopened.is_done(&key(11)));
             assert!(reopened.is_done(&key(12)));

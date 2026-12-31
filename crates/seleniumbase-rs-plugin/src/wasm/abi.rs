@@ -428,7 +428,9 @@ mod tests {
             "--no-sandbox=1",
             "--js-flags=--x=y",
         ] {
-            let error = check_switch(spelling).unwrap_err().to_string();
+            let error = check_switch(spelling)
+                .expect_err("check switch should fail")
+                .to_string();
             assert!(error.contains("not allowed"), "{spelling}: {error}");
         }
         for flag in FORBIDDEN_FLAGS {

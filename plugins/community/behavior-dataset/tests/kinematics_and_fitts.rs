@@ -42,7 +42,8 @@ fn fitts_law_duration_increases_monotonically_with_distance() {
             let mut profile = PersonaProfile::sample(PersonaKind::AverageDesktop, seed);
             profile.pointer_speed = 1.0;
             profile.overshoot = 0.0;
-            let out = simulate_target_approach(&profile, from, target).unwrap();
+            let out = simulate_target_approach(&profile, from, target)
+                .expect("simulate target approach should succeed");
             let move_ms: f64 = out
                 .events
                 .iter()
@@ -94,7 +95,8 @@ fn fitts_law_duration_increases_monotonically_for_smaller_targets() {
             let mut profile = PersonaProfile::sample(PersonaKind::CarefulReader, seed);
             profile.pointer_speed = 1.0;
             profile.overshoot = 0.0;
-            let out = simulate_target_approach(&profile, from, target).unwrap();
+            let out = simulate_target_approach(&profile, from, target)
+                .expect("simulate target approach should succeed");
             let move_ms: f64 = out
                 .events
                 .iter()
@@ -140,7 +142,8 @@ fn human_pointer_speed_follows_bell_shaped_profile_while_linear_is_flat() {
     for seed in 1..=30 {
         let mut profile = PersonaProfile::sample(PersonaKind::AverageDesktop, seed);
         profile.overshoot = 0.0;
-        let out = simulate_target_approach(&profile, from, target).unwrap();
+        let out = simulate_target_approach(&profile, from, target)
+            .expect("simulate target approach should succeed");
         let speeds = pointer_speeds(&out.events);
         let len = speeds.len();
         assert!(len >= 10, "expected >= 10 pointer steps, got {len}");
@@ -178,7 +181,8 @@ fn human_paths_have_straightness_below_one_and_linear_baseline_equals_one() {
         let mut curved = 0usize;
         for seed in 1..=15 {
             let profile = PersonaProfile::sample(PersonaKind::AverageDesktop, seed);
-            let human = simulate_scenario(&profile, scenario, seed).unwrap();
+            let human = simulate_scenario(&profile, scenario, seed)
+                .expect("simulate scenario should succeed");
             let human_feat = TrajectoryFeatures::extract(
                 &human.events,
                 &human.stroke_target_widths,
@@ -241,7 +245,8 @@ fn high_overshoot_profile_produces_measurable_overshoots_on_long_targets() {
     for seed in 1..=20 {
         let mut profile = PersonaProfile::sample(PersonaKind::TrackpadUser, seed);
         profile.overshoot = 1.0;
-        let out = simulate_target_approach(&profile, from, target).unwrap();
+        let out = simulate_target_approach(&profile, from, target)
+            .expect("simulate target approach should succeed");
         let feat = TrajectoryFeatures::extract(
             &out.events,
             &out.stroke_target_widths,
@@ -263,7 +268,8 @@ fn timeline_timestamps_are_monotonic_and_all_fields_finite() {
     for persona in PersonaKind::ALL {
         for scenario in ScenarioKind::ALL {
             let profile = PersonaProfile::sample(persona, 99);
-            let out = simulate_scenario(&profile, scenario, 99).unwrap();
+            let out = simulate_scenario(&profile, scenario, 99)
+                .expect("simulate scenario should succeed");
             assert!(
                 !out.events.is_empty(),
                 "simulated trajectory should emit events"

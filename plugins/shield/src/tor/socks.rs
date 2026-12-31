@@ -350,13 +350,23 @@ mod tests {
     #[test]
     fn a_greeting_lists_the_offered_methods() {
         run(async {
-            assert_eq!(read_greeting(&mut &[5u8, 1, 0][..]).await.unwrap(), [0]);
             assert_eq!(
-                read_greeting(&mut &[5u8, 2, 0, 2][..]).await.unwrap(),
+                read_greeting(&mut &[5u8, 1, 0][..])
+                    .await
+                    .expect("read greeting should succeed"),
+                [0]
+            );
+            assert_eq!(
+                read_greeting(&mut &[5u8, 2, 0, 2][..])
+                    .await
+                    .expect("read greeting should succeed"),
                 [0, 2]
             );
             assert!(
-                read_greeting(&mut &[5u8, 0][..]).await.unwrap().is_empty(),
+                read_greeting(&mut &[5u8, 0][..])
+                    .await
+                    .expect("read greeting should succeed")
+                    .is_empty(),
                 "expected zero offered methods for length-0 greeting"
             );
         });
@@ -393,7 +403,12 @@ mod tests {
                 name(&"b".repeat(255), 8080),
             ] {
                 let bytes = encode_request(&target);
-                assert_eq!(read_request(&mut &bytes[..]).await.unwrap(), target);
+                assert_eq!(
+                    read_request(&mut &bytes[..])
+                        .await
+                        .expect("read request should succeed"),
+                    target
+                );
             }
         });
     }
@@ -513,30 +528,38 @@ mod tests {
     ) -> Vec<u8> {
         let mut seen = Vec::new();
         let mut greeting = [0u8; 3];
-        end.read_exact(&mut greeting).await.unwrap();
+        end.read_exact(&mut greeting)
+            .await
+            .expect("read exact bytes");
         seen.extend_from_slice(&greeting);
-        end.write_all(&[5, method]).await.unwrap();
+        end.write_all(&[5, method])
+            .await
+            .expect("write bytes to stream");
         if method != USER_PASS {
             return seen;
         }
         let mut head = [0u8; 2];
-        end.read_exact(&mut head).await.unwrap();
+        end.read_exact(&mut head).await.expect("read exact bytes");
         let mut user = vec![0u8; usize::from(head[1])];
-        end.read_exact(&mut user).await.unwrap();
+        end.read_exact(&mut user).await.expect("read exact bytes");
         let mut plen = [0u8; 1];
-        end.read_exact(&mut plen).await.unwrap();
+        end.read_exact(&mut plen).await.expect("read exact bytes");
         let mut pass = vec![0u8; usize::from(plen[0])];
-        end.read_exact(&mut pass).await.unwrap();
+        end.read_exact(&mut pass).await.expect("read exact bytes");
         seen.extend_from_slice(&head);
         seen.extend_from_slice(&user);
         seen.extend_from_slice(&plen);
         seen.extend_from_slice(&pass);
-        end.write_all(&[1, auth_status]).await.unwrap();
+        end.write_all(&[1, auth_status])
+            .await
+            .expect("write bytes to stream");
         if auth_status != 0 {
             return seen;
         }
         let mut request = [0u8; 4];
-        end.read_exact(&mut request).await.unwrap();
+        end.read_exact(&mut request)
+            .await
+            .expect("read exact bytes");
         seen.extend_from_slice(&request);
         let mut rest = Vec::new();
         match request[3] {
@@ -544,14 +567,14 @@ mod tests {
             4 => rest.resize(16 + 2, 0),
             _ => {
                 let mut len = [0u8; 1];
-                end.read_exact(&mut len).await.unwrap();
+                end.read_exact(&mut len).await.expect("read exact bytes");
                 seen.push(len[0]);
                 rest.resize(usize::from(len[0]) + 2, 0);
             }
         }
-        end.read_exact(&mut rest).await.unwrap();
+        end.read_exact(&mut rest).await.expect("read exact bytes");
         seen.extend_from_slice(&rest);
-        end.write_all(&reply).await.unwrap();
+        end.write_all(&reply).await.expect("write bytes to stream");
         seen
     }
 
@@ -569,8 +592,8 @@ mod tests {
             let task = tokio::spawn(upstream(far, USER_PASS, 0, reply(rep::SUCCEEDED).to_vec()));
             client_connect(&mut near, &credentials(), &name("example.onion", 80))
                 .await
-                .unwrap();
-            let seen = task.await.unwrap();
+                .expect("client connect should succeed");
+            let seen = task.await.expect("run plugin task");
             assert_eq!(
                 seen,
                 [
@@ -602,8 +625,8 @@ mod tests {
                 let task = tokio::spawn(upstream(far, USER_PASS, 0, reply));
                 client_connect(&mut near, &credentials(), &name("x", 1))
                     .await
-                    .unwrap();
-                task.await.unwrap();
+                    .expect("client connect should succeed");
+                task.await.expect("run plugin task");
             }
         });
     }
@@ -615,7 +638,7 @@ mod tests {
             let task = tokio::spawn(upstream(far, USER_PASS, 0, reply(4).to_vec()));
             let outcome = client_connect(&mut near, &credentials(), &name("x", 1)).await;
             assert!(matches!(outcome, Err(Error::Refuse(4))), "{outcome:?}");
-            task.await.unwrap();
+            task.await.expect("run plugin task");
         });
     }
 
@@ -626,19 +649,19 @@ mod tests {
             let task = tokio::spawn(upstream(far, NO_ACCEPTABLE, 0, Vec::new()));
             let outcome = client_connect(&mut near, &credentials(), &name("x", 1)).await;
             assert!(matches!(outcome, Err(Error::Protocol(_))), "{outcome:?}");
-            task.await.unwrap();
+            task.await.expect("run plugin task");
 
             let (mut near, far) = tokio::io::duplex(1024);
             let task = tokio::spawn(upstream(far, NO_AUTH, 0, Vec::new()));
             let outcome = client_connect(&mut near, &credentials(), &name("x", 1)).await;
             assert!(matches!(outcome, Err(Error::Protocol(_))), "{outcome:?}");
-            task.await.unwrap();
+            task.await.expect("run plugin task");
 
             let (mut near, far) = tokio::io::duplex(1024);
             let task = tokio::spawn(upstream(far, USER_PASS, 1, Vec::new()));
             let outcome = client_connect(&mut near, &credentials(), &name("x", 1)).await;
             assert!(matches!(outcome, Err(Error::Protocol(_))), "{outcome:?}");
-            task.await.unwrap();
+            task.await.expect("run plugin task");
         });
     }
 
@@ -647,15 +670,17 @@ mod tests {
         run(async {
             for answer in [[5u8, 0], [5, 2], [5, 0xff]] {
                 let (mut near, mut far) = tokio::io::duplex(64);
-                far.write_all(&answer).await.unwrap();
-                probe(&mut near).await.unwrap();
+                far.write_all(&answer).await.expect("write bytes to stream");
+                probe(&mut near).await.expect("probe endpoint");
                 let mut greeting = [0u8; 3];
-                far.read_exact(&mut greeting).await.unwrap();
+                far.read_exact(&mut greeting)
+                    .await
+                    .expect("read exact bytes");
                 assert_eq!(greeting, [5, 1, 0]);
             }
             for answer in [&b"HT"[..], &[4, 0][..], &[5][..], &[][..]] {
                 let (mut near, mut far) = tokio::io::duplex(64);
-                far.write_all(answer).await.unwrap();
+                far.write_all(answer).await.expect("write bytes to stream");
                 drop(far);
                 assert!(probe(&mut near).await.is_err(), "{answer:?}");
             }

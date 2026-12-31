@@ -502,7 +502,7 @@ async fn zap_task_refuses_active_scan_in_passive_only_mode_and_exports_sarif() {
         .expect("task impl")
         .run(&active_ctx)
         .await
-        .unwrap_err();
+        .expect_err("run should fail");
     assert!(
         denied.to_string().contains("active scan refused"),
         "expected passive-only refusal, got {denied}"

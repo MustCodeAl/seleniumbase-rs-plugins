@@ -22,18 +22,18 @@ fn message(error: &PluginError) -> String {
 #[test]
 fn no_options_give_the_defaults() {
     assert_eq!(
-        options::<Opts>("crawler", &Value::Null).unwrap(),
+        options::<Opts>("crawler", &Value::Null).expect("parse plugin options"),
         Opts::default()
     );
     assert_eq!(
-        options::<Opts>("crawler", &json!({})).unwrap(),
+        options::<Opts>("crawler", &json!({})).expect("parse plugin options"),
         Opts::default()
     );
 }
 
 #[test]
 fn given_options_are_read_and_the_rest_keep_their_defaults() {
-    let opts: Opts = options("crawler", &json!({"depth": 2})).unwrap();
+    let opts: Opts = options("crawler", &json!({"depth": 2})).expect("parse plugin options");
     assert_eq!(
         opts,
         Opts {
@@ -41,22 +41,25 @@ fn given_options_are_read_and_the_rest_keep_their_defaults() {
             hosts: Vec::new()
         }
     );
-    let opts: Opts = options("crawler", &json!({"hosts": ["a.test"]})).unwrap();
+    let opts: Opts =
+        options("crawler", &json!({"hosts": ["a.test"]})).expect("parse plugin options");
     assert_eq!(opts.hosts, ["a.test"]);
 }
 
 #[test]
 fn an_unknown_option_is_named_with_the_plugin() {
-    let error = options::<Opts>("crawler", &json!({"depth": 1, "dept": 2})).unwrap_err();
+    let error = options::<Opts>("crawler", &json!({"depth": 1, "dept": 2}))
+        .expect_err("options should fail");
     assert_eq!(message(&error), "crawler: unknown option `dept`");
 }
 
 #[test]
 fn a_wrong_type_or_shape_names_the_plugin_and_says_what_was_wrong() {
-    let error = options::<Opts>("crawler", &json!({"depth": "deep"})).unwrap_err();
+    let error =
+        options::<Opts>("crawler", &json!({"depth": "deep"})).expect_err("options should fail");
     let text = message(&error);
     assert!(text.starts_with("crawler: invalid type: string"), "{text}");
-    let error = options::<Opts>("crawler", &json!("depth=2")).unwrap_err();
+    let error = options::<Opts>("crawler", &json!("depth=2")).expect_err("options should fail");
     assert!(message(&error).starts_with("crawler: "));
 }
 
@@ -93,7 +96,7 @@ fn metadata_option_specs_capture_schema_and_serialize() {
     assert_eq!(meta.options[2].kind, OptionType::StringList);
     assert_eq!(meta.options[2].default, None);
 
-    let encoded = serde_json::to_value(&meta.options).unwrap();
+    let encoded = serde_json::to_value(&meta.options).expect("serialize to JSON value");
     assert_eq!(encoded[0]["name"], "mode");
     assert_eq!(encoded[0]["required"], true);
     assert_eq!(encoded[1]["kind"], "integer");

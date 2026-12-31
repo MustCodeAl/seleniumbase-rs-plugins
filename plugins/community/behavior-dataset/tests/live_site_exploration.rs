@@ -268,9 +268,10 @@ fn explore_page_dispatches_cdp_mouse_wheel_key_events_and_traverses_same_origin_
         typing_samples: vec!["getting started".to_owned()],
         ..DatasetConfig::default()
     };
-    let plugin = BehaviorDatasetPlugin::new(config.clone()).unwrap();
+    let plugin = BehaviorDatasetPlugin::new(config.clone()).expect("construct instance");
 
-    let report = block_on(plugin.explore_page(&page, &config)).unwrap();
+    let report =
+        block_on(plugin.explore_page(&page, &config)).expect("explore page should succeed");
 
     assert_eq!(report.start_url, "https://docs.example.com/");
     assert_eq!(
@@ -372,8 +373,8 @@ fn explore_page_falls_back_cleanly_on_webdriver_non_cdp_pages() {
         typing_samples: vec!["pricing".to_owned()],
         ..DatasetConfig::default()
     };
-    let explorer = SiteExplorer::new(config).unwrap();
-    let report = block_on(explorer.explore_page(&page)).unwrap();
+    let explorer = SiteExplorer::new(config).expect("construct instance");
+    let report = block_on(explorer.explore_page(&page)).expect("explore page should succeed");
 
     assert!(!report.cdp_input_dispatched);
     assert!(
@@ -409,7 +410,9 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
     let browser = SingleTabBrowser::new(page);
 
     let plugin = BehaviorDatasetPlugin::default();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
 
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -426,7 +429,8 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
     });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
 
-    let summary = block_on(set.task(NAME).unwrap().run(&cx)).unwrap();
+    let summary =
+        block_on(set.task(NAME).expect("run plugin task").run(&cx)).expect("run operation");
     assert!(browser.closed.load(Ordering::SeqCst));
 
     assert_eq!(summary["mode"], "live");
@@ -451,7 +455,8 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
 
     let lines = sink.lines();
     assert_eq!(lines.len(), 2);
-    let live_sample: DatasetSample = serde_json::from_value(lines[0].clone()).unwrap();
+    let live_sample: DatasetSample =
+        serde_json::from_value(lines[0].clone()).expect("deserialize JSON value");
     assert!(live_sample.summary.is_human);
     assert_eq!(
         live_sample.page_url.as_deref(),
@@ -476,7 +481,7 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
     limited_grants.insert(Capability::PageNavigate);
     let restricted_set = PluginSet::strict()
         .with_grants(BehaviorDatasetPlugin::default(), limited_grants)
-        .unwrap();
+        .expect("register plugin with grants");
     let sink2 = VecSink::new();
     let input2 = json!({ "url": "https://docs.example.com/" });
     let cx2 = TaskContext::new(
@@ -487,7 +492,13 @@ fn live_task_opens_tab_navigates_records_telemetry_to_sink_and_closes_tab() {
         &clock,
         &NoPrompt,
     );
-    let err = block_on(restricted_set.task(NAME).unwrap().run(&cx2)).unwrap_err();
+    let err = block_on(
+        restricted_set
+            .task(NAME)
+            .expect("run plugin task")
+            .run(&cx2),
+    )
+    .expect_err("run should fail");
     assert!(matches!(err, PluginError::Capability { .. }), "{err:?}");
     assert!(browser2.closed.load(Ordering::SeqCst));
 }

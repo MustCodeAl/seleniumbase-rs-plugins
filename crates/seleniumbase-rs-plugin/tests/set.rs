@@ -87,9 +87,9 @@ fn context() -> LaunchContext {
 fn a_second_plugin_with_the_same_name_is_refused() {
     let error = PluginSet::new()
         .with(Probe::named("a"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("a"))
-        .unwrap_err();
+        .expect_err("with should fail");
     assert!(matches!(error, PluginError::DuplicateName(name) if name == "a"));
 }
 
@@ -100,15 +100,15 @@ fn plugins_run_in_order_with_run_last_ones_at_the_end() {
             requirements: Requirements::RUN_LAST,
             ..Probe::named("last")
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("first"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe::named("second"))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(set.names(), ["first", "second", "last"]);
 
     let mut launch = LaunchSettings::default();
-    block_on(set.before_launch(&mut launch)).unwrap();
+    block_on(set.before_launch(&mut launch)).expect("before_launch hook should succeed");
     assert_eq!(launch.args, ["--first", "--second", "--last"]);
 }
 
@@ -119,8 +119,11 @@ fn a_missing_dependency_is_named() {
             needs: &["stealth"],
             ..Probe::named("captcha")
         })
-        .unwrap();
-    let error = set.check(&context()).unwrap_err().to_string();
+        .expect("register plugin in PluginSet");
+    let error = set
+        .check(&context())
+        .expect_err("check should fail")
+        .to_string();
     assert!(
         error.contains("captcha") && error.contains("stealth"),
         "{error}"
@@ -134,7 +137,7 @@ fn requirements_refuse_a_browser_that_does_not_fit() {
             requirements: Requirements::HEADFUL,
             ..Probe::named("watch")
         })
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         headful.check(&context()),
         Err(PluginError::Requirement { .. })
@@ -153,7 +156,7 @@ fn requirements_refuse_a_browser_that_does_not_fit() {
             requirements: Requirements::CHROMIUM_ONLY | Requirements::LAUNCH_ONLY,
             ..Probe::named("cdp")
         })
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let firefox = LaunchContext {
         family: BrowserFamily::Firefox,
         ..context()
@@ -177,8 +180,11 @@ fn a_package_that_does_not_say_where_it_loads_is_refused() {
             packages: vec![Package::script("window.x = 1")],
             ..Probe::named("loose")
         })
-        .unwrap();
-    let error = set.check(&context()).unwrap_err().to_string();
+        .expect("register plugin in PluginSet");
+    let error = set
+        .check(&context())
+        .expect_err("check should fail")
+        .to_string();
     assert!(error.contains("only_on"), "{error}");
 }
 
@@ -191,18 +197,22 @@ fn a_failing_hook_stops_the_launch_before_later_plugins_run() {
             log: Some(Arc::clone(&log)),
             ..Probe::named("proxy")
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe {
             log: Some(Arc::clone(&log)),
             ..Probe::named("later")
         })
-        .unwrap();
-    let error = block_on(set.before_launch(&mut LaunchSettings::default())).unwrap_err();
+        .expect("register plugin in PluginSet");
+    let error = block_on(set.before_launch(&mut LaunchSettings::default()))
+        .expect_err("before launch should fail");
     assert!(
         matches!(&error, PluginError::Hook { plugin, hook: "before_launch", .. } if plugin == "proxy"),
         "{error}"
     );
-    assert_eq!(*log.lock().unwrap(), ["proxy:before_launch"]);
+    assert_eq!(
+        *log.lock().expect("acquire mutex lock"),
+        ["proxy:before_launch"]
+    );
 }
 
 #[test]
@@ -214,15 +224,18 @@ fn every_plugin_closes_even_when_one_fails() {
             log: Some(Arc::clone(&log)),
             ..Probe::named("a")
         })
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(Probe {
             log: Some(Arc::clone(&log)),
             ..Probe::named("b")
         })
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let failures = block_on(set.on_close());
     assert_eq!(failures.len(), 1);
-    assert_eq!(*log.lock().unwrap(), ["a:on_close", "b:on_close"]);
+    assert_eq!(
+        *log.lock().expect("acquire mutex lock"),
+        ["a:on_close", "b:on_close"]
+    );
 }
 
 #[test]
@@ -233,8 +246,8 @@ fn packages_are_added_before_the_plugins_own_page_hook() {
             packages: vec![Package::style("body { zoom: 0.9 }").everywhere()],
             ..Probe::named("zoom")
         })
-        .unwrap();
-    block_on(set.on_page_created(&page)).unwrap();
+        .expect("register plugin in PluginSet");
+    block_on(set.on_page_created(&page)).expect("on_page_created hook should succeed");
     let calls = page.calls();
     assert!(matches!(&calls[0], Call::InitScript(script) if script.contains("zoom: 0.9")));
     assert_eq!(calls[1], Call::Evaluate("zoom".into()));
@@ -246,7 +259,7 @@ fn a_package_script_checks_the_host_and_quotes_its_values() {
         .integrity("sha384-abc")
         .only_on(["example.com"])
         .init_script()
-        .unwrap();
+        .expect("init script should succeed");
     assert!(script.contains(r#"["example.com"]"#), "{script}");
     assert!(
         script.contains(r#""https://cdn.example/x.js?a=\"b\"""#),

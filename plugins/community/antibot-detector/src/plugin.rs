@@ -80,14 +80,15 @@ mod tests {
         assert_eq!(registry.names(), [NAME]);
 
         let spec = PluginSpec::new(NAME);
-        let set = registry.plugin_set(&[spec]).unwrap();
+        let set = registry.plugin_set(&[spec]).expect("build plugin set");
         assert_eq!(set.names(), [NAME]);
         assert_eq!(set.task_names(), [NAME]);
 
-        let configured = AntibotDetector::configure(&json!({})).unwrap();
+        let configured = AntibotDetector::configure(&json!({})).expect("configure plugin");
         assert_eq!(configured.name(), NAME);
 
-        let err = AntibotDetector::configure(&json!({ "unknown": true })).unwrap_err();
+        let err = AntibotDetector::configure(&json!({ "unknown": true }))
+            .expect_err("AntibotDetector::configure should fail");
         assert!(err.is_config(), "{err:?}");
     }
 }

@@ -294,7 +294,8 @@ fn wait_for_extension_workers_polls_until_worker_starts() {
         .expect("strict set")
         .into_builder()
         .timer(timer_handle)
-        .build();
+        .build()
+        .expect("plugin set with timer");
     block_on_advancing(&timer, Duration::from_millis(250), set.on_browser(&browser))
         .expect("worker started on second poll");
 }

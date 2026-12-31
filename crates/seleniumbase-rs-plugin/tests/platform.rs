@@ -72,18 +72,19 @@ fn launch(set: &PluginSet) -> Result<LaunchSettings> {
 fn categories_order_plugins_and_edges_refine_them() {
     let set = PluginSet::new()
         .with(p("watch", Some(Metadata::new(Category::Testing)), nop))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p("shield", Some(Metadata::new(Category::Privacy)), nop))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p("env", Some(Metadata::new(Category::Environment)), nop))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p(
             "core",
             Some(Metadata::new(Category::Core).before("env")),
             nop,
         ))
-        .unwrap();
-    set.check(&context()).unwrap();
+        .expect("register plugin in PluginSet");
+    set.check(&context())
+        .expect("plugin compatibility check should succeed");
     assert_eq!(set.names(), ["core", "env", "shield", "watch"]);
     let set = PluginSet::new()
         .with(p(
@@ -91,9 +92,9 @@ fn categories_order_plugins_and_edges_refine_them() {
             Some(Metadata::new(Category::Core).phase(Phase::Last)),
             nop,
         ))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p("b", Some(Metadata::new(Category::Core)), nop))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(set.names(), ["b", "a"]);
 }
 
@@ -105,7 +106,7 @@ fn requires_conflicts_and_cycles_stop_the_check() {
             Some(Metadata::new(Category::Core).requires("b")),
             nop,
         ))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         needs.check(&context()),
         Err(PluginError::MissingDependency { .. })
@@ -116,9 +117,9 @@ fn requires_conflicts_and_cycles_stop_the_check() {
             Some(Metadata::new(Category::Core).conflicts_with("b")),
             nop,
         ))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p("b", Some(Metadata::new(Category::Core)), nop))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         conflict.check(&context()),
         Err(PluginError::Conflict { .. })
@@ -129,13 +130,13 @@ fn requires_conflicts_and_cycles_stop_the_check() {
             Some(Metadata::new(Category::Core).requires("b")),
             nop,
         ))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p(
             "b",
             Some(Metadata::new(Category::Core).requires("a")),
             nop,
         ))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         cycle.check(&context()),
         Err(PluginError::Cycle(_))
@@ -145,7 +146,9 @@ fn requires_conflicts_and_cycles_stop_the_check() {
 #[test]
 fn critical_capabilities_need_to_be_named() {
     let meta = || Metadata::new(Category::Core).capability(Capability::Raw(RawKind::Cdp));
-    let plain = PluginSet::new().with(p("raw", Some(meta()), nop)).unwrap();
+    let plain = PluginSet::new()
+        .with(p("raw", Some(meta()), nop))
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         plain.check(&context()),
         Err(PluginError::Capability { .. })
@@ -155,12 +158,16 @@ fn critical_capabilities_need_to_be_named() {
             p("raw", Some(meta()), nop),
             &[Capability::Raw(RawKind::Cdp)],
         )
-        .unwrap();
-    trusted.check(&context()).unwrap();
+        .expect("with trusted should succeed");
+    trusted
+        .check(&context())
+        .expect("plugin compatibility check should succeed");
     let granted = PluginSet::new()
         .with_grants(p("raw", Some(meta()), nop), CapabilitySet::legacy())
-        .unwrap();
-    granted.check(&context()).unwrap();
+        .expect("register plugin with grants");
+    granted
+        .check(&context())
+        .expect("plugin compatibility check should succeed");
 }
 
 #[test]
@@ -171,8 +178,9 @@ fn the_host_must_support_required_capabilities() {
             Some(Metadata::new(Category::Core).capability(Capability::NetIntercept)),
             nop,
         ))
-        .unwrap();
-    set.check_with(&context(), &HostInfo::cdp()).unwrap();
+        .expect("register plugin in PluginSet");
+    set.check_with(&context(), &HostInfo::cdp())
+        .expect("plugin compatibility check should succeed");
     assert!(matches!(
         set.check_with(&context(), &HostInfo::webdriver(BrowserFamily::Chromium)),
         Err(PluginError::Unsupported { .. })
@@ -185,16 +193,18 @@ fn the_host_must_support_required_capabilities() {
 
 #[test]
 fn strict_sets_refuse_legacy_plugins() {
-    let strict = PluginSet::strict().with(p("old", None, nop)).unwrap();
+    let strict = PluginSet::strict()
+        .with(p("old", None, nop))
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         strict.check(&context()),
         Err(PluginError::Undeclared(_))
     ));
     PluginSet::new()
         .with(p("old", None, nop))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .check(&context())
-        .unwrap();
+        .expect("plugin compatibility check should succeed");
 }
 
 #[test]
@@ -204,13 +214,13 @@ fn launch_changes_need_their_capability() {
         .with(p("ok", Some(meta.clone()), |l| {
             l.args.push("--lang=de".into());
         }))
-        .unwrap();
-    assert_eq!(launch(&ok).unwrap().args, ["--lang=de"]);
+        .expect("register plugin in PluginSet");
+    assert_eq!(launch(&ok).expect("launch instance").args, ["--lang=de"]);
     let proxy = PluginSet::new()
         .with(p("proxy", Some(meta), |l| {
             l.proxy = Some("http://x".into());
         }))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         launch(&proxy),
         Err(PluginError::Capability { .. })
@@ -225,7 +235,7 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
                 .args
                 .push("--host-resolver-rules=MAP * 1.2.3.4".into());
         }))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         launch(&legacy),
         Err(PluginError::Capability { .. })
@@ -235,7 +245,7 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
         .with(p("f", Some(meta()), |launch_cfg| {
             launch_cfg.disable_features.push("IsolateOrigins".into());
         }))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         launch(&features),
         Err(PluginError::Capability { .. })
@@ -247,8 +257,11 @@ fn refused_switches_are_refused_for_every_plugin_unless_trusted() {
             }),
             &[Capability::Raw(RawKind::Switches)],
         )
-        .unwrap();
-    assert_eq!(launch(&trusted).unwrap().args, ["--js-flags=--foo"]);
+        .expect("with trusted should succeed");
+    assert_eq!(
+        launch(&trusted).expect("launch instance").args,
+        ["--js-flags=--foo"]
+    );
 }
 
 #[test]
@@ -256,9 +269,9 @@ fn list_settings_only_grow() {
     let meta = || Metadata::new(Category::Core).capability(Capability::LaunchArgs);
     let set = PluginSet::new()
         .with(p("add", Some(meta()), |l| l.args.push("--lang=de".into())))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(p("wipe", Some(meta()), |l| l.args.clear()))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(launch(&set), Err(PluginError::Capability { .. })));
 }
 
@@ -279,9 +292,9 @@ fn a_sealed_field_keeps_its_value() {
     });
     let conflicting = PluginSet::new()
         .with(sealer("a"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(other)
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert!(matches!(
         launch(&conflicting),
         Err(PluginError::Sealed {
@@ -291,11 +304,11 @@ fn a_sealed_field_keeps_its_value() {
     ));
     let same = PluginSet::new()
         .with(sealer("a"))
-        .unwrap()
+        .expect("register plugin in PluginSet")
         .with(sealer("b"))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     assert_eq!(
-        launch(&same).unwrap().webrtc_policy,
+        launch(&same).expect("launch instance").webrtc_policy,
         Some(WebRtcPolicy::DisableNonProxiedUdp)
     );
 }
@@ -304,7 +317,9 @@ fn a_sealed_field_keeps_its_value() {
 fn for_launch_swaps_in_fresh_instances_and_keeps_grants() {
     let mut shared = p("pooled", Some(Metadata::new(Category::Core)), nop);
     shared.fresh = true;
-    let set = PluginSet::new().with(shared).unwrap();
+    let set = PluginSet::new()
+        .with(shared)
+        .expect("register plugin in PluginSet");
     let fresh = set.for_launch();
     assert_eq!(fresh.names(), ["pooled"]);
     assert_eq!(fresh.audit(), set.audit());
@@ -318,7 +333,7 @@ fn the_audit_lists_capabilities_with_risk_and_grant() {
             Some(Metadata::new(Category::Environment).capability(Capability::LaunchProxy)),
             nop,
         ))
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let rows = set.audit();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].granted);
@@ -361,13 +376,18 @@ fn the_registry_builds_strict_sets_from_specs() {
     let registry = Registry::new().with(Descriptor::of::<Hello>());
     assert_eq!(registry.names(), ["hello"]);
     assert_eq!(
-        registry.get("hello").unwrap().metadata().summary,
+        registry
+            .get("hello")
+            .expect("entry should be present")
+            .metadata()
+            .summary,
         "says hello"
     );
     let set = registry
         .plugin_set(&[PluginSpec::new("hello").options(serde_json::json!({"greeting": "yo"}))])
-        .unwrap();
-    set.check(&context()).unwrap();
+        .expect("build plugin set");
+    set.check(&context())
+        .expect("plugin compatibility check should succeed");
     assert_eq!(set.names(), ["hello"]);
     assert!(matches!(
         registry.plugin_set(&[PluginSpec::new("nope")]),
@@ -379,7 +399,9 @@ fn the_registry_builds_strict_sets_from_specs() {
         Err(ref err) if err.is_config()
     ));
     assert_eq!(
-        Hello::configure(&serde_json::Value::Null).unwrap().greeting,
+        Hello::configure(&serde_json::Value::Null)
+            .expect("configure plugin")
+            .greeting,
         "hi"
     );
 }

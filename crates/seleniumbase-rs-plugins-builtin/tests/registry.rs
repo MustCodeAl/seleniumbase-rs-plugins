@@ -42,24 +42,24 @@ mod shield {
     fn it_is_listed_and_builds_with_and_without_tor() {
         let registry = registry();
         assert!(registry.names().contains(&"shield"));
-        let descriptor = registry.get("shield").unwrap();
+        let descriptor = registry.get("shield").expect("entry should be present");
         assert!(descriptor.metadata().is_declared());
 
         let strict = registry
             .build(&PluginSpec::new("shield").options(json!({ "level": "strict" })))
-            .unwrap();
+            .expect("build instance");
         assert_eq!(strict.name(), "shield");
 
         let with_tor = registry
             .build(&PluginSpec::new("shield").options(json!({ "tor": true })))
-            .unwrap();
+            .expect("build instance");
         assert_eq!(with_tor.name(), "shield");
 
         let custom_tor = registry
             .build(&PluginSpec::new("shield").options(json!({
                 "tor": { "socks": "127.0.0.1:9150", "isolation": "browser" }
             })))
-            .unwrap();
+            .expect("build instance");
         assert_eq!(custom_tor.name(), "shield");
 
         let flat_tor = registry
@@ -67,7 +67,7 @@ mod shield {
                 "tor_socks": "127.0.0.1:9150",
                 "tor_isolation": "browser"
             })))
-            .unwrap();
+            .expect("build instance");
         assert_eq!(flat_tor.name(), "shield");
     }
 
@@ -96,7 +96,7 @@ fn browser_is_listed_and_builds_with_extension_options() {
                 "extension_zip": [],
                 "extension_dir": []
             })))
-            .unwrap()
+            .expect("build instance")
             .name(),
         "browser"
     );
@@ -110,7 +110,7 @@ fn browser_is_listed_and_builds_with_extension_options() {
                     "require_manifest_v3": true
                 }
             })))
-            .unwrap()
+            .expect("build instance")
             .name(),
         "browser"
     );
@@ -153,9 +153,11 @@ mod all_built_ins {
                 "extension_dir": []
             })),
         ];
-        let set = registry().plugin_set(&specs).unwrap();
-        set.check(&context()).unwrap();
-        set.check_with(&context(), &HostInfo::cdp()).unwrap();
+        let set = registry().plugin_set(&specs).expect("build plugin set");
+        set.check(&context())
+            .expect("plugin compatibility check should succeed");
+        set.check_with(&context(), &HostInfo::cdp())
+            .expect("plugin compatibility check should succeed");
         let mut names = set.names();
         names.sort_unstable();
         assert_eq!(

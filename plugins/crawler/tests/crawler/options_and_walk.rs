@@ -21,7 +21,7 @@ fn config_error(config: &Value) -> String {
 
 #[test]
 fn no_options_means_the_defaults_and_a_start_is_asked_for_at_run_time() {
-    let crawler = Crawler::configure(&Value::Null).unwrap();
+    let crawler = Crawler::configure(&Value::Null).expect("configure plugin");
     assert_eq!(*crawler.config(), CrawlerConfig::default());
     let config = crawler.config();
     assert!(
@@ -47,7 +47,7 @@ fn the_scope_has_three_spellings() {
             Scope::Hosts(vec!["a.test".into(), "b.test".into()]),
         ),
     ] {
-        let crawler = Crawler::configure(&json!({ "scope": value })).unwrap();
+        let crawler = Crawler::configure(&json!({ "scope": value })).expect("configure plugin");
         assert_eq!(crawler.config().scope, want);
     }
     assert!(matches!(
@@ -133,8 +133,8 @@ fn it_declares_what_it_needs_and_nothing_more() {
         assert!(!meta.capabilities.covers(&capability), "{capability}");
     }
     let set = PluginSet::strict()
-        .with(Crawler::configure(&Value::Null).unwrap())
-        .unwrap();
+        .with(Crawler::configure(&Value::Null).expect("configure plugin"))
+        .expect("register plugin in PluginSet");
     assert_eq!(set.task_names(), ["crawler"]);
     assert!(!set.interest().is_empty());
     assert_eq!(
@@ -146,7 +146,8 @@ fn it_declares_what_it_needs_and_nothing_more() {
 
 #[test]
 fn a_state_file_adds_its_own_file_access_and_nothing_wider() {
-    let crawler = Crawler::configure(&json!({ "state_file": "/tmp/crawl.json" })).unwrap();
+    let crawler =
+        Crawler::configure(&json!({ "state_file": "/tmp/crawl.json" })).expect("configure plugin");
     let meta = crawler.metadata();
     let own = vec![
         PathBuf::from("/tmp/crawl.json"),
@@ -169,7 +170,9 @@ fn a_state_file_adds_its_own_file_access_and_nothing_wider() {
                 PathBuf::from("/etc/passwd")
             ])))
     );
-    let plain = Crawler::configure(&Value::Null).unwrap().metadata();
+    let plain = Crawler::configure(&Value::Null)
+        .expect("configure plugin")
+        .metadata();
     assert!(
         !plain
             .capabilities
@@ -180,7 +183,7 @@ fn a_state_file_adds_its_own_file_access_and_nothing_wider() {
 #[test]
 fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
     let harness = Harness::new(&config(&["https://a.test/"], &json!({})), shop());
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
 
     assert_eq!(
         harness.navigated(),
@@ -237,7 +240,7 @@ fn the_crawl_visits_the_site_breadth_first_and_never_leaves_the_origin() {
 #[test]
 fn a_link_outside_the_scope_is_never_navigated() {
     let harness = Harness::new(&config(&["https://a.test/"], &json!({})), shop());
-    harness.go(&json!({})).unwrap();
+    harness.go(&json!({})).expect("run test helper");
     assert!(
         harness
             .navigated()
@@ -254,7 +257,7 @@ fn max_depth_stops_the_crawl_a_level_early() {
         &config(&["https://a.test/"], &json!({ "max_depth": 1 })),
         shop(),
     );
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(
         harness.navigated(),
         urls(&["/", "/about", "/products", "/missing"])
@@ -266,7 +269,7 @@ fn max_depth_stops_the_crawl_a_level_early() {
         &config(&["https://a.test/"], &json!({ "max_depth": 0 })),
         shop(),
     );
-    zero.go(&json!({})).unwrap();
+    zero.go(&json!({})).expect("run test helper");
     assert_eq!(zero.navigated(), urls(&["/"]));
 }
 
@@ -276,7 +279,7 @@ fn max_pages_stops_the_crawl_and_says_so() {
         &config(&["https://a.test/"], &json!({ "max_pages": 3 })),
         shop(),
     );
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(harness.navigated(), urls(&["/", "/about", "/products"]));
     assert_eq!(summary["pages"], 3);
     assert_eq!(summary["truncated"], true);
@@ -291,7 +294,7 @@ fn include_and_exclude_patterns_decide_which_links_are_followed() {
         ),
         shop(),
     );
-    let summary = excluded.go(&json!({})).unwrap();
+    let summary = excluded.go(&json!({})).expect("run test helper");
     assert_eq!(
         excluded.navigated(),
         urls(&[
@@ -313,7 +316,7 @@ fn include_and_exclude_patterns_decide_which_links_are_followed() {
         ),
         shop(),
     );
-    included.go(&json!({})).unwrap();
+    included.go(&json!({})).expect("run test helper");
     assert_eq!(
         included.navigated(),
         urls(&[
@@ -370,7 +373,7 @@ fn the_scope_decides_which_hosts_are_visited() {
             &config(&["https://a.test/"], &json!({ "scope": scope })),
             scope_site(),
         );
-        harness.go(&json!({})).unwrap();
+        harness.go(&json!({})).expect("run test helper");
         assert_eq!(harness.navigated(), want, "{scope}");
     }
 }
@@ -392,7 +395,7 @@ fn spellings_of_one_address_are_visited_once() {
         )
         .page("https://a.test/about", 200, "About", &[]);
     let harness = Harness::new(&config(&["https://a.test/"], &json!({})), site);
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(harness.navigated(), urls(&["/", "/about"]));
     assert_eq!(summary["edges"], 1);
 }
@@ -400,13 +403,13 @@ fn spellings_of_one_address_are_visited_once() {
 #[test]
 fn the_start_addresses_come_from_the_input_or_the_options() {
     let harness = Harness::new(&config(&["https://a.test/about"], &json!({})), shop());
-    harness.go(&json!({})).unwrap();
+    harness.go(&json!({})).expect("run test helper");
     assert_eq!(harness.navigated()[0], "https://a.test/about");
 
     let input = Harness::new(&config(&["https://a.test/about"], &json!({})), shop());
     input
         .go(&json!({ "start": ["https://A.test/products/2", "https://a.test/products/2#x"] }))
-        .unwrap();
+        .expect("run test helper");
     assert_eq!(input.navigated(), urls(&["/products/2"]));
 }
 
@@ -437,7 +440,7 @@ fn a_bad_input_is_an_error_before_a_tab_is_opened() {
             "the start address `https://other.test/` is outside the crawl scope",
         ),
     ] {
-        let error = harness.go(&input).unwrap_err();
+        let error = harness.go(&input).expect_err("go should fail");
         assert!(
             error.is_config() && error.to_string().contains(want),
             "{input}: {error}"
@@ -452,14 +455,19 @@ fn a_page_that_cannot_be_opened_is_broken_like_a_404_in_python() {
         &config(&["https://a.test/"], &json!({})),
         shop().failing("https://a.test/about"),
     );
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     let line = &harness.lines()[1];
     assert_eq!(line["url"], "https://a.test/about");
     assert_eq!(line["error"], "net::ERR_NAME_NOT_RESOLVED");
     assert!(line.get("status").is_none());
-    assert!(summary["broken"].as_array().unwrap().contains(
-        &json!({ "url": "https://a.test/about", "from": "https://a.test/", "status": 404 })
-    ));
+    assert!(
+        summary["broken"]
+            .as_array()
+            .expect("JSON value should be an array")
+            .contains(
+                &json!({ "url": "https://a.test/about", "from": "https://a.test/", "status": 404 })
+            )
+    );
     assert_eq!(summary["pages"], 8);
 }
 
@@ -471,7 +479,7 @@ fn a_status_above_max_status_is_broken_and_the_limit_can_be_raised() {
             .page("https://a.test/boom", 500, "Boom", &[])
     };
     let strict = Harness::new(&config(&["https://a.test/"], &json!({})), site());
-    let summary = strict.go(&json!({})).unwrap();
+    let summary = strict.go(&json!({})).expect("run test helper");
     assert_eq!(summary["broken"][0]["status"], 500);
     assert_eq!(summary["passed"], false);
 
@@ -482,7 +490,7 @@ fn a_status_above_max_status_is_broken_and_the_limit_can_be_raised() {
         ),
         site(),
     );
-    let summary = lenient.go(&json!({})).unwrap();
+    let summary = lenient.go(&json!({})).expect("run test helper");
     assert_eq!(summary["broken"], json!([]));
     assert_eq!(summary["passed"], true);
 }
@@ -529,7 +537,7 @@ fn redirects_in_scope_are_followed_once_and_redirects_out_are_not_followed_at_al
         ),
         site,
     );
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(harness.navigated(), urls(&["/", "/go", "/old", "/leaf"]));
     let lines = harness.lines();
     assert_eq!(lines[1]["final_url"], "https://other.test/landing");
@@ -564,7 +572,7 @@ fn a_page_that_says_nofollow_is_read_but_not_followed_when_robots_are_respected(
         &config(&["https://a.test/"], &json!({ "respect_robots": true })),
         site(),
     );
-    polite.go(&json!({})).unwrap();
+    polite.go(&json!({})).expect("run test helper");
     assert_eq!(
         polite.navigated(),
         [
@@ -578,7 +586,7 @@ fn a_page_that_says_nofollow_is_read_but_not_followed_when_robots_are_respected(
     assert_eq!(polite.lines()[1]["queued"], 0);
 
     let free = Harness::new(&config(&["https://a.test/"], &json!({})), site());
-    free.go(&json!({})).unwrap();
+    free.go(&json!({})).expect("run test helper");
     assert_eq!(free.navigated(), urls(&["/", "/nf", "/x"]));
 }
 
@@ -595,7 +603,7 @@ fn use_sitemaps_discovers_and_crawls_in_scope_urls() {
         &config(&["https://a.test/"], &json!({ "use_sitemaps": true })),
         site,
     );
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(
         harness.navigated(),
         [
@@ -628,15 +636,24 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
     )
     .with_artifacts(artifacts_clone);
 
-    let summary = harness.go(&json!({})).unwrap();
+    let summary = harness.go(&json!({})).expect("run test helper");
     assert_eq!(summary["pages"], 2);
 
-    let report_json: Value =
-        serde_json::from_slice(&artifacts.get("out/report.json").unwrap()).unwrap();
+    let report_json: Value = serde_json::from_slice(
+        &artifacts
+            .get("out/report.json")
+            .expect("entry should be present"),
+    )
+    .expect("parse JSON bytes");
     assert_eq!(report_json["pages"], 2);
     assert_eq!(report_json["passed"], true);
 
-    let warc_text = String::from_utf8(artifacts.get("out/crawl.warc").unwrap()).unwrap();
+    let warc_text = String::from_utf8(
+        artifacts
+            .get("out/crawl.warc")
+            .expect("entry should be present"),
+    )
+    .expect("decode UTF-8");
     assert!(warc_text.contains("WARC/1.1"), "{warc_text}");
     assert!(warc_text.contains("WARC-Type: warcinfo"), "{warc_text}");
     assert!(
@@ -648,8 +665,12 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
         "{warc_text}"
     );
 
-    let graph: LinkGraphStore =
-        serde_json::from_slice(&artifacts.get("out/graph.json").unwrap()).unwrap();
+    let graph: LinkGraphStore = serde_json::from_slice(
+        &artifacts
+            .get("out/graph.json")
+            .expect("entry should be present"),
+    )
+    .expect("parse JSON bytes");
     assert_eq!(graph.runs, 1);
     assert!(graph.pages.contains_key("https://a.test/"));
     assert!(graph.edges.contains(&(
@@ -662,7 +683,8 @@ fn crawler_persists_report_warc_and_graph_via_artifacts_write() {
 fn crawler_artifact_outputs_require_artifacts_write_and_safe_paths() {
     for field in ["report_output", "warc_output", "graph_output"] {
         for bad_path in ["../escape.json", "/etc/passwd", "a\0b"] {
-            let err = Crawler::configure(&json!({ field: bad_path })).unwrap_err();
+            let err = Crawler::configure(&json!({ field: bad_path }))
+                .expect_err("Crawler::configure should fail");
             assert!(err.is_config(), "{field}={bad_path}: {err:?}");
         }
     }
@@ -671,7 +693,7 @@ fn crawler_artifact_outputs_require_artifacts_write_and_safe_paths() {
         &["https://a.test/"],
         &json!({ "report_output": "report.json" }),
     ))
-    .unwrap();
+    .expect("configure plugin");
     assert!(
         crawler
             .metadata()
@@ -685,10 +707,12 @@ fn crawler_artifact_outputs_require_artifacts_write_and_safe_paths() {
         Capability::NetObserve,
         Capability::TestHooks,
     ]);
-    let set = PluginSet::new().with_grants(crawler, grants).unwrap();
+    let set = PluginSet::new()
+        .with_grants(crawler, grants)
+        .expect("register plugin with grants");
     let artifacts = Arc::new(MemoryArtifactWriter::new());
     let harness = Harness::with_set(set, shop()).with_artifacts(artifacts);
-    let err = harness.go(&json!({})).unwrap_err();
+    let err = harness.go(&json!({})).expect_err("go should fail");
     assert!(
         matches!(err, PluginError::Capability { ref capability, .. } if capability == "artifacts.write"),
         "{err:?}"

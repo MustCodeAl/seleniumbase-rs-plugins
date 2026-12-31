@@ -46,12 +46,15 @@ fn the_name_reaches_tor_unresolved_with_the_isolation_credentials() {
         client
             .write_all(&request_name("example.onion", 80))
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(
             read_n(&mut client, 10).await,
             [5, 0, 0, 1, 0, 0, 0, 0, 0, 0]
         );
-        client.write_all(b"ping").await.unwrap();
+        client
+            .write_all(b"ping")
+            .await
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 4).await, b"ping");
 
         let seen = upstream.seen();
@@ -79,7 +82,7 @@ fn an_address_is_forwarded_as_an_address() {
         client
             .write_all(&request_v4([192, 0, 2, 7], 443))
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 10).await[1], 0);
         assert_eq!(
             upstream.seen()[0].request,
@@ -94,24 +97,24 @@ fn one_forwarder_keeps_one_token_and_two_forwarders_never_share_one() {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let first = Forwarder::start(
             upstream.addr(),
-            IsolationToken::random().unwrap(),
+            IsolationToken::random().expect("IsolationToken::random should succeed"),
             Limits::default(),
         )
         .await
-        .unwrap();
+        .expect("start session or service");
         let second = Forwarder::start(
             upstream.addr(),
-            IsolationToken::random().unwrap(),
+            IsolationToken::random().expect("IsolationToken::random should succeed"),
             Limits::default(),
         )
         .await
-        .unwrap();
+        .expect("start session or service");
         for forwarder in [&first, &first, &second] {
             let mut client = open(forwarder.local_addr()).await;
             client
                 .write_all(&request_name("a.example", 80))
                 .await
-                .unwrap();
+                .expect("write bytes to stream");
             assert_eq!(read_n(&mut client, 10).await[1], 0);
         }
         let seen = upstream.seen();
@@ -122,8 +125,8 @@ fn one_forwarder_keeps_one_token_and_two_forwarders_never_share_one() {
         );
         assert_ne!(seen[0].auth, seen[2].auth, "forwarders never share a token");
         assert_ne!(
-            IsolationToken::random().unwrap(),
-            IsolationToken::random().unwrap()
+            IsolationToken::random().expect("IsolationToken::random should succeed"),
+            IsolationToken::random().expect("IsolationToken::random should succeed")
         );
     });
 }
@@ -139,7 +142,10 @@ fn with_the_upstream_down_the_target_is_never_dialled() {
             request_name("127.0.0.1", target.port()),
         ] {
             let mut client = open(forwarder.local_addr()).await;
-            client.write_all(&request).await.unwrap();
+            client
+                .write_all(&request)
+                .await
+                .expect("write bytes to stream");
             let reply = read_n(&mut client, 10).await;
             assert_eq!(reply[0], 5);
             assert_ne!(reply[1], 0, "the browser is told that it failed");
@@ -168,7 +174,7 @@ fn a_refusal_from_tor_is_relayed_and_the_target_is_not_dialled() {
         client
             .write_all(&request_v4([127, 0, 0, 1], target.port()))
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(
             read_n(&mut client, 10).await,
             [5, 5, 0, 1, 0, 0, 0, 0, 0, 0]
@@ -193,7 +199,7 @@ fn when_tor_refuses_the_credentials_or_the_method_the_browser_gets_a_failure() {
             client
                 .write_all(&request_name("a.example", 80))
                 .await
-                .unwrap();
+                .expect("write bytes to stream");
             let reply = read_n(&mut client, 10).await;
             assert_eq!((reply[0], reply[1]), (5, 1), "{answer:?}");
             expect_closed(&mut client).await;
@@ -210,7 +216,10 @@ fn bind_and_udp_associate_get_reply_7_and_tor_is_not_asked() {
             let mut client = open(forwarder.local_addr()).await;
             let mut request = request_name("a.example", 80);
             request[1] = command;
-            client.write_all(&request).await.unwrap();
+            client
+                .write_all(&request)
+                .await
+                .expect("write bytes to stream");
             assert_eq!(
                 read_n(&mut client, 10).await,
                 [5, 7, 0, 1, 0, 0, 0, 0, 0, 0]
@@ -233,7 +242,7 @@ fn an_unknown_address_type_gets_reply_8() {
         client
             .write_all(&[5, 1, 0, 9, 1, 2, 3, 4, 0, 80])
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(
             read_n(&mut client, 10).await,
             [5, 8, 0, 1, 0, 0, 0, 0, 0, 0]
@@ -251,8 +260,13 @@ fn only_no_authentication_is_accepted_from_the_browser() {
     run(async {
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let forwarder = forwarder(upstream.addr()).await;
-        let mut client = TcpStream::connect(forwarder.local_addr()).await.unwrap();
-        client.write_all(&[5, 1, 2]).await.unwrap();
+        let mut client = TcpStream::connect(forwarder.local_addr())
+            .await
+            .expect("connect test TCP stream");
+        client
+            .write_all(&[5, 1, 2])
+            .await
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 2).await, [5, 0xff]);
         expect_closed(&mut client).await;
         assert!(
@@ -305,7 +319,9 @@ fn garbage_and_truncated_handshakes_never_stop_the_forwarder_or_leak_connections
         let upstream = FakeSocksUpstream::start(Answer::Succeed).await;
         let forwarder = forwarder(upstream.addr()).await;
         for bytes in bad_handshakes() {
-            let mut client = TcpStream::connect(forwarder.local_addr()).await.unwrap();
+            let mut client = TcpStream::connect(forwarder.local_addr())
+                .await
+                .expect("connect test TCP stream");
             if let Err(err) = client.write_all(&bytes).await {
                 assert!(
                     matches!(
@@ -329,9 +345,12 @@ fn garbage_and_truncated_handshakes_never_stop_the_forwarder_or_leak_connections
         client
             .write_all(&request_name("ok.example", 80))
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 10).await[1], 0);
-        client.write_all(b"after").await.unwrap();
+        client
+            .write_all(b"after")
+            .await
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 5).await, b"after");
     });
 }
@@ -343,9 +362,11 @@ fn a_connection_that_does_not_finish_its_handshake_is_closed() {
         let limits = Limits::default().handshake_timeout(Duration::from_millis(200));
         let forwarder = Forwarder::start(upstream.addr(), IsolationToken::new(TOKEN), limits)
             .await
-            .unwrap();
+            .expect("start session or service");
 
-        let mut silent = TcpStream::connect(forwarder.local_addr()).await.unwrap();
+        let mut silent = TcpStream::connect(forwarder.local_addr())
+            .await
+            .expect("connect test TCP stream");
         tokio::time::timeout(Duration::from_secs(3), expect_closed(&mut silent))
             .await
             .expect("silent client should be closed within 3s");
@@ -376,18 +397,27 @@ fn a_connection_over_the_limit_is_closed_at_once_and_a_freed_slot_is_reused() {
             Limits::default().max_connections(8),
         )
         .await
-        .unwrap();
+        .expect("start session or service");
         let mut held = Vec::new();
         for _ in 0..8 {
-            held.push(TcpStream::connect(forwarder.local_addr()).await.unwrap());
+            held.push(
+                TcpStream::connect(forwarder.local_addr())
+                    .await
+                    .expect("connect test TCP stream"),
+            );
         }
         wait_for("eight connections", || forwarder.active_connections() == 8).await;
 
-        let mut ninth = TcpStream::connect(forwarder.local_addr()).await.unwrap();
+        let mut ninth = TcpStream::connect(forwarder.local_addr())
+            .await
+            .expect("connect test TCP stream");
         expect_closed(&mut ninth).await;
         assert_eq!(forwarder.active_connections(), 8);
 
-        held[0].write_all(&[5, 1, 0]).await.unwrap();
+        held[0]
+            .write_all(&[5, 1, 0])
+            .await
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut held[0], 2).await, [5, 0]);
 
         held.pop();
@@ -403,10 +433,16 @@ fn the_257th_connection_is_refused() {
         let forwarder = forwarder(upstream.addr()).await;
         let mut held = Vec::new();
         for _ in 0..256 {
-            held.push(TcpStream::connect(forwarder.local_addr()).await.unwrap());
+            held.push(
+                TcpStream::connect(forwarder.local_addr())
+                    .await
+                    .expect("connect test TCP stream"),
+            );
         }
         wait_for("256 connections", || forwarder.active_connections() == 256).await;
-        let mut extra = TcpStream::connect(forwarder.local_addr()).await.unwrap();
+        let mut extra = TcpStream::connect(forwarder.local_addr())
+            .await
+            .expect("connect test TCP stream");
         expect_closed(&mut extra).await;
         assert_eq!(forwarder.active_connections(), 256);
     });
@@ -422,7 +458,7 @@ fn dropping_the_forwarder_closes_its_tunnels_and_its_port() {
         client
             .write_all(&request_name("a.example", 80))
             .await
-            .unwrap();
+            .expect("write bytes to stream");
         assert_eq!(read_n(&mut client, 10).await[1], 0);
 
         drop(forwarder);

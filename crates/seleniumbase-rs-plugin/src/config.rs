@@ -32,7 +32,7 @@ use crate::set::{Plugin, PluginSet};
 /// assert_eq!(none, Options::default());
 /// let some: Options = options("crawler", &json!({ "depth": 3 }))?;
 /// assert_eq!(some.depth, 3);
-/// let error = options::<Options>("crawler", &json!({ "dept": 3 })).unwrap_err();
+/// let error = options::<Options>("crawler", &json!({ "dept": 3 })).expect_err("unknown option should fail");
 /// assert_eq!(error.to_string(), "plugin configuration: crawler: unknown option `dept`");
 /// # Ok::<(), PluginError>(())
 /// ```

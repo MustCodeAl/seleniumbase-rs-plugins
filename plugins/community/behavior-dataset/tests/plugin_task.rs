@@ -39,7 +39,7 @@ fn plugin_metadata_requirements_and_registry_configuration() {
     assert!(meta.capabilities.covers(&Capability::PageNavigate));
     assert!(meta.capabilities.covers(&Capability::Cdp("Input".into())));
 
-    let plugin = BehaviorDatasetPlugin::configure(&Value::Null).unwrap();
+    let plugin = BehaviorDatasetPlugin::configure(&Value::Null).expect("configure plugin");
     assert_eq!(*plugin.config(), DatasetConfig::default());
     assert_eq!(
         seleniumbase_rs_plugin::Plugin::requirements(&plugin),
@@ -49,11 +49,14 @@ fn plugin_metadata_requirements_and_registry_configuration() {
     let registry = Registry::new().with(Descriptor::of::<BehaviorDatasetPlugin>());
     assert_eq!(registry.names(), [NAME]);
 
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     assert_eq!(set.names(), [NAME]);
     assert_eq!(set.task_names(), [NAME]);
 
-    let err = BehaviorDatasetPlugin::configure(&json!({ "nonexistent_field": 1 })).unwrap_err();
+    let err = BehaviorDatasetPlugin::configure(&json!({ "nonexistent_field": 1 }))
+        .expect_err("BehaviorDatasetPlugin::configure should fail");
     assert!(
         err.is_config()
             && err
@@ -74,12 +77,14 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
         export_format: ExportFormat::CsvFeatures,
         ..DatasetConfig::default()
     };
-    let plugin = BehaviorDatasetPlugin::new(config).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = BehaviorDatasetPlugin::new(config).expect("construct instance");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
 
     let browser = RecordingBrowser::new();
     let (summary, lines) = run_task(&set, &browser, &Value::Null);
-    let summary = summary.unwrap();
+    let summary = summary.expect("build summary");
 
     assert!(
         browser.calls().is_empty(),
@@ -93,12 +98,23 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
     assert_eq!(summary["base_seed"], 123);
     assert_eq!(summary["include_baseline_negatives"], true);
     assert_eq!(summary["export_format"], "csv_features");
-    assert!(summary["human_mean_tremor_energy"].as_f64().unwrap() > 0.0);
-    assert!(summary["baseline_mean_tremor_energy"].as_f64().unwrap() < 1e-12);
+    assert!(
+        summary["human_mean_tremor_energy"]
+            .as_f64()
+            .expect("JSON value should be f64")
+            > 0.0
+    );
+    assert!(
+        summary["baseline_mean_tremor_energy"]
+            .as_f64()
+            .expect("JSON value should be f64")
+            < 1e-12
+    );
     assert_eq!(lines.len(), 8);
 
     for line in &lines {
-        let sample: DatasetSample = serde_json::from_value(line.clone()).unwrap();
+        let sample: DatasetSample =
+            serde_json::from_value(line.clone()).expect("deserialize JSON value");
         assert!(
             !sample.events.is_empty(),
             "expected recorded sample to contain events"
@@ -106,7 +122,7 @@ fn task_runs_deterministically_without_live_browser_io_and_records_to_sink() {
     }
 
     let (summary2, lines2) = run_task(&set, &browser, &Value::Null);
-    assert_eq!(summary, summary2.unwrap());
+    assert_eq!(summary, summary2.expect("summary2 should succeed"));
     assert_eq!(lines, lines2);
 }
 
@@ -119,8 +135,8 @@ fn task_merges_partial_input_overrides_and_optional_export() {
         ..DatasetConfig::default()
     };
     let set = PluginSet::strict()
-        .with(BehaviorDatasetPlugin::new(config).unwrap())
-        .unwrap();
+        .with(BehaviorDatasetPlugin::new(config).expect("construct instance"))
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::new();
 
     let input = json!({
@@ -130,13 +146,15 @@ fn task_merges_partial_input_overrides_and_optional_export() {
         "include_export": true
     });
     let (summary, lines) = run_task(&set, &browser, &input);
-    let summary = summary.unwrap();
+    let summary = summary.expect("build summary");
 
     assert_eq!(summary["total_samples"], 6);
     assert_eq!(summary["base_seed"], 42);
     assert_eq!(lines.len(), 6);
 
-    let exported = summary["exported"].as_str().unwrap();
+    let exported = summary["exported"]
+        .as_str()
+        .expect("JSON value should be a string");
     assert_eq!(exported.lines().count(), 7);
 }
 
@@ -144,7 +162,7 @@ fn task_merges_partial_input_overrides_and_optional_export() {
 fn task_rejects_invalid_input_before_recording_and_enforces_task_capability() {
     let set = PluginSet::strict()
         .with(BehaviorDatasetPlugin::default())
-        .unwrap();
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::new();
 
     for bad in [
@@ -162,7 +180,7 @@ fn task_rejects_invalid_input_before_recording_and_enforces_task_capability() {
 
     let denied_set = PluginSet::strict()
         .with_grants(BehaviorDatasetPlugin::default(), CapabilitySet::new())
-        .unwrap();
+        .expect("register plugin with grants");
     let Err(err) = denied_set.task(NAME) else {
         panic!("expected capability error when Task grant is absent");
     };

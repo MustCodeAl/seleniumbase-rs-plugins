@@ -12,6 +12,10 @@
 //! seleniumbase-rs's engines implement. `seleniumbase-rs-plugin-testing` has
 //! recording fakes of them, so a plugin is tested without a browser.
 //!
+//! For everyday plugin authoring, import [`prelude`] (`use seleniumbase_rs_plugin::prelude::*;`). For one-off launch
+//! switches, init scripts, and URL rules without implementing [`Plugin`], see
+//! [`QuickPlugin`].
+//!
 //! # Example
 //!
 //! ```
@@ -106,7 +110,7 @@
 //!
 //! let page = RecordingPage::new();
 //! let error = block_on(set.before_navigate(&page, &Navigation::program("https://prod.example/pay")))
-//!     .unwrap_err();
+//!     .expect_err("navigation to production should be cancelled");
 //! assert_eq!(
 //!     error.to_string(),
 //!     "navigation to https://prod.example/pay cancelled by plugin fence: tests must not touch production"
@@ -116,6 +120,8 @@
 //! assert!(matches!(drive_request(&set, request), RequestDecision::Block(_)));
 //! # Ok::<(), seleniumbase_rs_plugin::PluginError>(())
 //! ```
+
+#![forbid(unsafe_code)]
 
 mod capability;
 pub mod config;
@@ -127,6 +133,7 @@ mod launch;
 mod metadata;
 mod network;
 mod policy;
+pub mod prelude;
 mod set;
 pub mod switch_policy;
 mod timer;
@@ -150,8 +157,8 @@ pub use handles::{
 };
 pub use host::{HostInfo, HostKind};
 pub use launch::{
-    CaptchaOutcome, CaptchaSignal, HumanInputRequest, LaunchContext, LaunchSettings, Package,
-    ProfileView, Requirements, WebRtcPolicy,
+    CaptchaOutcome, CaptchaSignal, ConnectionMode, DisplayMode, HumanInputRequest, LaunchContext,
+    LaunchSettings, Package, ProfileView, Requirements, WebRtcPolicy,
 };
 pub use metadata::{
     Budgets, Category, Metadata, OptionRequirement, OptionSpec, OptionType, Phase, Seals,
@@ -166,6 +173,7 @@ pub use seleniumbase_rs_cert_trust::{
     spki_sha256_pin_from_cert_bytes, spki_sha256_pin_from_der, spki_sha256_pin_from_pem,
     spki_sha256_pins_from_bytes, spki_sha256_pins_from_pem, validate_spki_sha256_pin,
 };
+pub use set::QuickPlugin;
 pub use set::{
     ArtifactWriter, AuditRow, DirArtifactWriter, HttpScheme, JobRunner, MAX_REDIRECTS,
     MemoryArtifactWriter, NavDecision, NavOrigin, NavOutcome, Navigation, NoPrompt, NullSink,

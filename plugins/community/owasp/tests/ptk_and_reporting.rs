@@ -35,7 +35,7 @@ fn ptk_extension_config_validates_mv3_unpacked_and_chromium_unpacked_layout() {
     let tmp = TempDir::new("mv3");
     let unpacked = tmp.path().join("chromium-unpacked");
     let modules_dir = unpacked.join("ptk/background/sast/modules");
-    fs::create_dir_all(&modules_dir).unwrap();
+    fs::create_dir_all(&modules_dir).expect("create directory");
     fs::write(
         unpacked.join("manifest.json"),
         r#"{
@@ -47,12 +47,12 @@ fn ptk_extension_config_validates_mv3_unpacked_and_chromium_unpacked_layout() {
             "permissions": ["storage", "tabs"]
         }"#,
     )
-    .unwrap();
+    .expect("write test file");
     fs::write(
         unpacked.join("dev.local.json"),
         r#"{"automationEnabled": true}"#,
     )
-    .unwrap();
+    .expect("write test file");
     fs::write(
         modules_dir.join("modules.json"),
         r#"[
@@ -84,22 +84,24 @@ fn ptk_extension_config_validates_mv3_unpacked_and_chromium_unpacked_layout() {
             }
         ]"#,
     )
-    .unwrap();
+    .expect("write test file");
 
     let cfg = PtkExtensionConfig::new()
         .extension_dir(tmp.path())
         .require_ptk_manifest(ManifestIdentityPolicy::RequirePtk);
-    let status = cfg.validate_for_launch().unwrap();
+    let status = cfg
+        .validate_for_launch()
+        .expect("validate for launch should succeed");
     assert_eq!(
         status.extension_dir,
-        Some(fs::canonicalize(&unpacked).unwrap())
+        Some(fs::canonicalize(&unpacked).expect("canonicalize path"))
     );
     assert_eq!(status.automation_enabled, Some(true));
-    let manifest = status.manifest.as_ref().unwrap();
+    let manifest = status.manifest.as_ref().expect("expected Some value");
     assert_eq!(manifest.manifest_version, 3);
     assert!(manifest.is_ptk());
 
-    let catalog = status.catalog.as_ref().unwrap();
+    let catalog = status.catalog.as_ref().expect("expected Some value");
     assert_eq!(catalog.modules.len(), 2);
     // Active modules must be excluded from passive catalog queries.
     let passive_mods = catalog.passive_modules();
@@ -116,19 +118,19 @@ fn ptk_extension_rejects_mv2_missing_manifest_and_bad_archives() {
         tmp.path().join("manifest.json"),
         r#"{"manifest_version": 2, "name": "Legacy", "version": "1.0"}"#,
     )
-    .unwrap();
+    .expect("write test file");
     let err = PtkExtensionConfig::new()
         .extension_dir(tmp.path())
         .validate()
-        .unwrap_err();
+        .expect_err("validate should fail");
     assert!(err.to_string().contains("Manifest V3"), "{err}");
 
     let zip_path = tmp.path().join("ptk-latest-chromium.zip");
-    fs::write(&zip_path, b"PK\x03\x04dummy-zip-payload").unwrap();
+    fs::write(&zip_path, b"PK\x03\x04dummy-zip-payload").expect("write test file");
     let zip_status = PtkExtensionConfig::new()
         .extension_archive(&zip_path)
         .validate()
-        .unwrap();
+        .expect("validation should succeed");
     assert_eq!(zip_status.archive_format, Some(PackedArchiveFormat::Zip));
     // Launch requires unpacked extension_dir
     assert!(
@@ -144,11 +146,11 @@ fn ptk_extension_rejects_mv2_missing_manifest_and_bad_archives() {
     crx_bytes.extend_from_slice(&0u32.to_le_bytes());
     let mut crx_ok = crx_bytes;
     crx_ok.extend_from_slice(b"PK\x03\x04");
-    fs::write(&crx_path, crx_ok).unwrap();
+    fs::write(&crx_path, crx_ok).expect("write test file");
     let crx_status = PtkExtensionConfig::new()
         .extension_archive(&crx_path)
         .validate()
-        .unwrap();
+        .expect("validation should succeed");
     assert_eq!(crx_status.archive_format, Some(PackedArchiveFormat::Crx3));
 }
 
@@ -174,7 +176,8 @@ fn ptk_catalog_parses_object_root_modules_json() {
             }
         ]
     }"#;
-    let cat = PtkModuleCatalog::from_json_str(json).unwrap();
+    let cat = PtkModuleCatalog::from_json_str(json)
+        .expect("PtkModuleCatalog::from_json_str should succeed");
     assert_eq!(cat.version.as_deref(), Some("10.0.0"));
     assert_eq!(cat.passive_modules().len(), 1);
     assert_eq!(cat.passive_modules()[0].engine, PtkEngine::DastPassive);

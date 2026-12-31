@@ -223,16 +223,23 @@ fn extractor() -> Extractor {
 #[ignore = "needs Chrome; run alone"]
 fn json_ld_gives_a_schema_with_a_money_field_and_the_json_schema_validates_the_records() {
     let page = ChromePage::new(PRODUCT);
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     let product = &schemas[0];
     assert_eq!(product.source, Source::JsonLd);
     assert_eq!(product.item.as_deref(), Some("Product"));
-    let kind = |name: &str| product.fields.iter().find(|f| f.name == name).unwrap().kind;
+    let kind = |name: &str| {
+        product
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .expect("matching item should exist")
+            .kind
+    };
     assert_eq!(kind("price"), FieldType::Money, "{product:?}");
     assert_eq!(kind("name"), FieldType::Text);
     assert_eq!(kind("releasedate"), FieldType::Date);
 
-    let found = block_on(extractor().extract(&page, product)).unwrap();
+    let found = block_on(extractor().extract(&page, product)).expect("extract content");
     assert!(found.problems.is_empty(), "{:?}", found.problems);
     assert_eq!(found.records.len(), 1);
     assert_eq!(
@@ -250,7 +257,7 @@ fn json_ld_gives_a_schema_with_a_money_field_and_the_json_schema_validates_the_r
 #[ignore = "needs Chrome; run alone"]
 fn a_table_gives_one_record_per_row_typed_by_column() {
     let page = ChromePage::new(TABLE);
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     let table = schemas
         .iter()
         .find(|s| s.source == Source::Table)
@@ -261,7 +268,7 @@ fn a_table_gives_one_record_per_row_typed_by_column() {
     let kinds: Vec<_> = table.fields.iter().map(|f| f.kind).collect();
     assert_eq!(kinds, [FieldType::Text, FieldType::Money, FieldType::Date]);
 
-    let found = block_on(extractor().extract(&page, table)).unwrap();
+    let found = block_on(extractor().extract(&page, table)).expect("extract content");
     assert!(found.problems.is_empty(), "{:?}", found.problems);
     assert_eq!(found.records.len(), 3);
     assert_eq!(
@@ -275,21 +282,27 @@ fn a_table_gives_one_record_per_row_typed_by_column() {
 #[ignore = "needs Chrome; run alone"]
 fn five_repeated_cards_give_five_records() {
     let page = ChromePage::new(&cards(5));
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     let repeat = schemas
         .iter()
         .find(|s| s.source == Source::Repeat)
         .expect("a repeat schema");
     assert_eq!(repeat.item.as_deref(), Some("div.card"));
     let by = |name: &str| repeat.fields.iter().find(|f| f.name == name);
-    assert_eq!(by("title").unwrap().kind, FieldType::Text);
-    assert_eq!(by("price").unwrap().kind, FieldType::Money);
+    assert_eq!(
+        by("title").expect("by should succeed").kind,
+        FieldType::Text
+    );
+    assert_eq!(
+        by("price").expect("by should succeed").kind,
+        FieldType::Money
+    );
     let link = by("more_url").expect("the link field");
     assert_eq!(link.kind, FieldType::Url);
     assert_eq!(link.attr.as_deref(), Some("href"));
     assert!(repeat.fields.iter().all(|f| f.required));
 
-    let found = block_on(extractor().extract(&page, repeat)).unwrap();
+    let found = block_on(extractor().extract(&page, repeat)).expect("extract content");
     assert!(found.problems.is_empty(), "{:?}", found.problems);
     assert_eq!(found.records.len(), 5);
     assert_eq!(found.records[0]["title"], "Card 1");
@@ -307,7 +320,7 @@ fn five_repeated_cards_give_five_records() {
 #[ignore = "needs Chrome; run alone"]
 fn two_cards_are_not_a_list_with_the_default_min_repeats() {
     let page = ChromePage::new(&cards(2));
-    let schemas = block_on(extractor().discover(&page)).unwrap();
+    let schemas = block_on(extractor().discover(&page)).expect("discover entries");
     assert!(
         schemas.iter().all(|s| s.source != Source::Repeat),
         "{schemas:?}"
@@ -316,8 +329,8 @@ fn two_cards_are_not_a_list_with_the_default_min_repeats() {
         min_repeats: 2,
         ..ExtractorConfig::default()
     })
-    .unwrap();
-    let schemas = block_on(low.discover(&page)).unwrap();
+    .expect("construct instance");
+    let schemas = block_on(low.discover(&page)).expect("discover entries");
     assert!(schemas.iter().any(|s| s.source == Source::Repeat));
 }
 
@@ -338,14 +351,20 @@ fn a_select_map_with_an_item_reads_the_named_fields() {
             },
         }),
     ))
-    .unwrap();
+    .expect("run batcher job");
     assert_eq!(out["title"], "Fixture");
-    assert_eq!(out["records"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        out["records"]
+            .as_array()
+            .expect("JSON value should be an array")
+            .len(),
+        5
+    );
     assert_eq!(out["records"][0]["missing"], Value::Null);
     assert_eq!(out["records"][3]["link"], "https://shop.test/item/4");
     assert_eq!(out["problems"], json!([]));
     assert_eq!(
-        page.visited.lock().unwrap().as_slice(),
+        page.visited.lock().expect("acquire mutex lock").as_slice(),
         ["https://shop.test/"]
     );
 }
@@ -358,14 +377,19 @@ fn the_page_parts_come_back_as_asked() {
         &page,
         &json!({ "text": true, "links": true, "tables": true, "meta": true }),
     ))
-    .unwrap();
+    .expect("run batcher job");
     assert_eq!(out["title"], "Fixture");
-    assert!(out["text"].as_str().unwrap().contains("Card 2"));
+    assert!(
+        out["text"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .contains("Card 2")
+    );
     let links: Vec<_> = out["links"]
         .as_array()
-        .unwrap()
+        .expect("JSON value should be an array")
         .iter()
-        .map(|l| l["href"].as_str().unwrap())
+        .map(|l| l["href"].as_str().expect("JSON value should be a string"))
         .collect();
     assert_eq!(
         links,
@@ -396,11 +420,19 @@ fn a_bad_selector_is_a_problem_and_the_other_fields_still_come() {
         &page,
         &json!({ "item": ".card", "select": { "title": "h3", "bad": "div[[[" } }),
     ))
-    .unwrap();
-    assert_eq!(out["records"].as_array().unwrap().len(), 3);
+    .expect("run batcher job");
+    assert_eq!(
+        out["records"]
+            .as_array()
+            .expect("JSON value should be an array")
+            .len(),
+        3
+    );
     assert_eq!(out["records"][0]["title"], "Card 1");
     assert_eq!(out["records"][0]["bad"], Value::Null);
-    let problem = out["problems"][0]["problem"].as_str().unwrap();
+    let problem = out["problems"][0]["problem"]
+        .as_str()
+        .expect("JSON value should be a string");
     assert!(problem.starts_with("field bad:"), "{problem}");
 }
 
@@ -412,14 +444,17 @@ fn a_page_bigger_than_max_nodes_is_cut_and_says_so() {
         max_nodes: 100,
         ..ExtractorConfig::default()
     })
-    .unwrap();
+    .expect("construct instance");
     let out = block_on(small.run_job(
         &page,
         &json!({ "item": ".card", "select": { "title": "h3", "price": ".price" } }),
     ))
-    .unwrap();
+    .expect("run batcher job");
     assert_eq!(out["truncated"], true);
-    let records = out["records"].as_array().unwrap().len();
+    let records = out["records"]
+        .as_array()
+        .expect("JSON value should be an array")
+        .len();
     assert!(records > 0 && records < 400, "{records}");
 }
 
@@ -430,30 +465,36 @@ fn page_text_is_data_and_never_run() {
     let hostile = r#"<div class="note">&lt;img src=x onerror="document.title='pwned'"&gt;</div>
         <script type="application/ld+json">{"@type":"Product","name":"<img src=x onerror=\"document.title='pwned'\">"}</script>"#;
     let page = ChromePage::new(hostile);
-    let out = block_on(extractor().run_job(&page, &json!({ "text": true }))).unwrap();
+    let out =
+        block_on(extractor().run_job(&page, &json!({ "text": true }))).expect("run batcher job");
     assert_eq!(out["title"], "Fixture");
-    assert!(out["text"].as_str().unwrap().contains("onerror"));
+    assert!(
+        out["text"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .contains("onerror")
+    );
 
     let note: Schema = serde_json::from_value(json!({
         "source": "selectors",
         "fields": [{ "name": "note", "selector": ".note" }],
     }))
-    .unwrap();
-    let found = block_on(extractor().extract(&page, &note)).unwrap();
+    .expect("deserialize JSON value");
+    let found = block_on(extractor().extract(&page, &note)).expect("extract content");
     assert!(
         found.records[0]["note"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("onerror")
     );
 
-    let out = block_on(extractor().run_job(&page, &json!({}))).unwrap();
+    let out = block_on(extractor().run_job(&page, &json!({}))).expect("run batcher job");
     assert_eq!(out["title"], "Fixture");
     assert_eq!(out["schema"]["source"], "json-ld");
     assert!(
         out["records"][0]["name"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("onerror")
     );
 }

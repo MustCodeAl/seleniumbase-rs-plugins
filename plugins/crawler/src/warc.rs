@@ -241,7 +241,7 @@ mod tests {
         let mut warc = WarcWriter::new(&mut buf);
 
         warc.write_warcinfo("crawl_01.warc", "SeleniumBase-Crawler/1.0", Some("SecTeam"))
-            .unwrap();
+            .expect("write warcinfo should succeed");
 
         warc.write_response(
             "https://example.com/test",
@@ -250,7 +250,7 @@ mod tests {
             &[("Server".to_string(), "nginx".to_string())],
             b"<html>Hello WARC</html>",
         )
-        .unwrap();
+        .expect("write response should succeed");
 
         let output = String::from_utf8_lossy(&buf);
         assert!(output.contains("WARC/1.1"));

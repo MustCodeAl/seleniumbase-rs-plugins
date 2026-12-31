@@ -308,11 +308,15 @@ mod unit_tests {
         );
 
         let explicit = PathBuf::from("/tmp/custom-ocr-models");
-        assert_eq!(resolve_models_dir(Some(&explicit)).unwrap(), explicit);
-        let default_dir = resolve_models_dir(None).unwrap();
+        assert_eq!(
+            resolve_models_dir(Some(&explicit)).expect("resolve models dir should succeed"),
+            explicit
+        );
+        let default_dir = resolve_models_dir(None).expect("resolve models dir should succeed");
         assert!(!default_dir.as_os_str().is_empty());
 
-        let plugin = OcrPlugin::configure(&json!({ "models_dir": "/tmp/ocr" })).unwrap();
+        let plugin =
+            OcrPlugin::configure(&json!({ "models_dir": "/tmp/ocr" })).expect("configure plugin");
         assert_eq!(plugin.name(), NAME);
         assert_eq!(plugin.config().models_dir, Some(PathBuf::from("/tmp/ocr")));
         assert_eq!(plugin.requirements(), Requirements::empty());
@@ -322,18 +326,22 @@ mod unit_tests {
 
     #[test]
     fn rejects_model_digest_mismatch() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(OCR_MODELS[0].0), b"corrupt-model-bytes").unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
+        std::fs::write(dir.path().join(OCR_MODELS[0].0), b"corrupt-model-bytes")
+            .expect("write test file");
 
-        let err = verify_models_dir(dir.path()).unwrap_err();
+        let err = verify_models_dir(dir.path()).expect_err("verify models dir should fail");
         assert!(
             matches!(err, OcrError::ModelDigestMismatch { .. }),
             "{err:?}"
         );
 
-        let plugin = OcrPlugin::configure(&json!({ "models_dir": dir.path() })).unwrap();
-        let set = PluginSet::strict().with(plugin).unwrap();
-        let task = set.task(NAME).unwrap();
+        let plugin =
+            OcrPlugin::configure(&json!({ "models_dir": dir.path() })).expect("configure plugin");
+        let set = PluginSet::strict()
+            .with(plugin)
+            .expect("register plugin in PluginSet");
+        let task = set.task(NAME).expect("run plugin task");
 
         let sink = VecSink::new();
         let browser = RecordingBrowser::new();
@@ -341,28 +349,29 @@ mod unit_tests {
         let clock = Clock::new(Arc::new(ManualTimer::new()));
         let input = Value::Null;
         let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &prompt);
-        let err = block_on(task.run(&cx)).unwrap_err();
+        let err = block_on(task.run(&cx)).expect_err("run should fail");
         let source = err.source().expect("preserved OcrError source");
         assert!(source.to_string().contains("SHA-256 mismatch"), "{source}");
     }
 
     #[test]
     fn rejects_non_png_image_and_missing_tesseract() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let bad_img = dir.path().join("bad.png");
-        std::fs::write(&bad_img, b"NOT_A_PNG").unwrap();
+        std::fs::write(&bad_img, b"NOT_A_PNG").expect("write test file");
 
-        let err = run_tesseract(&bad_img, Path::new("/nonexistent/tesseract"), None).unwrap_err();
+        let err = run_tesseract(&bad_img, Path::new("/nonexistent/tesseract"), None)
+            .expect_err("run tesseract should fail");
         assert!(matches!(err, OcrError::InvalidImage(_)), "{err:?}");
 
         let good_img = dir.path().join("good.png");
-        std::fs::write(&good_img, b"\x89PNG\r\n\x1a\nfake-png-body").unwrap();
+        std::fs::write(&good_img, b"\x89PNG\r\n\x1a\nfake-png-body").expect("write test file");
         let err = run_tesseract(
             &good_img,
             Path::new("/nonexistent/tesseract-bin-missing"),
             None,
         )
-        .unwrap_err();
+        .expect_err("run tesseract should fail");
         assert!(matches!(err, OcrError::TesseractNotFound { .. }), "{err:?}");
     }
 
@@ -371,21 +380,22 @@ mod unit_tests {
     fn extracts_text_lines_and_confidence_from_fake_tesseract_cli() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("create temp directory");
         let img = dir.path().join("capture.png");
-        std::fs::write(&img, b"\x89PNG\r\n\x1a\npayload").unwrap();
+        std::fs::write(&img, b"\x89PNG\r\n\x1a\npayload").expect("write test file");
 
         let script = dir.path().join("fake-tesseract.sh");
         {
-            let mut file = std::fs::File::create(&script).unwrap();
+            let mut file = std::fs::File::create(&script).expect("create file or resource");
             writeln!(
                 file,
                 "#!/bin/sh\nprintf 'level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext\\n'\nprintf '5\\t1\\t1\\t1\\t1\\t1\\t0\\t0\\t10\\t10\\t95.5\\tHello\\n'\nprintf '5\\t1\\t1\\t1\\t1\\t2\\t12\\t0\\t10\\t10\\t90.5\\tWorld\\n'\nprintf '5\\t1\\t1\\t1\\t2\\t1\\t0\\t12\\t10\\t10\\t88.0\\tRust\\n'"
             )
-            .unwrap();
-            file.sync_all().unwrap();
+            .expect("write formatted output");
+            file.sync_all().expect("sync file to disk");
         }
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("set file permissions");
         // Warm newly created executable on macOS to avoid first-run Gatekeeper/spawn stalls.
         let _ = std::process::Command::new(&script).output();
 
@@ -393,9 +403,11 @@ mod unit_tests {
             "models_dir": dir.path(),
             "tesseract_bin": script,
         }))
-        .unwrap();
-        let set = PluginSet::strict().with(plugin).unwrap();
-        let task = set.task(NAME).unwrap();
+        .expect("configure plugin");
+        let set = PluginSet::strict()
+            .with(plugin)
+            .expect("register plugin in PluginSet");
+        let task = set.task(NAME).expect("run plugin task");
 
         let sink = VecSink::new();
         let browser = RecordingBrowser::new();
@@ -407,14 +419,22 @@ mod unit_tests {
         });
         let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &prompt);
 
-        let out = block_on(task.run(&cx)).unwrap();
+        let out = block_on(task.run(&cx)).expect("run operation");
         assert_eq!(out["png_validated"], true);
         assert_eq!(out["models_present"], false);
         assert_eq!(out["text"], "Hello World\nRust");
-        assert_eq!(out["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            out["lines"]
+                .as_array()
+                .expect("JSON value should be an array")
+                .len(),
+            2
+        );
         assert_eq!(out["lines"][0]["text"], "Hello World");
         assert_eq!(out["lines"][1]["text"], "Rust");
-        let conf = out["confidence"].as_f64().unwrap();
+        let conf = out["confidence"]
+            .as_f64()
+            .expect("JSON value should be f64");
         assert!((conf - 91.333_333_333_333_33).abs() < 1e-6, "{conf}");
         assert_eq!(sink.lines().len(), 1);
     }

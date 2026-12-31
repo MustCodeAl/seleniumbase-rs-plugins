@@ -94,8 +94,10 @@ fn metadata_registration_and_strict_config_validation() {
     let registry = Registry::new().with(Descriptor::of::<OwaspPlugin>());
     assert_eq!(registry.names(), ["owasp"]);
 
-    let plugin = OwaspPlugin::configure(&Value::Null).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = OwaspPlugin::configure(&Value::Null).expect("configure plugin");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     assert_eq!(set.names(), ["owasp"]);
     assert_eq!(set.task_names(), ["owasp"]);
     assert!(set.job_runner("owasp").is_ok());
@@ -106,9 +108,10 @@ fn metadata_registration_and_strict_config_validation() {
         headless: true,
         connecting: false,
     })
-    .unwrap();
+    .expect("plugin compatibility check should succeed");
 
-    let err = OwaspPlugin::configure(&json!({ "attack_mode": true })).unwrap_err();
+    let err = OwaspPlugin::configure(&json!({ "attack_mode": true }))
+        .expect_err("OwaspPlugin::configure should fail");
     assert_eq!(
         err.to_string(),
         "plugin configuration: owasp: unknown option `attack_mode`"
@@ -137,27 +140,29 @@ fn metadata_registration_and_strict_config_validation() {
 fn before_launch_wires_ptk_extension_and_loads_passive_catalog() {
     let tmp = TempDir::new("ptk-launch");
     let modules_dir = tmp.path.join("ptk/background/sast/modules");
-    fs::create_dir_all(&modules_dir).unwrap();
+    fs::create_dir_all(&modules_dir).expect("create directory");
     fs::write(
         tmp.path.join("manifest.json"),
         r#"{"manifest_version": 3, "name": "OWASP PTK", "version": "10.0.0"}"#,
     )
-    .unwrap();
+    .expect("write test file");
     fs::write(
         modules_dir.join("modules.json"),
         r#"[{"id": "sast-1", "name": "Passive SAST", "mode": "passive"}]"#,
     )
-    .unwrap();
+    .expect("write test file");
 
     let cfg = OwaspConfig::new().ptk(PtkExtensionConfig::new().extension_dir(&tmp.path));
-    let plugin = OwaspPlugin::new(cfg).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = OwaspPlugin::new(cfg).expect("construct instance");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
 
     let mut launch = LaunchSettings::default();
-    block_on(set.before_launch(&mut launch)).unwrap();
+    block_on(set.before_launch(&mut launch)).expect("before_launch hook should succeed");
     assert_eq!(
         launch.extensions,
-        vec![fs::canonicalize(&tmp.path).unwrap()]
+        vec![fs::canonicalize(&tmp.path).expect("canonicalize path")]
     );
 
     let mut old_headless = LaunchSettings::default();
@@ -167,8 +172,10 @@ fn before_launch_wires_ptk_extension_and_loads_passive_catalog() {
 
 #[test]
 fn on_response_and_protocol_events_collect_passive_findings_without_blocking() {
-    let plugin = OwaspPlugin::new(OwaspConfig::default()).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = OwaspPlugin::new(OwaspConfig::default()).expect("construct instance");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
 
     let doc_req = RequestView::new("https://app.example.com/", "GET", ResourceKind::Document)
         .header("Server", "Apache/2.4.49")
@@ -244,8 +251,10 @@ fn on_response_and_protocol_events_collect_passive_findings_without_blocking() {
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let cx = TaskContext::new(&tab_browser, &Value::Null, &sink, &set, &clock, &NoPrompt);
 
-    let report_val = block_on(set.task("owasp").unwrap().run(&cx)).unwrap();
-    let report: OwaspAuditReport = serde_json::from_value(report_val).unwrap();
+    let report_val =
+        block_on(set.task("owasp").expect("run plugin task").run(&cx)).expect("run operation");
+    let report: OwaspAuditReport =
+        serde_json::from_value(report_val).expect("deserialize JSON value");
 
     assert_eq!(report.observed_responses, 2);
     assert!(report.summary.critical >= 1);
@@ -275,12 +284,14 @@ fn on_response_and_protocol_events_collect_passive_findings_without_blocking() {
 
 #[test]
 fn on_response_redacts_set_cookie_when_net_sensitive_is_withheld() {
-    let plugin = OwaspPlugin::new(OwaspConfig::default()).unwrap();
+    let plugin = OwaspPlugin::new(OwaspConfig::default()).expect("construct instance");
     let mut grants = CapabilitySet::new();
     grants.insert(Capability::NetObserve);
     grants.insert(Capability::PageEvaluate);
     grants.insert(Capability::Task);
-    let set = PluginSet::strict().with_grants(plugin, grants).unwrap();
+    let set = PluginSet::strict()
+        .with_grants(plugin, grants)
+        .expect("register plugin with grants");
 
     let req = RequestView::new("https://app.example.com/", "GET", ResourceKind::Document)
         .header("Set-Cookie", "sid=supersecret; HttpOnly; Secure");
@@ -293,7 +304,8 @@ fn on_response_redacts_set_cookie_when_net_sensitive_is_withheld() {
     let input = json!({ "url": "https://app.example.com/" });
     // PageNavigate is not granted so navigate must be rejected while tab still closes cleanly.
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let err = block_on(set.task("owasp").unwrap().run(&cx)).unwrap_err();
+    let err = block_on(set.task("owasp").expect("run plugin task").run(&cx))
+        .expect_err("run should fail");
     assert!(
         matches!(err, PluginError::Capability { .. }) && err.to_string().contains("page.navigate"),
         "{err}"
@@ -303,8 +315,10 @@ fn on_response_redacts_set_cookie_when_net_sensitive_is_withheld() {
 
 #[test]
 fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
-    let plugin = OwaspPlugin::new(OwaspConfig::default()).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = OwaspPlugin::new(OwaspConfig::default()).expect("construct instance");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     let browser = RecordingBrowser::builder().contexts().build();
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
@@ -321,8 +335,10 @@ fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
         "html": "<html><body><a href='https://x.test' target='_blank'>go</a></body></html>"
     });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let report_val = block_on(set.task("owasp").unwrap().run(&cx)).unwrap();
-    let report: OwaspAuditReport = serde_json::from_value(report_val).unwrap();
+    let report_val =
+        block_on(set.task("owasp").expect("run plugin task").run(&cx)).expect("run operation");
+    let report: OwaspAuditReport =
+        serde_json::from_value(report_val).expect("deserialize JSON value");
     assert_eq!(
         report.target_url.as_deref(),
         Some("https://shop.example.com/cart")
@@ -334,10 +350,11 @@ fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
     assert_eq!(sink.lines().len(), report.findings.len());
     assert_eq!(browser.live_pages(), 0);
 
-    let runner = set.job_runner("owasp").unwrap();
+    let runner = set.job_runner("owasp").expect("build job runner");
     let page = RecordingPage::new().at("https://shop.example.com/");
-    let job_out = block_on(runner.run_job(&page, &Value::Null)).unwrap();
-    let job_report: OwaspAuditReport = serde_json::from_value(job_out).unwrap();
+    let job_out = block_on(runner.run_job(&page, &Value::Null)).expect("run batcher job");
+    let job_report: OwaspAuditReport =
+        serde_json::from_value(job_out).expect("deserialize JSON value");
     assert_eq!(
         job_report.target_url.as_deref(),
         Some("https://shop.example.com/")
@@ -346,7 +363,7 @@ fn task_and_job_runner_work_with_recording_browser_and_direct_html_input() {
 
 #[test]
 fn per_launch_isolates_audit_sessions_between_pooled_browsers() {
-    let plugin = OwaspPlugin::new(OwaspConfig::default()).unwrap();
+    let plugin = OwaspPlugin::new(OwaspConfig::default()).expect("construct instance");
     plugin.session().record_response(
         "https://a.test/".to_owned(),
         200,
@@ -354,13 +371,17 @@ fn per_launch_isolates_audit_sessions_between_pooled_browsers() {
         Vec::new(),
     );
 
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     let launched = set.for_launch();
     let browser = RecordingBrowser::builder().contexts().build();
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let cx = TaskContext::new(&browser, &Value::Null, &sink, &launched, &clock, &NoPrompt);
-    let report_val = block_on(launched.task("owasp").unwrap().run(&cx)).unwrap();
-    let report: OwaspAuditReport = serde_json::from_value(report_val).unwrap();
+    let report_val =
+        block_on(launched.task("owasp").expect("run plugin task").run(&cx)).expect("run operation");
+    let report: OwaspAuditReport =
+        serde_json::from_value(report_val).expect("deserialize JSON value");
     assert_eq!(report.observed_responses, 0);
 }

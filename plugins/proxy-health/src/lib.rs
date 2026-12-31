@@ -440,7 +440,9 @@ mod tests {
         plugin.bind_profile("acct-1", "http://alice:hunter2@p1.example:8080");
 
         let caps = CapabilitySet::from_iter([Capability::NetObserve, Capability::Contexts]);
-        let set = PluginSet::new().with_grants(plugin.clone(), caps).unwrap();
+        let set = PluginSet::new()
+            .with_grants(plugin.clone(), caps)
+            .expect("register plugin with grants");
 
         let req = RequestView::new("https://target.example/", "GET", ResourceKind::Document);
         let resp = ResponseView::new(&req, 429, "text/html");

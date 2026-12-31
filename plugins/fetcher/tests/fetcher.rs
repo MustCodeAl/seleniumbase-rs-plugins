@@ -39,7 +39,7 @@ fn config_error(config: &Value) -> String {
 
 #[test]
 fn no_options_means_the_defaults_and_no_interest() {
-    let plugin = Fetcher::configure(&Value::Null).unwrap();
+    let plugin = Fetcher::configure(&Value::Null).expect("configure plugin");
     assert_eq!(*plugin.config(), FetcherConfig::default());
     assert_eq!(plugin.config().max_body_bytes, 2 * 1024 * 1024);
     assert_eq!(plugin.config().max_captures, 500);
@@ -71,7 +71,7 @@ fn a_bad_glob_is_an_error_that_names_it() {
 fn strip_takes_kinds_but_never_documents() {
     assert!(config_error(&json!({ "strip": ["document"] })).contains("cannot remove documents"));
     assert!(config_error(&json!({ "strip": ["pictures"] })).contains("unknown resource kind"));
-    Fetcher::configure(&json!({ "strip": ["Image", " font ", "xhr"] })).unwrap();
+    Fetcher::configure(&json!({ "strip": ["Image", " font ", "xhr"] })).expect("configure plugin");
 }
 
 #[test]
@@ -110,14 +110,17 @@ fn it_declares_its_category_and_capabilities() {
 fn it_registers_and_runs_on_chromium_over_cdp_only() {
     let registry = Registry::new().with(Descriptor::of::<Fetcher>());
     assert_eq!(registry.names(), ["fetcher"]);
-    let set = registry.plugin_set(&[PluginSpec::new("fetcher")]).unwrap();
+    let set = registry
+        .plugin_set(&[PluginSpec::new("fetcher")])
+        .expect("build plugin set");
     let cdp = LaunchContext {
         engine: Engine::Cdp,
         family: BrowserFamily::Chromium,
         headless: true,
         connecting: false,
     };
-    set.check(&cdp).unwrap();
+    set.check(&cdp)
+        .expect("plugin compatibility check should succeed");
     let firefox = LaunchContext {
         family: BrowserFamily::Firefox,
         ..cdp
@@ -299,7 +302,7 @@ fn cookies_and_authorization_are_redacted_in_a_record() {
         assert_eq!(headers[name], "[redacted]", "{name}");
     }
     assert_eq!(headers["Accept"], "text/html");
-    let dump = serde_json::to_string(&plugin.captured()).unwrap();
+    let dump = serde_json::to_string(&plugin.captured()).expect("serialize JSON to string");
     assert!(
         !dump.contains("secret") && !dump.contains("t0ken"),
         "{dump}"
@@ -332,7 +335,7 @@ fn without_the_bodies_capability_a_record_has_no_body() {
     let plugin_clone = Arc::clone(&plugin);
     let set = PluginSet::strict()
         .with_grants_shared(plugin_clone, grants)
-        .unwrap();
+        .expect("with grants shared should succeed");
     respond(&set, "https://a.test/x", "text/plain", Some(b"hello"));
     assert_eq!(plugin.captured()[0].text, None);
     assert_eq!(plugin.captured()[0].status, 200);
@@ -363,7 +366,8 @@ fn scripts(page: &RecordingPage) -> Vec<String> {
 fn a_job_fetches_in_the_page_and_returns_status_mime_and_text() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
     let plugin = fetcher(&json!({}));
-    let out = block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/data" }))).unwrap();
+    let out = block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/data" })))
+        .expect("run batcher job");
     assert_eq!(
         out,
         json!({
@@ -392,9 +396,9 @@ fn a_job_fetches_in_the_page_and_returns_status_mime_and_text() {
 fn the_url_travels_as_a_json_literal_and_cannot_leave_its_string() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
     let url = "https://a.test/\"));alert(1);//?q=`${x}`</script>";
-    block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": url }))).unwrap();
+    block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": url }))).expect("run batcher job");
     let script = &scripts(&page)[0];
-    let literal = serde_json::to_string(url).unwrap();
+    let literal = serde_json::to_string(url).expect("serialize JSON to string");
     assert!(script.contains(&literal), "{script}");
     assert!(
         !script.replace(&literal, "").contains("alert(1);//?q"),
@@ -406,12 +410,13 @@ fn the_url_travels_as_a_json_literal_and_cannot_leave_its_string() {
 fn a_job_can_ask_for_less_than_max_body_bytes_never_more() {
     let page = RecordingPage::new().evaluating("fetch(", page_reply());
     let plugin = fetcher(&json!({ "max_body_bytes": 1000 }));
-    block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/", "max_bytes": 10 }))).unwrap();
+    block_on(plugin.run_job(&page, &json!({ "url": "https://a.test/", "max_bytes": 10 })))
+        .expect("run batcher job");
     block_on(plugin.run_job(
         &page,
         &json!({ "url": "https://a.test/", "max_bytes": 99999 }),
     ))
-    .unwrap();
+    .expect("run batcher job");
     let scripts = scripts(&page);
     assert!(scripts[0].contains("\"max_bytes\":10,") || scripts[0].contains("\"max_bytes\":10}"));
     assert!(scripts[1].contains("\"max_bytes\":1000"), "{}", scripts[1]);
@@ -429,7 +434,7 @@ fn a_job_with_a_bad_url_or_field_fails_before_the_page_is_touched() {
         json!({ "url": "https://a.test/", "cookies": true }),
         json!("https://a.test/"),
     ] {
-        let error = block_on(plugin.run_job(&page, &job)).unwrap_err();
+        let error = block_on(plugin.run_job(&page, &job)).expect_err("run job should fail");
         assert!(error.is_config(), "{job}: {error}");
     }
     assert!(page.calls().is_empty(), "{:?}", page.calls());
@@ -439,7 +444,7 @@ fn a_job_with_a_bad_url_or_field_fails_before_the_page_is_touched() {
 fn an_odd_reply_from_the_page_is_an_error_not_a_panic() {
     let page = RecordingPage::new().evaluating("fetch(", json!("nonsense"));
     let error = block_on(fetcher(&json!({})).run_job(&page, &json!({ "url": "https://a.test/" })))
-        .unwrap_err();
+        .expect_err("run job should fail");
     assert!(error.to_string().contains("unexpected reply"), "{error}");
 }
 
@@ -523,7 +528,8 @@ fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
         "https://a.test/9",
     ]});
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let summary = block_on(set.task("fetcher").unwrap().run(&cx)).unwrap();
+    let summary =
+        block_on(set.task("fetcher").expect("run plugin task").run(&cx)).expect("run operation");
     assert_eq!(
         summary,
         json!({ "total": 5, "ok": 3, "failed": 2, "captured": 0 })
@@ -539,14 +545,14 @@ fn the_task_fetches_each_url_in_one_tab_and_goes_to_a_site_once() {
     assert!(
         lines[3]["error"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("not an http or https address")
     );
     assert!(lines[3].get("status").is_none());
     assert!(
         lines[4]["error"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("unexpected reply"),
         "{}",
         lines[4]
@@ -575,7 +581,7 @@ fn warm_up_false_fetches_from_wherever_the_tab_is() {
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({ "urls": ["https://a.test/1"], "warm_up": false });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    block_on(set.task("fetcher").unwrap().run(&cx)).unwrap();
+    block_on(set.task("fetcher").expect("run plugin task").run(&cx)).expect("run operation");
     assert!(
         navigations(&browser.page).is_empty(),
         "expected no warm-up navigation when warm_up is false"
@@ -599,7 +605,7 @@ fn the_task_input_is_checked_before_a_tab_is_opened() {
         let sink = VecSink::new();
         let clock = Clock::new(Arc::new(ManualTimer::new()));
         let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-        let result = block_on(set.task("fetcher").unwrap().run(&cx));
+        let result = block_on(set.task("fetcher").expect("run plugin task").run(&cx));
         assert!(
             result.as_ref().is_err_and(PluginError::is_config),
             "{:?}: {result:?}",
@@ -616,13 +622,14 @@ fn the_task_stops_when_a_capability_is_missing_and_still_closes_its_tab() {
     grants.insert(Capability::PageEvaluate);
     let set = PluginSet::strict()
         .with_grants(fetcher(&json!({})), grants)
-        .unwrap();
+        .expect("register plugin with grants");
     let browser = OneTab::new(task_page());
     let sink = VecSink::new();
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({ "urls": ["https://a.test/1", "https://a.test/2"] });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let error = block_on(set.task("fetcher").unwrap().run(&cx)).unwrap_err();
+    let error = block_on(set.task("fetcher").expect("run plugin task").run(&cx))
+        .expect_err("run should fail");
     assert!(
         matches!(error, PluginError::Capability { .. })
             && error.to_string().contains("page.navigate"),
@@ -646,7 +653,7 @@ fn the_task_pauses_between_fetches_by_the_clock() {
     let clock = Clock::new(timer_clone);
     let input = json!({ "urls": ["https://a.test/1", "https://a.test/2"], "delay_ms": 500, "warm_up": false });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let mut future = std::pin::pin!(set.task("fetcher").unwrap().run(&cx));
+    let mut future = std::pin::pin!(set.task("fetcher").expect("run plugin task").run(&cx));
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(future.as_mut().poll(&mut context).is_pending());
     assert_eq!(sink.lines().len(), 1);
@@ -671,7 +678,7 @@ fn a_future_that_is_not_polled_does_nothing() {
     let clock = Clock::new(Arc::new(ManualTimer::new()));
     let input = json!({ "urls": ["https://a.test/1"] });
     let cx = TaskContext::new(&browser, &input, &sink, &set, &clock, &NoPrompt);
-    let future = set.task("fetcher").unwrap().run(&cx);
+    let future = set.task("fetcher").expect("run plugin task").run(&cx);
     drop(future);
     assert_eq!(browser.opened.load(Ordering::SeqCst), 0);
 }
@@ -679,7 +686,7 @@ fn a_future_that_is_not_polled_does_nothing() {
 #[test]
 fn job_runner_fetches_with_navigate_mode_and_renders_dom() {
     let set = set_with(fetcher(&json!({})));
-    let runner = set.job_runner("fetcher").unwrap();
+    let runner = set.job_runner("fetcher").expect("build job runner");
     let page = RecordingPage::new().evaluating(
         "document.documentElement.outerHTML",
         json!("<html><body><div id=\"products\">Sample Products</div></body></html>"),
@@ -690,10 +697,15 @@ fn job_runner_fetches_with_navigate_mode_and_renders_dom() {
         "wait_for": "#products",
         "scroll_y": true,
     });
-    let reply = block_on(runner.run_job(&page, &job)).unwrap();
+    let reply = block_on(runner.run_job(&page, &job)).expect("run batcher job");
     assert_eq!(reply["status"], 200);
     assert_eq!(reply["mime"], "text/html");
-    assert!(reply["text"].as_str().unwrap().contains("Sample Products"));
+    assert!(
+        reply["text"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .contains("Sample Products")
+    );
     assert_eq!(reply["truncated"], false);
     assert!(
         page.calls()
@@ -705,7 +717,9 @@ fn job_runner_fetches_with_navigate_mode_and_renders_dom() {
 fn referrer_policy_and_rule_set_compile_to_network_rules() {
     use seleniumbase_rs_plugin_fetcher::{ReferrerPolicy, ReferrerRule, ReferrerRuleSet};
 
-    let policy: ReferrerPolicy = "strict-origin-when-cross-origin".parse().unwrap();
+    let policy: ReferrerPolicy = "strict-origin-when-cross-origin"
+        .parse()
+        .expect("parse value");
     assert_eq!(policy.to_string(), "strict-origin-when-cross-origin");
 
     let rules = ReferrerRuleSet::from_pairs(
@@ -720,7 +734,8 @@ fn referrer_policy_and_rule_set_compile_to_network_rules() {
             .with_policy(ReferrerPolicy::SameOrigin),
     );
     let round_tripped: ReferrerRuleSet =
-        serde_json::from_value(serde_json::to_value(&rules).unwrap()).unwrap();
+        serde_json::from_value(serde_json::to_value(&rules).expect("serialize to JSON value"))
+            .expect("deserialize JSON value");
     assert_eq!(round_tripped, rules);
 
     let plugin = Fetcher::new(FetcherConfig {
@@ -728,7 +743,7 @@ fn referrer_policy_and_rule_set_compile_to_network_rules() {
         referrer_rules: Some(round_tripped),
         ..FetcherConfig::default()
     })
-    .unwrap();
+    .expect("construct instance");
     let set = set_with(plugin);
     let net = set.interest();
     assert_eq!(net.rules.len(), 4);

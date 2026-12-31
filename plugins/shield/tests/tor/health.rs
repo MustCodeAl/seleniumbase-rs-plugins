@@ -269,8 +269,10 @@ fn no_listener_fails_closed_and_names_the_address() {
 #[test]
 fn something_that_is_not_a_socks_proxy_is_refused() {
     run(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test TCP listener");
+        let address = listener.local_addr().expect("read local socket address");
         let task = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 if stream
@@ -316,8 +318,10 @@ fn a_control_port_that_sends_garbage_or_hangs_up_is_an_error_and_not_a_hang() {
             b"510 Unrecognized command\r\n".to_vec(),
         ];
         for bytes in garbage {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind test TCP listener");
+            let address = listener.local_addr().expect("read local socket address");
             let sent = bytes.clone();
             let task = tokio::spawn(async move {
                 if let Ok((mut stream, _)) = listener.accept().await

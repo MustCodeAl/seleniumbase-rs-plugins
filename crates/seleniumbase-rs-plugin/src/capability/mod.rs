@@ -188,6 +188,24 @@ pub enum Capability {
 }
 
 impl Capability {
+    /// Creates a Chrome DevTools Protocol domain capability (`cdp:<domain>`).
+    #[must_use]
+    pub fn cdp(domain: impl Into<String>) -> Self {
+        Self::Cdp(Cow::Owned(domain.into()))
+    }
+
+    /// Creates a W3C WebDriver BiDi module capability (`bidi:<domain>`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseCapabilityError`] when `domain` is not a known WebDriver BiDi module name.
+    pub fn bidi(domain: impl Into<String>) -> std::result::Result<Self, ParseCapabilityError> {
+        let domain = domain.into();
+        known_bidi_domain(&domain)
+            .map(Self::Bidi)
+            .ok_or_else(|| ParseCapabilityError(format!("bidi:{domain}")))
+    }
+
     /// How dangerous the capability is.
     #[must_use]
     pub fn risk(&self) -> Risk {

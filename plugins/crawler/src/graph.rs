@@ -351,9 +351,9 @@ mod tests {
         };
         let mut g1 = LinkGraphStore::new();
         g1.record_report(&r1, &BTreeMap::new(), 100);
-        g1.save(&path).unwrap();
+        g1.save(&path).expect("save state or data");
 
-        let loaded = LinkGraphStore::load(&path).unwrap();
+        let loaded = LinkGraphStore::load(&path).expect("load state or data");
         assert_eq!(
             loaded.backlinks_of("https://ex.com/a"),
             vec!["https://ex.com/"]

@@ -8,6 +8,45 @@ use serde_json::Value;
 use crate::cert_trust::{self, CertTrustError};
 use crate::handles::{BrowserFamily, Engine, PageId};
 
+/// Whether the browser runs headless or with a visible window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DisplayMode {
+    /// Browser runs without a window.
+    #[default]
+    Headless,
+    /// Browser runs with a visible window.
+    Headed,
+}
+impl From<bool> for DisplayMode {
+    fn from(headless: bool) -> Self {
+        if headless {
+            Self::Headless
+        } else {
+            Self::Headed
+        }
+    }
+}
+/// Whether the host launches a fresh browser or attaches to a running one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ConnectionMode {
+    /// Host launches a new browser process.
+    #[default]
+    Launch,
+    /// Host attaches to an existing browser process.
+    Attach,
+}
+impl From<bool> for ConnectionMode {
+    fn from(connecting: bool) -> Self {
+        if connecting {
+            Self::Attach
+        } else {
+            Self::Launch
+        }
+    }
+}
+
 /// What the set checks a plugin against before a browser starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LaunchContext {
@@ -21,10 +60,43 @@ pub struct LaunchContext {
     pub connecting: bool,
 }
 
-/// The start-up settings a plugin may change in [`Plugin::before_launch`](crate::Plugin::before_launch).
-///
-/// seleniumbase-rs turns them into the engine's own options after every
-/// plugin has run.
+impl LaunchContext {
+    /// A headless Chromium launch over the pure CDP engine.
+    #[must_use]
+    pub const fn cdp() -> Self {
+        Self {
+            engine: Engine::Cdp,
+            family: BrowserFamily::Chromium,
+            headless: true,
+            connecting: false,
+        }
+    }
+    /// A headless launch over the WebDriver engine for `family`.
+    #[must_use]
+    pub const fn webdriver(family: BrowserFamily) -> Self {
+        Self {
+            engine: Engine::WebDriver,
+            family,
+            headless: true,
+            connecting: false,
+        }
+    }
+    /// Sets whether the browser runs without a window.
+    #[must_use]
+    pub fn headless(mut self, mode: impl Into<DisplayMode>) -> Self {
+        self.headless = matches!(mode.into(), DisplayMode::Headless);
+        self
+    }
+    /// Sets whether the host attaches to an already-running browser instead of launching one.
+    #[must_use]
+    pub fn connecting(mut self, mode: impl Into<ConnectionMode>) -> Self {
+        self.connecting = matches!(mode.into(), ConnectionMode::Attach);
+        self
+    }
+}
+
+/// Start-up settings a plugin may change in [`Plugin::before_launch`](crate::Plugin::before_launch);
+/// seleniumbase-rs converts them into engine options after all plugins run.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct LaunchSettings {
@@ -36,9 +108,7 @@ pub struct LaunchSettings {
     pub extensions: Vec<PathBuf>,
     /// The proxy server, such as `http://127.0.0.1:8080`.
     pub proxy: Option<String>,
-    /// Validated 44-character standard Base64 SHA-256 SPKI pins for additional trusted CA
-    /// certificates (translated by the host into Chromium's `--ignore-certificate-errors-spki-list`).
-    /// Requires [`Capability::LaunchCertTrust`](crate::Capability::LaunchCertTrust).
+    /// Validated 44-char Base64 SHA-256 SPKI pins for trusted CA certs (requires [`Capability::LaunchCertTrust`](crate::Capability::LaunchCertTrust)).
     pub trusted_ca_spkis: Vec<String>,
     /// Whether the browser runs without a window.
     pub headless: bool,
@@ -58,52 +128,40 @@ pub struct LaunchSettings {
 }
 
 impl LaunchSettings {
-    /// The browser family being launched, read-only for plugins (defaults to [`BrowserFamily::Chromium`]).
+    /// Browser family being launched, read-only for plugins (defaults to [`BrowserFamily::Chromium`]).
     #[must_use]
     pub const fn family(&self) -> BrowserFamily {
         self.family
     }
-
     /// Sets the browser family. For the host, before plugins run.
     pub fn set_family(&mut self, family: BrowserFamily) {
         self.family = family;
     }
-
     /// Inserts a Firefox preference into [`Self::prefs`].
     pub fn firefox_pref(&mut self, name: impl Into<String>, value: impl Into<Value>) {
         self.prefs.insert(name.into(), value.into());
     }
-
-    /// The browser profile, read-only for plugins.
+    /// Browser profile, read-only for plugins.
     #[must_use]
     pub fn profile(&self) -> &ProfileView {
         &self.profile
     }
-
     /// Sets the profile. For the host, before plugins run.
     pub fn set_profile(&mut self, profile: ProfileView) {
         self.profile = profile;
     }
-
     /// Optional custom browser user-data directory requested by a plugin.
     #[must_use]
     pub fn user_data_dir(&self) -> Option<&Path> {
         self.user_data_dir.as_deref()
     }
-
-    /// Sets the browser user-data directory to launch with.
-    /// Requires [`Capability::LaunchProfile`](crate::Capability::LaunchProfile).
+    /// Sets the browser user-data directory (requires [`Capability::LaunchProfile`](crate::Capability::LaunchProfile)).
     pub fn set_user_data_dir(&mut self, dir: impl Into<PathBuf>) {
         self.user_data_dir = Some(dir.into());
     }
-
-    /// Validates and appends a 44-character standard Base64 SHA-256 SPKI pin to
-    /// [`Self::trusted_ca_spkis`] without inserting duplicates.
-    ///
+    /// Validates and appends a 44-char Base64 SHA-256 SPKI pin to [`Self::trusted_ca_spkis`] without duplicates.
     /// # Errors
-    ///
-    /// Returns [`CertTrustError::InvalidSpkiPin`] when `pin` is not a canonical
-    /// 44-character standard Base64 SHA-256 hash.
+    /// Returns [`CertTrustError::InvalidSpkiPin`] when `pin` is not a valid SPKI hash.
     pub fn trust_ca_spki(&mut self, pin: impl Into<String>) -> Result<(), CertTrustError> {
         let pin = pin.into();
         cert_trust::validate_spki_sha256_pin(&pin)?;
@@ -112,31 +170,20 @@ impl LaunchSettings {
         }
         Ok(())
     }
-
-    /// Computes a validated SHA-256 SPKI pin from PEM or DER X.509 certificate
-    /// bytes, appends it to [`Self::trusted_ca_spkis`], and returns the pin.
-    ///
+    /// Computes a validated SHA-256 SPKI pin from PEM/DER certificate bytes and appends it to [`Self::trusted_ca_spkis`].
     /// # Errors
-    ///
-    /// Returns [`CertTrustError`] when `cert_bytes` is empty or is not a valid
-    /// PEM or DER X.509 certificate.
+    /// Returns [`CertTrustError`] when `cert_bytes` is empty or not a valid PEM/DER certificate.
     pub fn trust_ca_cert_bytes(&mut self, cert_bytes: &[u8]) -> Result<String, CertTrustError> {
         let pin = cert_trust::spki_sha256_pin_from_cert_bytes(cert_bytes)?;
         self.trust_ca_spki(pin.clone())?;
         Ok(pin)
     }
-
-    /// Computes a validated 44-character standard Base64 SHA-256 SPKI pin from
-    /// PEM or DER X.509 certificate bytes without mutating launch settings.
-    ///
+    /// Computes a validated 44-char Base64 SHA-256 SPKI pin from PEM/DER certificate bytes without mutating settings.
     /// # Errors
-    ///
-    /// Returns [`CertTrustError`] when `cert_bytes` is empty or is not a valid
-    /// PEM or DER X.509 certificate.
+    /// Returns [`CertTrustError`] when `cert_bytes` is empty or not a valid PEM/DER certificate.
     pub fn spki_pin_from_cert_bytes(cert_bytes: &[u8]) -> Result<String, CertTrustError> {
         cert_trust::spki_sha256_pin_from_cert_bytes(cert_bytes)
     }
-
     /// Deterministically sorts and deduplicates [`Self::trusted_ca_spkis`].
     pub fn normalize_trusted_ca_spkis(&mut self) {
         let unique: BTreeSet<String> = self.trusted_ca_spkis.drain(..).collect();
@@ -182,13 +229,11 @@ impl Requirements {
     pub const LAUNCH_ONLY: Self = Self(1 << 2);
     /// Refuse browsers that are not Chromium-based.
     pub const CHROMIUM_ONLY: Self = Self(1 << 3);
-
     /// No requirements.
     #[must_use]
     pub const fn empty() -> Self {
         Self(0)
     }
-
     /// Whether every flag of `other` is set.
     #[must_use]
     pub const fn contains(self, other: Self) -> bool {
@@ -198,7 +243,6 @@ impl Requirements {
 
 impl std::ops::BitOr for Requirements {
     type Output = Self;
-
     fn bitor(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -211,7 +255,6 @@ enum Kind {
     Script(String),
     Style(String),
 }
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Hosts {
     Unset,
@@ -219,23 +262,14 @@ enum Hosts {
     Everywhere,
 }
 
-/// JavaScript or CSS that a plugin loads into pages.
-///
-/// A package must say where it loads, with [`only_on`](Self::only_on) or
-/// [`everywhere`](Self::everywhere): the set refuses one that does not, so a
-/// plugin never loads a script into every site by accident. Pin the version in a
-/// URL and add [`integrity`](Self::integrity) so the browser checks the file.
+/// JavaScript or CSS a plugin loads into pages; callers must scope it via [`only_on`](Self::only_on)
+/// or [`everywhere`](Self::everywhere) (and prefer pinning versions with [`integrity`](Self::integrity)).
 ///
 /// ```
 /// use seleniumbase_rs_plugin::Package;
-///
 /// let intro = Package::script_url("https://cdn.jsdelivr.net/npm/intro.js@7.2.0/intro.min.js")
 ///     .only_on(["example.com"]);
-/// assert!(
-///     intro
-///         .init_script()
-///         .is_some_and(|script| script.contains("intro.min.js"))
-/// );
+/// assert!(intro.init_script().is_some_and(|s| s.contains("intro.min.js")));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Package {
@@ -252,35 +286,28 @@ impl Package {
             hosts: Hosts::Unset,
         }
     }
-
     /// A script loaded from `url`.
     pub fn script_url(url: impl Into<String>) -> Self {
         Self::new(Kind::ScriptUrl(url.into()))
     }
-
     /// A stylesheet loaded from `url`.
     pub fn style_url(url: impl Into<String>) -> Self {
         Self::new(Kind::StyleUrl(url.into()))
     }
-
     /// JavaScript run in every matching document before the page's own scripts.
     pub fn script(code: impl Into<String>) -> Self {
         Self::new(Kind::Script(code.into()))
     }
-
     /// CSS added to every matching document.
     pub fn style(css: impl Into<String>) -> Self {
         Self::new(Kind::Style(css.into()))
     }
-
-    /// The Subresource Integrity hash of the file at the URL, such as
-    /// `sha384-...`; the browser refuses a file that does not match.
+    /// Subresource Integrity hash (e.g. `sha384-...`); browser refuses mismatches.
     #[must_use]
     pub fn integrity(mut self, hash: impl Into<String>) -> Self {
         self.integrity = Some(hash.into());
         self
     }
-
     /// Loads only on these hosts and their subdomains.
     #[must_use]
     pub fn only_on<I, S>(mut self, hosts: I) -> Self
@@ -291,7 +318,6 @@ impl Package {
         self.hosts = Hosts::Only(hosts.into_iter().map(Into::into).collect());
         self
     }
-
     /// Loads on every site.
     #[must_use]
     pub fn everywhere(mut self) -> Self {
@@ -299,9 +325,7 @@ impl Package {
         self
     }
 
-    /// The script that loads the package into a document, for
-    /// [`PageHandle::add_init_script`](crate::PageHandle::add_init_script); `None` when it does not say where it
-    /// loads.
+    /// Init script for [`PageHandle::add_init_script`](crate::PageHandle::add_init_script), or `None` if unscoped.
     #[must_use]
     pub fn init_script(&self) -> Option<String> {
         let hosts = match &self.hosts {
@@ -368,7 +392,6 @@ impl HumanInputRequest {
             text_len: None,
         }
     }
-
     /// Attach the length of text being typed.
     #[must_use]
     pub fn with_text_len(mut self, len: usize) -> Self {
@@ -402,7 +425,6 @@ impl CaptchaSignal {
             status: None,
         }
     }
-
     /// Attach the HTTP status code observed alongside the challenge.
     #[must_use]
     pub fn with_status(mut self, status: u16) -> Self {

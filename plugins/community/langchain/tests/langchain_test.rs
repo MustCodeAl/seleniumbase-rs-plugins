@@ -410,7 +410,7 @@ async fn test_tool_execute_click_success_and_failure() {
     assert!(
         output_ok
             .result
-            .unwrap()
+            .expect("expected Ok result")
             .contains("Successfully clicked element '#submit'")
     );
 
@@ -432,7 +432,7 @@ async fn test_tool_execute_click_success_and_failure() {
     assert!(
         output_fail
             .error
-            .unwrap()
+            .expect("expected error field to be present")
             .contains("Failed to click '#missing': Element not found")
     );
 }
@@ -458,7 +458,7 @@ async fn test_tool_execute_type_text_success_and_failure() {
     assert!(
         output_ok
             .result
-            .unwrap()
+            .expect("expected Ok result")
             .contains("Successfully typed text into element '#username'")
     );
 
@@ -481,7 +481,7 @@ async fn test_tool_execute_type_text_success_and_failure() {
     assert!(
         output_fail
             .error
-            .unwrap()
+            .expect("expected error field to be present")
             .contains("Failed to type into '#missing-input'")
     );
 }
@@ -569,7 +569,8 @@ fn test_configurable_registry_and_options() {
     assert_eq!(plugin.tool().description(), "Browse web pages");
     assert!(LangChainConfig::default().extract_metadata);
 
-    let err = LangChainPlugin::configure(&json!({ "unknown_field": 1 })).unwrap_err();
+    let err = LangChainPlugin::configure(&json!({ "unknown_field": 1 }))
+        .expect_err("LangChainPlugin::configure should fail");
     assert!(err.is_config(), "{err:?}");
 }
 
@@ -598,8 +599,10 @@ impl BrowserHandle for StubPageBrowser {
 
 #[tokio::test]
 async fn test_task_dispatches_tool_and_loader_actions() {
-    let plugin = LangChainPlugin::configure(&Value::Null).unwrap();
-    let set = PluginSet::strict().with(plugin).unwrap();
+    let plugin = LangChainPlugin::configure(&Value::Null).expect("configure plugin");
+    let set = PluginSet::strict()
+        .with(plugin)
+        .expect("register plugin in PluginSet");
     let task = set.task("langchain").expect("langchain task");
 
     let sink = VecSink::new();
@@ -630,7 +633,12 @@ async fn test_task_dispatches_tool_and_loader_actions() {
     let extract_cx = TaskContext::new(&stub_browser, &extract_input, &sink, &set, &clock, &prompt);
     let extract_out = task.run(&extract_cx).await.expect("extract_markdown task");
     assert_eq!(extract_out["success"], true);
-    assert!(extract_out["result"].as_str().unwrap().contains("# Docs"));
+    assert!(
+        extract_out["result"]
+            .as_str()
+            .expect("JSON value should be a string")
+            .contains("# Docs")
+    );
 
     let loader_page = RecordingPage::new()
         .at("https://example.com/docs")
@@ -644,7 +652,7 @@ async fn test_task_dispatches_tool_and_loader_actions() {
     assert!(
         load_out["page_content"]
             .as_str()
-            .unwrap()
+            .expect("JSON value should be a string")
             .contains("# Docs")
     );
     assert_eq!(sink.lines().len(), 3);
