@@ -170,6 +170,22 @@ impl CapabilitySet {
         .collect()
     }
 
+    /// Parses every item in `items` into a [`CapabilitySet`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseCapabilityError`] on the first item that does not match a known capability string.
+    pub fn parse_all<I, S>(items: I) -> std::result::Result<Self, ParseCapabilityError>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        items
+            .into_iter()
+            .map(|item| item.as_ref().parse::<Capability>())
+            .collect()
+    }
+
     /// Adds a capability.
     pub fn insert(&mut self, capability: Capability) {
         self.0.insert(capability);
@@ -214,6 +230,30 @@ impl CapabilitySet {
 impl FromIterator<Capability> for CapabilitySet {
     fn from_iter<I: IntoIterator<Item = Capability>>(iter: I) -> Self {
         Self(iter.into_iter().collect())
+    }
+}
+
+impl<const N: usize> From<[Capability; N]> for CapabilitySet {
+    fn from(capabilities: [Capability; N]) -> Self {
+        capabilities.into_iter().collect()
+    }
+}
+
+impl<const N: usize> From<&[Capability; N]> for CapabilitySet {
+    fn from(capabilities: &[Capability; N]) -> Self {
+        Self::from(capabilities.as_slice())
+    }
+}
+
+impl From<&[Capability]> for CapabilitySet {
+    fn from(capabilities: &[Capability]) -> Self {
+        capabilities.iter().cloned().collect()
+    }
+}
+
+impl From<Vec<Capability>> for CapabilitySet {
+    fn from(capabilities: Vec<Capability>) -> Self {
+        capabilities.into_iter().collect()
     }
 }
 
@@ -297,5 +337,37 @@ mod tests {
         assert!(narrow.covers(&"page.script:a.com".parse().expect("parse page.script")));
         assert!(CapabilitySet::legacy().covers(&Capability::Cdp("Page".into())));
         assert!(!CapabilitySet::legacy().covers(&Capability::Bidi("emulation")));
+    }
+
+    #[test]
+    fn cdp_bidi_parse_all_and_from_conversions() {
+        assert_eq!(
+            Capability::cdp("Network"),
+            Capability::Cdp("Network".into())
+        );
+        assert_eq!(
+            Capability::bidi("emulation").expect("known BiDi module"),
+            Capability::Bidi("emulation")
+        );
+        assert_eq!(
+            Capability::bidi("unknownModule").expect_err("unknown BiDi module"),
+            ParseCapabilityError("bidi:unknownModule".to_owned())
+        );
+
+        let parsed = CapabilitySet::parse_all(["launch.args", "cdp:Network", "bidi:session"])
+            .expect("valid capability strings");
+        assert!(parsed.covers(&Capability::LaunchArgs));
+        assert!(parsed.covers(&Capability::cdp("Network")));
+        assert!(parsed.covers(&Capability::Bidi("session")));
+        assert!(CapabilitySet::parse_all(["launch.args", "bad.cap"]).is_err());
+
+        let from_array = CapabilitySet::from([Capability::LaunchArgs, Capability::NetObserve]);
+        let from_array_ref = CapabilitySet::from(&[Capability::LaunchArgs, Capability::NetObserve]);
+        let slice: &[Capability] = &[Capability::LaunchArgs, Capability::NetObserve];
+        let from_slice = CapabilitySet::from(slice);
+        let from_vec = CapabilitySet::from(vec![Capability::LaunchArgs, Capability::NetObserve]);
+        assert_eq!(from_array, from_array_ref);
+        assert_eq!(from_array, from_slice);
+        assert_eq!(from_array, from_vec);
     }
 }

@@ -1,8 +1,6 @@
 //! A seleniumbase-rs plugin. Rename the crate to `seleniumbase-rs-plugin-<name>`.
 
-use seleniumbase_rs_plugin::{
-    Capability, Category, Metadata, PageHandle, Plugin, Result, async_trait,
-};
+use seleniumbase_rs_plugin::prelude::*;
 
 /// Says hello in the console of every page.
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,7 +18,9 @@ impl Plugin for Hello {
         Metadata::new(Category::Testing)
             .version(env!("CARGO_PKG_VERSION"))
             .summary("Says hello in the console of every page")
-            .capability(Capability::PageEvaluate)
+            .capability(Capability::PageScript(
+                seleniumbase_rs_plugin::HostScope::Everywhere,
+            ))
     }
 
     async fn on_page_created(&self, page: &dyn PageHandle) -> Result<()> {
@@ -32,7 +32,6 @@ impl Plugin for Hello {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seleniumbase_rs_plugin::{BrowserFamily, Engine, LaunchContext, PluginSet};
     use seleniumbase_rs_plugin_testing::{Call, RecordingPage, block_on};
 
     #[test]
@@ -40,13 +39,7 @@ mod tests {
         let set = PluginSet::strict()
             .with(Hello)
             .expect("register plugin in PluginSet");
-        let context = LaunchContext {
-            engine: Engine::Cdp,
-            family: BrowserFamily::Chromium,
-            headless: true,
-            connecting: false,
-        };
-        set.check(&context)
+        set.check(&LaunchContext::cdp())
             .expect("plugin compatibility check should succeed");
     }
 

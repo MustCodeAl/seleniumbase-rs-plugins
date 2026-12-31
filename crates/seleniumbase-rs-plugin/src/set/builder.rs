@@ -1,17 +1,71 @@
 //! [`PluginSet`] factory helpers, run-order resolution, and hook execution runner.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use serde_json::Value;
+
 use crate::capability::Capability;
 use crate::error::{PluginError, Result};
+use crate::handles::BrowserHandle;
 use crate::launch::Requirements;
 use crate::metadata::{Category, Phase};
 use crate::policy::{order, panic};
 use crate::timer::Clock;
 
-use super::core::PluginSet;
+use super::core::{PluginSet, TaskContext};
 use super::entry::Entry;
+use super::task_io::{ArtifactWriter, Prompt, Sink};
+
+impl<'a> TaskContext<'a> {
+    /// Browser handle for this task.
+    #[must_use]
+    pub fn browser(&self) -> &'a dyn BrowserHandle {
+        self.browser
+    }
+    /// JSON input supplied to this task.
+    #[must_use]
+    pub fn input(&self) -> &'a Value {
+        self.input
+    }
+    /// Result sink for this task.
+    #[must_use]
+    pub fn sink(&self) -> &'a dyn Sink {
+        self.sink
+    }
+    /// Clock for sleeps and timeouts.
+    #[must_use]
+    pub fn clock(&self) -> &'a Clock {
+        self.clock
+    }
+    /// Interactive prompt handle.
+    #[must_use]
+    pub fn prompt(&self) -> &'a dyn Prompt {
+        self.prompt
+    }
+    /// Attaches a scoped [`ArtifactWriter`] for tasks granted
+    /// [`Capability::ArtifactsWrite`].
+    #[must_use]
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactWriter>) -> Self {
+        self.artifacts = Some(artifacts);
+        self
+    }
+    /// Whether the host attached an [`ArtifactWriter`] to this task context.
+    #[must_use]
+    pub fn has_artifacts(&self) -> bool {
+        self.artifacts.is_some()
+    }
+}
+
+impl fmt::Debug for PluginSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginSet")
+            .field("plugins", &self.debug_names())
+            .field("strict", &self.strict)
+            .finish_non_exhaustive()
+    }
+}
 
 impl PluginSet {
     /// An empty set.

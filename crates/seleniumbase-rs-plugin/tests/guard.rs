@@ -328,7 +328,8 @@ fn a_panic_is_caught_when_the_set_has_a_timer_too() {
     let set = set_of([Probe::new("boomer", Mode::Panic, &log)])
         .into_builder()
         .timer(Arc::new(ManualTimer::new()))
-        .build();
+        .build()
+        .expect("build plugin set with timer");
 
     let error = block_on(set.on_page_created(&RecordingPage::new()))
         .expect_err("on page created should fail");
@@ -1161,7 +1162,8 @@ fn on_request_that_takes_two_seconds_fails_the_request() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::NetIntercept)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let request = request();
 
     let mut decision = pin!(set.on_request(&request));
@@ -1185,7 +1187,8 @@ fn a_fast_on_request_is_not_cut_short_by_the_timer() {
     let set = set_of([Probe::new("quick", Mode::Quiet, &log).with(Capability::NetIntercept)])
         .into_builder()
         .timer(Arc::new(ManualTimer::new()))
-        .build();
+        .build()
+        .expect("build plugin set with timer");
 
     assert_eq!(
         block_on(set.on_request(&request())),
@@ -1201,7 +1204,8 @@ fn a_slow_before_navigate_times_out_after_five_seconds() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let page = RecordingPage::new();
     let navigation = Navigation::program("https://a.test/");
 
@@ -1225,7 +1229,8 @@ fn a_slow_on_test_end_times_out_after_thirty_seconds_and_keeps_the_verdict() {
     let set = set_of([Probe::new("slow", Mode::Hang, &log).with(Capability::TestHooks)])
         .into_builder()
         .timer(timer_clone)
-        .build();
+        .build()
+        .expect("build plugin set with timer");
     let test = TestInfo::new("t");
 
     let mut result = pin!(set.on_test_end(&test, &TestOutcome::Passed, None));
@@ -1254,7 +1259,11 @@ fn the_other_hooks_get_ten_seconds_and_a_plugin_can_lower_its_own_limit() {
     ] {
         let timer = Arc::new(ManualTimer::new());
         let timer_clone = Arc::clone(&timer);
-        let set = set_of([probe]).into_builder().timer(timer_clone).build();
+        let set = set_of([probe])
+            .into_builder()
+            .timer(timer_clone)
+            .build()
+            .expect("build plugin set with timer");
         let page = RecordingPage::new();
 
         let mut result = pin!(set.on_page_created(&page));
@@ -1485,7 +1494,8 @@ mod host_queries {
             .expect("register plugin in PluginSet")
             .into_builder()
             .timer(timer_clone)
-            .build();
+            .build()
+            .expect("build plugin set with timer");
 
         block_on(set.on_browser(&RecordingBrowser::new())).expect("on_browser hook should succeed");
 
@@ -1509,7 +1519,8 @@ mod host_queries {
             .expect("register plugin in PluginSet")
             .into_builder()
             .timer(Arc::new(ManualTimer::new()))
-            .build();
+            .build()
+            .expect("build plugin set with timer");
         block_on(set.on_browser(&RecordingBrowser::new())).expect("on_browser hook should succeed");
         assert!(
             seen.lock()

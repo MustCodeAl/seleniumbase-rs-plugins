@@ -734,7 +734,11 @@ fn a_set_knows_its_timer_only_when_given_one() {
     assert!(set.clock().is_none());
     let timer = Arc::new(seleniumbase_rs_plugin_testing::ManualTimer::new());
     let timer_clone = Arc::clone(&timer);
-    let set = set.into_builder().timer(timer_clone).build();
+    let set = set
+        .into_builder()
+        .timer(timer_clone)
+        .build()
+        .expect("build plugin set with timer");
     let clock = set.clock().expect("clock should succeed");
     timer.advance(Duration::from_secs(2));
     assert_eq!(clock.now_ms(), Timer::now_ms(timer.as_ref()));

@@ -2033,8 +2033,8 @@ dependencies = [
 
 [[package]]
 name = "seleniumbase-rs"
-version = "0.18.3"
-source = "git+https://github.com/MustCodeAl/seleniumbase-rs?tag=v0.18.3#aa986580e456b4c161752e9d11a2ac00a8f0c5ed"
+version = "0.19.1"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs?tag=v0.19.1#b07b98f341a876c81b9fcb0dd4b1758e4c224634"
 dependencies = [
  "anstream",
  "argon2",
@@ -2056,6 +2056,8 @@ dependencies = [
  "ring",
  "rustls",
  "scraper",
+ "seleniumbase-rs-cert-trust 0.19.1 (git+https://github.com/MustCodeAl/seleniumbase-rs-plugins?rev=170d960491cfa5ed86d1a6d7b3eb255244e3fa52)",
+ "seleniumbase-rs-converter",
  "serde",
  "serde_json",
  "stack-allocator",
@@ -2080,11 +2082,26 @@ name = "seleniumbase-rs-cert-trust"
 version = "0.19.1"
 
 [[package]]
+name = "seleniumbase-rs-cert-trust"
+version = "0.19.1"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs-plugins?rev=170d960491cfa5ed86d1a6d7b3eb255244e3fa52#170d960491cfa5ed86d1a6d7b3eb255244e3fa52"
+
+[[package]]
+name = "seleniumbase-rs-converter"
+version = "0.19.1"
+source = "git+https://github.com/MustCodeAl/seleniumbase-rs?tag=v0.19.1#b07b98f341a876c81b9fcb0dd4b1758e4c224634"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "seleniumbase-rs-plugin"
 version = "0.19.1"
 dependencies = [
  "async-trait",
- "seleniumbase-rs-cert-trust",
+ "seleniumbase-rs-cert-trust 0.19.1",
  "seleniumbase-rs-plugin-testing",
  "serde",
  "serde_json",
@@ -2894,7 +2911,6 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
