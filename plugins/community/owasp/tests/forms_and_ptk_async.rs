@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 #[test]
 fn forms_auditor_flags_insecure_action_get_password_missing_csrf_and_autocomplete() {
-    let payload = json!({
+    let payload: serde_json::Value = serde_json::from_str(
+        r#"{
         "forms": [
             {
                 "id": "login-form",
@@ -44,7 +45,9 @@ fn forms_auditor_flags_insecure_action_get_password_missing_csrf_and_autocomplet
                 ]
             }
         ]
-    });
+    }"#,
+    )
+    .expect("valid forms JSON fixture");
 
     let forms = parse_forms_from_value(&payload);
     assert_eq!(forms.len(), 3);

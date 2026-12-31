@@ -143,15 +143,18 @@ fn a_schema_round_trips_and_refuses_unknown_keys() {
 }
 
 fn raw_product() -> Value {
-    json!({
+    serde_json::from_str(
+        r#"{
         "name": "  Widget \n Pro ",
         "price": "19.99 USD",
         "sku": "W-1",
         "released": "2025-03-09",
         "link": "https://shop.test/widget",
         "stock": "1,200",
-        "tags": ["a", "b"],
-    })
+        "tags": ["a", "b"]
+    }"#,
+    )
+    .expect("valid product JSON fixture")
 }
 
 #[test]
@@ -174,7 +177,10 @@ fn raw_text_becomes_typed_values() {
 
 #[test]
 fn a_missing_required_field_is_a_problem_not_an_error() {
-    let raw = json!([raw_product(), { "name": "", "price": null }, { "price": "$5" }]);
+    let empty_item: Value =
+        serde_json::from_str(r#"{"name":"","price":null}"#).expect("valid JSON fixture");
+    let price_only: Value = serde_json::from_str(r#"{"price":"$5"}"#).expect("valid JSON fixture");
+    let raw = Value::Array(vec![raw_product(), empty_item, price_only]);
     let found = extract_values(&product(), &raw);
     assert_eq!(
         found.records.len(),

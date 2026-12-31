@@ -71,7 +71,9 @@ fn a_bad_glob_is_an_error_that_names_it() {
 fn strip_takes_kinds_but_never_documents() {
     assert!(config_error(&json!({ "strip": ["document"] })).contains("cannot remove documents"));
     assert!(config_error(&json!({ "strip": ["pictures"] })).contains("unknown resource kind"));
-    Fetcher::configure(&json!({ "strip": ["Image", " font ", "xhr"] })).expect("configure plugin");
+    let valid_strip: serde_json::Value =
+        serde_json::from_str(r#"{"strip":["Image"," font ","xhr"]}"#).expect("valid JSON fixture");
+    Fetcher::configure(&valid_strip).expect("configure plugin");
 }
 
 #[test]

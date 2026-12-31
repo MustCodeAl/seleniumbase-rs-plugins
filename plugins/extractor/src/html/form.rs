@@ -131,11 +131,9 @@ mod tests {
         let pairs: Vec<(&str, &str)> = manual.iter().collect();
         assert_eq!(pairs, vec![("k1", "v1"), ("k2", "v2")]);
 
-        let mixed = serde_json::json!({
-            "opt": null,
-            "tags": ["a", "b"],
-            "name": "bob"
-        });
+        let mixed: serde_json::Value =
+            serde_json::from_str(r#"{"opt":null,"tags":["a","b"],"name":"bob"}"#)
+                .expect("valid JSON fixture");
         let mixed_data = FormData::from_serializable(&mixed)
             .expect("FormData::from_serializable should succeed");
         assert_eq!(mixed_data.get("opt"), Some(""));
