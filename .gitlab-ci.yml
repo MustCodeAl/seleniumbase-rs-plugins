@@ -215,3 +215,28 @@ unsloppy:
     - export PATH="$CI_PROJECT_DIR/.unsloppy-bin/bin:$PATH"
     - unsloppy --version
     - unsloppy check --severity error
+
+# Workspace test coverage summary via cargo-llvm-cov + nextest.
+coverage:
+  extends:
+    - .rust
+    - .mbx_cache
+  rules:
+    - !reference [.rules_automatic]
+  timeout: 1h
+  variables:
+    CARGO_EXTRA_TOOLS_DIR: $CI_PROJECT_DIR/.cargo-extra-tools
+  cache:
+    key: "llvm-cov-plugins-amd64-${RUST_VERSION}"
+    paths:
+      - .cargo-extra-tools/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
+      - .mbx/
+    when: always
+  script:
+    - export PATH="$CARGO_EXTRA_TOOLS_DIR/bin:$PATH"
+    - mise exec -- rustup component add llvm-tools-preview
+    - command -v cargo-llvm-cov >/dev/null || mise exec -- cargo install --locked --root "$CARGO_EXTRA_TOOLS_DIR" cargo-llvm-cov
+    - mise exec -- cargo llvm-cov nextest --workspace --all-features --summary-only

@@ -1,12 +1,15 @@
 [package]
 name = "seleniumbase-rs-security-common"
-description = "Shared internal helpers (proxy launch wiring, URL/HTTP utilities, and SARIF 2.1.0 report builder) for seleniumbase-rs security plugins"
+description = "Shared helpers (proxy launch wiring, URL/HTTP utilities, and SARIF 2.1.0 report builder) for seleniumbase-rs security plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish = false
+homepage = "https://mustcodeal-seleniumbase-rs.docs7.io"
+documentation = "https://docs.rs/seleniumbase-rs-security-common"
+keywords = ["seleniumbase-rs", "security", "sarif", "proxy", "plugin"]
+categories = ["development-tools::testing", "web-programming"]
 
 [features]
 default = []
