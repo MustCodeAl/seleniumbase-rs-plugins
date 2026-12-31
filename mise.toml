@@ -96,51 +96,6 @@ run = "unsloppy dsm"
 description = "Analyze latest cargo build --timings HTML and rank slowest/duplicate crates"
 run = "unsloppy timings"
 
-# Backwards-compatible aliases forwarding to `unsloppy`
-[tasks.deslop]
-description = "Alias for `mise run unsloppy`"
-run = "unsloppy check --severity error"
-
-[tasks.deslop-verbose]
-description = "Alias for `mise run unsloppy-verbose`"
-run = "unsloppy check --verbose"
-
-[tasks.deslop-changed]
-description = "Alias for `mise run unsloppy-changed`"
-run = "unsloppy check --changed --strict"
-
-[tasks.deslop-gate]
-description = "Alias for `mise run unsloppy-gate`"
-run = "unsloppy gate --receipt .unsloppy/receipt.json"
-
-[tasks.deslop-inspect]
-description = "Alias for `mise run unsloppy-inspect`"
-run = "unsloppy inspect .unsloppy/receipt.json"
-
-[tasks.deslop-doctor]
-description = "Alias for `mise run unsloppy-doctor`"
-run = "unsloppy doctor"
-
-[tasks.deslop-deps]
-description = "Alias for `mise run unsloppy-deps`"
-run = "unsloppy deps"
-
-[tasks.deslop-dsm]
-description = "Alias for `mise run unsloppy-dsm`"
-run = "unsloppy dsm"
-
-[tasks.deslop-timings]
-description = "Alias for `mise run unsloppy-timings`"
-run = "unsloppy timings"
-
-[tasks.deslopfy]
-description = "Run cargo-deslopfy static hygiene audit via unsloppy across the workspace"
-run = "unsloppy check --tool deslopfy"
-
-[tasks.tokensave-sync]
-description = "Synchronize the local TokenSave code graph index"
-run = "tokensave sync"
-
 [tasks.gate]
 description = "Run unsloppy-gate (fmt, clippy, nextest + doctests, doc, deny, shear, deslopfy, deslop-please)"
 run = [{ task = "unsloppy-gate" }]
