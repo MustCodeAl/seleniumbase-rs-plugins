@@ -5,6 +5,16 @@ version across all published plugins and plugin crates.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-31
+
+### Added
+
+- **Plugin SDK ergonomics (`seleniumbase-rs-plugin`)**: Added curated `prelude::*`, `QuickPlugin` builder for lightweight launch/script/URL-blocking plugins, `Capability::cdp`/`Capability::bidi` helpers, `CapabilitySet::parse_all` and `From<[Capability; N]>`, `LaunchContext::cdp()`/`LaunchContext::webdriver(...)` constructors, and smooth `PluginSet::builder()` chaining with `impl Into<CapabilitySet>` grants.
+
+### Changed
+
+- **Licensing & repository hygiene**: Updated workspace manifests to `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`), migrated test assertions away from bare `.unwrap()` to explicit `.expect("...")` messages, and added `GEMINI.md`.
+
 ## [0.19.1] - 2026-12-29
 
 ### Added

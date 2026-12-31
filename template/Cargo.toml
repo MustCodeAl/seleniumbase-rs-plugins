@@ -7,10 +7,10 @@ rust-version = "1.101"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-seleniumbase-rs-plugin = { version = "0.19.1", git = "https://github.com/MustCodeAl/seleniumbase-rs-plugins" }
+seleniumbase-rs-plugin = { version = "0.20.0", git = "https://github.com/MustCodeAl/seleniumbase-rs-plugins", tag = "v0.20.0" }
 
 [dev-dependencies]
-seleniumbase-rs-plugin-testing = { version = "0.19.1", git = "https://github.com/MustCodeAl/seleniumbase-rs-plugins" }
+seleniumbase-rs-plugin-testing = { version = "0.20.0", git = "https://github.com/MustCodeAl/seleniumbase-rs-plugins", tag = "v0.20.0" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

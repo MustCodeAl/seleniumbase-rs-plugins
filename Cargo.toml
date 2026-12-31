@@ -34,7 +34,7 @@ members = [
 exclude = ["template"]
 
 [workspace.package]
-version = "0.19.1"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT OR Apache-2.0"
@@ -42,21 +42,21 @@ repository = "https://github.com/MustCodeAl/seleniumbase-rs-plugins"
 
 [workspace.dependencies]
 seleniumbase-rs = { version = "0.19.1", git = "https://github.com/MustCodeAl/seleniumbase-rs", tag = "v0.19.1", default-features = false }
-antibot-detector = { path = "plugins/community/antibot-detector", version = "0.19.1", default-features = false }
-seleniumbase-rs-cert-trust = { path = "crates/cert-trust", version = "0.19.1" }
-seleniumbase-rs-security-common = { path = "crates/security-common", version = "0.19.1" }
-seleniumbase-rs-plugin = { path = "crates/seleniumbase-rs-plugin", version = "0.19.1" }
-seleniumbase-rs-plugin-testing = { path = "crates/seleniumbase-rs-plugin-testing", version = "0.19.1" }
-seleniumbase-rs-plugin-batcher = { path = "plugins/batcher", version = "0.19.1" }
-seleniumbase-rs-plugin-browser = { path = "plugins/browser", version = "0.19.1" }
-seleniumbase-rs-plugin-crawler = { path = "plugins/crawler", version = "0.19.1" }
-seleniumbase-rs-plugin-extractor = { path = "plugins/extractor", version = "0.19.1" }
-seleniumbase-rs-plugin-fetcher = { path = "plugins/fetcher", version = "0.19.1" }
-seleniumbase-rs-plugin-json-capture = { path = "plugins/json-capture", version = "0.19.1" }
-seleniumbase-rs-plugin-proxy-health = { path = "plugins/proxy-health", version = "0.19.1" }
-seleniumbase-rs-plugin-renderer = { path = "plugins/renderer", version = "0.19.1" }
-seleniumbase-rs-plugin-response-cache = { path = "plugins/response-cache", version = "0.19.1" }
-seleniumbase-rs-plugin-shield = { path = "plugins/shield", version = "0.19.1" }
+antibot-detector = { path = "plugins/community/antibot-detector", version = "0.20.0", default-features = false }
+seleniumbase-rs-cert-trust = { path = "crates/cert-trust", version = "0.20.0" }
+seleniumbase-rs-security-common = { path = "crates/security-common", version = "0.20.0" }
+seleniumbase-rs-plugin = { path = "crates/seleniumbase-rs-plugin", version = "0.20.0" }
+seleniumbase-rs-plugin-testing = { path = "crates/seleniumbase-rs-plugin-testing", version = "0.20.0" }
+seleniumbase-rs-plugin-batcher = { path = "plugins/batcher", version = "0.20.0" }
+seleniumbase-rs-plugin-browser = { path = "plugins/browser", version = "0.20.0" }
+seleniumbase-rs-plugin-crawler = { path = "plugins/crawler", version = "0.20.0" }
+seleniumbase-rs-plugin-extractor = { path = "plugins/extractor", version = "0.20.0" }
+seleniumbase-rs-plugin-fetcher = { path = "plugins/fetcher", version = "0.20.0" }
+seleniumbase-rs-plugin-json-capture = { path = "plugins/json-capture", version = "0.20.0" }
+seleniumbase-rs-plugin-proxy-health = { path = "plugins/proxy-health", version = "0.20.0" }
+seleniumbase-rs-plugin-renderer = { path = "plugins/renderer", version = "0.20.0" }
+seleniumbase-rs-plugin-response-cache = { path = "plugins/response-cache", version = "0.20.0" }
+seleniumbase-rs-plugin-shield = { path = "plugins/shield", version = "0.20.0" }
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
