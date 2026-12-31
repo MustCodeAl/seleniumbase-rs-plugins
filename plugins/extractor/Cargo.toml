@@ -13,7 +13,7 @@ default = []
 ai = []
 
 [dependencies]
-scraper = "0.29"
+scraper = { version = "0.29", default-features = false }
 seleniumbase-rs-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true

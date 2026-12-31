@@ -72,6 +72,9 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
 url = "2.5"
 
+[patch."https://github.com/MustCodeAl/seleniumbase-rs-plugins"]
+seleniumbase-rs-cert-trust = { path = "crates/cert-trust" }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 missing_debug_implementations = "warn"
