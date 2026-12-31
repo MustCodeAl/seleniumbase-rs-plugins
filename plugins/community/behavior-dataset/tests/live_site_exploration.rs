@@ -96,8 +96,7 @@ impl PageHandle for TrackedPage<'_> {
     }
 }
 
-fn home_dom_snapshot() -> Value {
-    json!({
+const HOME_DOM_SNAPSHOT_JSON: &str = r##"{
         "marker": "__sbrs_discover_site_elements__",
         "url": "https://docs.example.com/",
         "title": "Docs Home",
@@ -194,11 +193,15 @@ fn home_dom_snapshot() -> Value {
                 "label": "Pricing"
             }
         ]
-    })
+    }"##;
+
+fn home_dom_snapshot() -> Value {
+    serde_json::from_str(HOME_DOM_SNAPSHOT_JSON).expect("valid home DOM snapshot JSON")
 }
 
 fn pricing_dom_snapshot() -> Value {
-    json!({
+    serde_json::from_str(
+        r##"{
         "marker": "__sbrs_discover_site_elements__",
         "url": "https://docs.example.com/pricing",
         "title": "Pricing Plans",
@@ -231,7 +234,9 @@ fn pricing_dom_snapshot() -> Value {
                 "label": "Annual billing"
             }
         ]
-    })
+    }"##,
+    )
+    .expect("valid pricing DOM snapshot JSON")
 }
 
 #[test]

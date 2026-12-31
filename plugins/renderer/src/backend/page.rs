@@ -214,9 +214,15 @@ pub(crate) async fn render_screenshot_on_page(
     let _target = prepare_page(page, &options.render, policy).await?;
 
     if options.background == BackgroundMode::Omit {
+        let transparent = serde_json::Map::from_iter([
+            ("r".to_owned(), serde_json::Value::from(0)),
+            ("g".to_owned(), serde_json::Value::from(0)),
+            ("b".to_owned(), serde_json::Value::from(0)),
+            ("a".to_owned(), serde_json::Value::from(0)),
+        ]);
         page.send(
             "Emulation.setDefaultBackgroundColorOverride",
-            json!({ "color": { "r": 0, "g": 0, "b": 0, "a": 0 } }),
+            json!({ "color": transparent }),
         )
         .await
         .map_err(|error| map_page_err("omit screenshot background", error))?;
